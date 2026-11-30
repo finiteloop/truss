@@ -291,6 +291,9 @@ class InstallTrussTests(unittest.TestCase):
             "library/memory/bytes/tests/bytes/package.truss": 'package "bytes-fixture" {}\n',
             "library/memory/bytes/tests/bytes/main.truss": "// fixture test\n",
             "library/memory/bytes/tests/check.py": "# Checkout-only reference harness\n",
+            "library/network/tls-stream/tests/openssl/nested/peer fixture.sh": "# Checkout-only nested fixture\n",
+            "library/network/tls-stream/tests/openssl-reference.txt": "Installed neighbor\n",
+            "library/database/postgres/test-fixtures/commit-fault.sql": "-- Checkout-only fixture\n",
             "library/network/tls-stream/tests/openssl/check-server.sh": "# Checkout-only TLS peer harness\n",
             "library/memory/bytes/tests/bytes/packages/test/helper/1.0.0/package.truss":
                 'package "test/helper" {}\n',
@@ -471,7 +474,7 @@ class InstallTrussTests(unittest.TestCase):
         )
         self.assertEqual((payload / "library/memory/bytes/package.tests").read_text(), "bytes\n")
         self.assertFalse((payload / "library/memory/bytes/tests/check.py").exists())
-        self.assertFalse((payload / "library/network/tls-stream/tests/openssl").exists())
+        self.assert_checkout_fixtures_omitted(actual)
         self.assertTrue(
             (payload / "library/memory/bytes/tests/bytes/packages/test/helper/1.0.0/package.truss").is_file()
         )
@@ -494,6 +497,15 @@ class InstallTrussTests(unittest.TestCase):
             FIXTURE_PROOF,
         )
 
+    def assert_checkout_fixtures_omitted(self, install):
+        payload = install / "share/truss"
+        self.assertFalse((payload / "library/network/tls-stream/tests/openssl").exists())
+        self.assertFalse((payload / "library/database/postgres/test-fixtures/commit-fault.sql").exists())
+        self.assertEqual(
+            (payload / "library/network/tls-stream/tests/openssl-reference.txt").read_text(),
+            "Installed neighbor\n",
+        )
+
     def test_exported_sources_install_without_git_metadata(self):
         checkout = self.fixture("reference checkout")
         archive = self.root / "source.tar"
@@ -511,6 +523,8 @@ class InstallTrussTests(unittest.TestCase):
         engine_artifact.write_text("local Cargo output\n")
         expected = self.install(checkout, "reference install")
         actual = self.install(exported, "exported install")
+        self.assert_checkout_fixtures_omitted(expected)
+        self.assert_checkout_fixtures_omitted(actual)
         self.assertEqual(installation(actual), installation(expected))
         self.assertEqual(
             (actual / "share/truss" / AUTHOR_SKILL).read_bytes(),

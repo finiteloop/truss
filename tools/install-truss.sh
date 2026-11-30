@@ -53,16 +53,22 @@ mkdir -p "$sources" "$stage/work" "$install_root/bin" "$install_root/share/truss
             -o -type d \( -name build -o -name target -o -path '*/packages/truss' \) \) -prune \
             -o \( ! -type d ! -name .DS_Store ! -path 'library/*.py' -print0 \) > "$manifest"
     fi
-    # Live fixtures use checkout tooling that is outside the installed library.
-    COPYFILE_DISABLE=1 tar -cf "$stage/sources.tar" --no-recursion --null \
-        --exclude=library/network/tls-stream/tests/openssl \
-        --exclude=library/network/dns/configured/client/tests/loopback \
-        --exclude=library/network/http-server/tests/reactor \
-        --exclude=library/network/http-two/tests/reactor \
-        --exclude=library/database/sql/pool/owned/tests/postgres \
-        --exclude=library/database/sql/pool/owned/tests/sqlite \
+    # The manifest lists files individually. Match both the fixture roots and
+    # their descendants instead of relying on tar to recurse into directories.
+    set --
+    for fixture in \
+        library/network/tls-stream/tests/openssl \
+        library/network/dns/configured/client/tests/loopback \
+        library/network/http-server/tests/reactor \
+        library/network/http-two/tests/reactor \
+        library/database/sql/pool/owned/tests/postgres \
+        library/database/sql/pool/owned/tests/sqlite \
+        library/io/rooted-files/tests/stream-relay/linux
+    do
+        set -- "$@" "--exclude=$fixture" "--exclude=$fixture/*"
+    done
+    COPYFILE_DISABLE=1 tar -cf "$stage/sources.tar" --no-recursion --null "$@" \
         --exclude=library/database/postgres/test-fixtures/commit-fault.sql \
-        --exclude=library/io/rooted-files/tests/stream-relay/linux \
         --exclude=library/io/rooted-files/tests/stream-relay/check-linux.sh \
         -T "$manifest"
 )
