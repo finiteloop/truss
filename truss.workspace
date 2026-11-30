@@ -104,6 +104,8 @@ package truss/database/postgres/scram/inline 1.0.0
 package truss/database/postgres/wire 1.0.0
 package truss/database/postgres/wire/inline 1.0.0
 package truss/database/sql 1.0.0
+package truss/database/sql/outbox 1.0.0
+package truss/database/sql/outbox/sqlite 1.0.0
 package truss/database/sql/pool 1.0.0
 package truss/database/sql/pool/admission 1.0.0
 package truss/database/sql/pool/admission/inline 1.0.0

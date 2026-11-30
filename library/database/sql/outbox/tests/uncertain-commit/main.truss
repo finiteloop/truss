@@ -1,0 +1,41 @@
+function exercise(path: &Slice<UInt8>, commit_first: Bool) -> Result<UInt8, UInt8>
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    try prepare_counter(path)
+    let pending = try open_counter(path)
+    // The client loses the outcome. The fixture chooses which storage effect occurred.
+    if commit_first {
+        if commit_counter(pending) == false { return Error(8) }
+    } else {
+        O.abort(pending)
+    }
+    if receipt_is(path, commit_first) == false or counter_is(path, commit_first) == false
+        or message_is(path, OPERATION, commit_first) == false { return Error(9) }
+    if commit_first == false {
+        let retried = try open_counter(path)
+        if commit_counter(retried) == false { return Error(10) }
+    }
+    if replay_is(path, OPERATION, &"42", &"counter.changed", EXPECT_REPLAY) == false { return Error(11) }
+    if receipt_is(path, true) == false or counter_is(path, true) == false
+        or message_is(path, OPERATION, true) == false { return Error(12) }
+    Success(0)
+}
+
+function observe_lost_response(commit_first: Bool) -> UInt8 imports F = Files effects { host_io } {
+    let mutable path = "/tmp/truss-outbox-uncertain-XXXXXX\0"
+    let file = F.create_temporary(&mutable path)
+    let created = F.open_error(&file) == 0
+    let closed = F.close(file)
+    if created == false { return 1 }
+    let status: UInt8 = if closed {
+        match exercise(&path, commit_first) { Success(code) => code, Error(code) => code }
+    } else { 1 }
+    let removed = F.remove(&path)
+    if status == 0 and removed == false { 13 } else { status }
+}
+
+function main() -> UInt8 effects { host_io } {
+    let without_commit = observe_lost_response(false)
+    if without_commit != 0 { return without_commit }
+    observe_lost_response(true)
+}

@@ -1,0 +1,76 @@
+enum OutboxSetup { OutboxInitialized(CommittedWrite), OutboxSetupUnavailable }
+enum OutboxPreparation { OutboxPrepared(Statement), OutboxPrepareUnavailable }
+enum OutboxIntegerField { OutboxKey, OutboxRevision, OutboxOperation }
+enum OutboxBytesField { OutboxState, OutboxMessage }
+enum OutboxWrite { OutboxStaged(PreparedWrite), OutboxConflict, OutboxWriteUnavailable }
+enum OutboxCommit { OutboxCommitted(CommittedWrite), OutboxCommitRejected, OutboxOutcomeUnknown }
+enum OutboxRead { OutboxValue(StoredValue), OutboxMissing, OutboxReadUnavailable }
+
+contract TransactionalOutbox {
+    opaque resource type Statement
+    opaque resource type PreparedWrite
+    opaque resource type CommittedWrite
+    opaque resource type StoredValue
+    model predicate value_ready(value: &StoredValue) { abstract }
+
+    function initialize(target: &Slice<UInt8>) -> OutboxSetup effects { host_io, read(target) }
+
+    // Seed binds the key, starting revision, and state. Stage and receipt
+    // statements bind the key, expected revision, operation ID, state, and message.
+    function prepare_seed(target: &Slice<UInt8>) -> OutboxPreparation effects { host_io, read(target) }
+    function prepare_stage(target: &Slice<UInt8>) -> OutboxPreparation effects { host_io, read(target) }
+    function prepare_receipt(target: &Slice<UInt8>) -> OutboxPreparation effects { host_io, read(target) }
+
+    // A bind consumes the statement and closes it on failure.
+    function bind_integer(statement: Statement, field: OutboxIntegerField, value: Int64) -> OutboxPreparation
+        effects { host_io }
+    function bind_bytes(statement: Statement, field: OutboxBytesField, bytes: &Slice<UInt8>) -> OutboxPreparation
+        effects { host_io, read(bytes) }
+    function close_statement(statement: Statement) -> () effects { host_io }
+
+    // A staged write owns the transaction. Abort it or attempt commit once.
+    // A conflict may be a replay. Look up its receipt to establish the outcome.
+    function stage(statement: Statement) -> OutboxWrite effects { host_io }
+    function commit(pending: PreparedWrite) -> OutboxCommit effects { host_io }
+    function abort(pending: PreparedWrite) -> () effects { host_io }
+    function close_committed(committed: CommittedWrite) -> () effects { host_io }
+
+    // Inspect the original operation after a lost response or a conflict.
+    // Absence is a read observation. Reattempts use the original operation ID.
+    function read_receipt(statement: Statement) -> OutboxRead effects { host_io }
+        ensures match result {
+            OutboxValue(value) => value_ready(value),
+            OutboxMissing => true,
+            OutboxReadUnavailable => true,
+        }
+    function receipt_matches(value: &StoredValue) -> Bool effects { read(value) }
+        requires value_ready(value)
+        terminates
+
+    function read_state(target: &Slice<UInt8>, key: Int64) -> OutboxRead
+        effects { host_io, read(target) }
+        ensures match result {
+            OutboxValue(value) => value_ready(value),
+            OutboxMissing => true,
+            OutboxReadUnavailable => true,
+        }
+    function read_message(target: &Slice<UInt8>, operation: Int64) -> OutboxRead
+        effects { host_io, read(target) }
+        ensures match result {
+            OutboxValue(value) => value_ready(value),
+            OutboxMissing => true,
+            OutboxReadUnavailable => true,
+        }
+
+    function value_revision(value: &StoredValue) -> Int64 effects { read(value) }
+        requires value_ready(value)
+        ensures result >= 0
+        terminates
+    function value_length(value: &StoredValue) -> UnsignedWord effects { read(value) }
+        requires value_ready(value)
+        terminates
+    function value_byte(value: &StoredValue, offset: UnsignedWord) -> Option<UInt8> effects { read(value) }
+        requires value_ready(value)
+        terminates
+    function close_value(value: StoredValue) -> () effects { host_io }
+}

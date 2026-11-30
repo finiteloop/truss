@@ -1,0 +1,167 @@
+const COUNTER: Int64 = 1
+const OPERATION: Int64 = 501
+const REVISION: Int64 = 7
+
+function require_statement(outcome: O.OutboxPreparation) -> Result<O.Statement, UInt8>
+    imports O = TransactionalOutbox
+{
+    match outcome {
+        OutboxPrepared(statement) => Success(statement),
+        OutboxPrepareUnavailable => Error(3),
+    }
+}
+
+function prepare_counter(path: &Slice<UInt8>) -> Result<(), UInt8>
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    match O.initialize(path) {
+        OutboxInitialized(store) => O.close_committed(store),
+        OutboxSetupUnavailable => { return Error(2) },
+    }
+    let statement = try require_statement(O.prepare_seed(path))
+    let keyed = try require_statement(O.bind_integer(statement, OutboxKey, COUNTER))
+    let revision = try require_statement(O.bind_integer(keyed, OutboxRevision, REVISION))
+    let ready = try require_statement(O.bind_bytes(revision, OutboxState, &"41"))
+    match O.stage(ready) {
+        OutboxStaged(pending) => if commit_counter(pending) { Success(()) } else { Error(2) },
+        OutboxConflict => Error(2),
+        OutboxWriteUnavailable => Error(2),
+    }
+}
+
+function bind_counter(statement: O.Statement, operation: Int64, state: &Slice<UInt8>, message: &Slice<UInt8>)
+    -> Result<O.Statement, UInt8> imports O = TransactionalOutbox effects { host_io, read(state), read(message) }
+{
+    let keyed = try require_statement(O.bind_integer(statement, OutboxKey, COUNTER))
+    let revision = try require_statement(O.bind_integer(keyed, OutboxRevision, REVISION))
+    let identified = try require_statement(O.bind_integer(revision, OutboxOperation, operation))
+    let next = try require_statement(O.bind_bytes(identified, OutboxState, state))
+    require_statement(O.bind_bytes(next, OutboxMessage, message))
+}
+
+function open_counter(path: &Slice<UInt8>) -> Result<O.PreparedWrite, UInt8>
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    let statement = try require_statement(O.prepare_stage(path))
+    let ready = try bind_counter(statement, OPERATION, &"42", &"counter.changed")
+    match O.stage(ready) {
+        OutboxStaged(pending) => Success(pending),
+        OutboxConflict => Error(4),
+        OutboxWriteUnavailable => Error(7),
+    }
+}
+
+function commit_counter(pending: O.PreparedWrite) -> Bool
+    imports O = TransactionalOutbox effects { host_io }
+{
+    match O.commit(pending) {
+        OutboxCommitted(confirmed) => { O.close_committed(confirmed); true },
+        OutboxCommitRejected => false,
+        OutboxOutcomeUnknown => false,
+    }
+}
+
+function value_is(value: &O.StoredValue, revision: Int64, bytes: &Slice<UInt8>) -> Bool
+    imports O = TransactionalOutbox effects { read(value), read(bytes) }
+    requires O.value_ready(value)
+{
+    if O.value_revision(value) != revision or O.value_length(value) != bytes.len { return false }
+    let mutable at: UnsignedWord = 0
+    while at < bytes.len invariant at <= bytes.len decreases bytes.len - at {
+        match O.value_byte(value, at) {
+            Some(byte) => { if byte != bytes[at] { return false } },
+            None => { return false },
+        }
+        at = at + 1
+    }
+    true
+}
+
+function counter_is(path: &Slice<UInt8>, committed: Bool) -> Bool
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    match O.read_state(path, COUNTER) {
+        OutboxValue(value) => {
+            let correct = if committed { value_is(&value, 8, &"42") } else { value_is(&value, 7, &"41") }
+            O.close_value(value); correct
+        },
+        OutboxMissing => false,
+        OutboxReadUnavailable => false,
+    }
+}
+
+function message_is(path: &Slice<UInt8>, operation: Int64, committed: Bool) -> Bool
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    match O.read_message(path, operation) {
+        OutboxValue(value) => {
+            let correct = committed and value_is(&value, 8, &"counter.changed")
+            O.close_value(value); correct
+        },
+        OutboxMissing => committed == false,
+        OutboxReadUnavailable => false,
+    }
+}
+
+enum CounterReceipt { MatchingReceipt(Int64), MissingReceipt, DifferentReceipt, UnavailableReceipt }
+
+function resolve_counter(path: &Slice<UInt8>, operation: Int64, state: &Slice<UInt8>, message: &Slice<UInt8>)
+    -> CounterReceipt imports O = TransactionalOutbox effects { host_io, read(path), read(state), read(message) }
+{
+    let query = match O.prepare_receipt(path) {
+        OutboxPrepared(statement) => statement,
+        OutboxPrepareUnavailable => { return UnavailableReceipt },
+    }
+    let ready = match bind_counter(query, operation, state, message) {
+        Success(statement) => statement,
+        Error(_) => { return UnavailableReceipt },
+    }
+    match O.read_receipt(ready) {
+        OutboxValue(value) => {
+            let matches = O.receipt_matches(&value)
+            let revision = O.value_revision(&value)
+            O.close_value(value)
+            if matches { MatchingReceipt(revision) } else { DifferentReceipt }
+        },
+        OutboxMissing => MissingReceipt,
+        OutboxReadUnavailable => UnavailableReceipt,
+    }
+}
+
+function receipt_is(path: &Slice<UInt8>, committed: Bool) -> Bool effects { host_io, read(path) } {
+    match resolve_counter(path, OPERATION, &"42", &"counter.changed") {
+        MatchingReceipt(revision) => committed and revision == 8,
+        MissingReceipt => committed == false,
+        DifferentReceipt => false,
+        UnavailableReceipt => false,
+    }
+}
+
+const EXPECT_REPLAY: UInt8 = 1
+const EXPECT_CONFLICT: UInt8 = 2
+const EXPECT_MISMATCH: UInt8 = 3
+
+function replay_is(path: &Slice<UInt8>, operation: Int64, state: &Slice<UInt8>,
+    message: &Slice<UInt8>, expected: UInt8) -> Bool
+    imports O = TransactionalOutbox effects { host_io, read(path), read(state), read(message) }
+{
+    let query = match O.prepare_stage(path) {
+        OutboxPrepared(statement) => statement,
+        OutboxPrepareUnavailable => { return false },
+    }
+    let ready = match bind_counter(query, operation, state, message) {
+        Success(statement) => statement,
+        Error(_) => { return false },
+    }
+    match O.stage(ready) {
+        OutboxStaged(pending) => { O.abort(pending); return false },
+        OutboxWriteUnavailable => { return false },
+        OutboxConflict => {},
+    }
+    match resolve_counter(path, operation, state, message) {
+        MatchingReceipt(revision) => expected == EXPECT_REPLAY and revision == 8,
+        MissingReceipt => expected == EXPECT_CONFLICT,
+        DifferentReceipt => expected == EXPECT_MISMATCH,
+        UnavailableReceipt => false,
+    }
+}

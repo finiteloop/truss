@@ -1,0 +1,41 @@
+function exercise(path: &Slice<UInt8>) -> Result<UInt8, UInt8>
+    imports O = TransactionalOutbox effects { host_io, read(path) }
+{
+    try prepare_counter(path)
+
+    let statement = try require_statement(O.prepare_stage(path))
+    let write = try bind_counter(statement, OPERATION, &"42", &"counter.changed")
+    match O.read_receipt(write) {
+        OutboxReadUnavailable => {},
+        OutboxMissing => { return Error(16) },
+        OutboxValue(value) => { O.close_value(value); return Error(16) },
+    }
+    if counter_is(path, false) == false or message_is(path, OPERATION, false) == false { return Error(17) }
+
+    let pending = try open_counter(path)
+    if counter_is(path, false) == false or message_is(path, OPERATION, false) == false {
+        O.abort(pending)
+        return Error(8)
+    }
+    if commit_counter(pending) == false { return Error(9) }
+    if replay_is(path, OPERATION, &"42", &"counter.changed", EXPECT_REPLAY) == false { return Error(10) }
+    if replay_is(path, OPERATION, &"42", &"wrong message", EXPECT_MISMATCH) == false { return Error(11) }
+    if replay_is(path, OPERATION, &"43", &"counter.changed", EXPECT_MISMATCH) == false { return Error(12) }
+    if replay_is(path, 502, &"43", &"counter.changed", EXPECT_CONFLICT) == false { return Error(13) }
+    if counter_is(path, true) == false or message_is(path, OPERATION, true) == false
+        or message_is(path, 502, false) == false { return Error(14) }
+    Success(0)
+}
+
+function main() -> UInt8 imports F = Files effects { host_io } {
+    let mutable path = "/tmp/truss-outbox-replay-XXXXXX\0"
+    let file = F.create_temporary(&mutable path)
+    let created = F.open_error(&file) == 0
+    let closed = F.close(file)
+    if created == false { return 1 }
+    let status: UInt8 = if closed {
+        match exercise(&path) { Success(code) => code, Error(code) => code }
+    } else { 1 }
+    let removed = F.remove(&path)
+    if status == 0 and removed == false { 15 } else { status }
+}

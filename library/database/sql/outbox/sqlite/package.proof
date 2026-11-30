@@ -1,0 +1,77 @@
+truss-proof-v1
+
+claim operation SqliteOutbox.abort {
+  subject 7b3b34e1d4d495f4938ece22587e4e04dd55932287a24c01a72298cfc2defb1c
+}
+
+claim operation SqliteOutbox.bind_bytes {
+  subject 40b51d6e0cb668fac924c4d350f4b6f158a78157aaa496f9a15734a0e7771027
+}
+
+claim operation SqliteOutbox.bind_integer {
+  subject 78cb545ee30fa78e562c7c9fac26a0a89c8e3829120c4b1b2013559eb79d1b0e
+}
+
+claim operation SqliteOutbox.close_committed {
+  subject d8aa5c0a36bf0e1ecbd728748ccca3683b2e2ded032153104c9cc904684f4f34
+}
+
+claim operation SqliteOutbox.close_statement {
+  subject 4334dbca187b666a8d2c74c0724c05de1fd35c423b28807896fb6ae18abc69c7
+}
+
+claim operation SqliteOutbox.close_value {
+  subject ced8a27ce71e98847a7e1abf3552bfdbb6ded9b108fff1ba1effff0076b39fd7
+}
+
+claim operation SqliteOutbox.commit {
+  subject 236cf399cff930d61bec38720f07e5901243080927475dc151f8ed7bd2f5f03a
+}
+
+claim operation SqliteOutbox.initialize {
+  subject 2f41aaa6d90b88c9f90d2269daaa28c15b73df1c70f1c672a9a5e2b6249a0d7f
+}
+
+claim operation SqliteOutbox.prepare_receipt {
+  subject d69bea49e1dbedf8d4339e10c0d4715cca15cbe7b8570158f686a87b1cb584e2
+}
+
+claim operation SqliteOutbox.prepare_seed {
+  subject 8b4536dda8184e29b21d662330be3ea02e9e6e717d845004dc0853243ae4e4d1
+}
+
+claim operation SqliteOutbox.prepare_stage {
+  subject 0c7f184fff3b12e014d5d76a0582f1fedf64b14fffa1f2158132fe7487591cb8
+}
+
+claim operation SqliteOutbox.read_message {
+  subject 1a656d6a47bfe63c50c75f7a76242e261a72c8a8da23995f3a06f39a2c342485
+}
+
+claim operation SqliteOutbox.read_receipt {
+  subject 97211f7397b6b21cce54c01469229ae658016d393a9beb1d4ae330e6aa59dca7
+}
+
+claim operation SqliteOutbox.read_state {
+  subject f5394f87fc6ba3e18221f2e894f2ff5b1ddc1d9a7393f2e3396e4d609686894c
+}
+
+claim operation SqliteOutbox.receipt_matches {
+  subject e6bf66863cacc6d674888d55c77c2a40e5b8a9c17c6e27f79abaec227362b15c
+}
+
+claim operation SqliteOutbox.stage {
+  subject d6043ebc8654206b0d03b4913cc94b45cf1bd147b48318d5e88e151b60a6d7a7
+}
+
+claim operation SqliteOutbox.value_byte {
+  subject 2c7739a5ed20947e4a1c62e42752a1909460a77dfd99cc926ba29b9766228652
+}
+
+claim operation SqliteOutbox.value_length {
+  subject feec86c3a9a8c57f1d24f19caf7efc12104eeb12210e36d8ee010524d8fb0547
+}
+
+claim operation SqliteOutbox.value_revision {
+  subject 15092d71357ae7a00193131d6b452d5925348c3ca563eff9e86ccd3ef51bb463
+}

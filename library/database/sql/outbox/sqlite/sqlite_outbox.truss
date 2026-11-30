@@ -1,0 +1,398 @@
+implementation SqliteOutbox of TransactionalOutbox {
+    const SEED: UInt8 = 1
+    const STAGE: UInt8 = 2
+    const RECEIPT: UInt8 = 3
+    const MAX_REVISION: Int64 = 9223372036854775807
+
+    representation Statement { connection: Sql.Connection, kind: UInt8 }
+    representation PreparedWrite { connection: Sql.Connection }
+    representation CommittedWrite { connection: Sql.Connection }
+    representation StoredValue { connection: Sql.Connection }
+
+    model predicate value_ready(value: &StoredValue) { Sql.row_ready(value.connection) }
+
+    // Portable proofs bound byte literals, so assemble longer fixed SQL in chunks.
+    function initialize(target: &Slice<UInt8>) -> OutboxSetup imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxSetupUnavailable }
+        let mutable sql: [UInt8; 292] = [0; 292]
+        let chunk_0 = B.copy(&mutable sql, 0, &"CREATE TABLE IF NOT EXISTS truss_outbox_entries (state_key ", 0, 59)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 59, &"INTEGER NOT NULL, revision INTEGER NOT NULL CHECK (revision ", 0, 60)
+        proof { assert chunk_1.ok }
+        let chunk_2 = B.copy(&mutable sql, 119, &">= 0), operation INTEGER UNIQUE CHECK (operation > 0), value ", 0, 61)
+        proof { assert chunk_2.ok }
+        let chunk_3 = B.copy(&mutable sql, 180, &"BLOB NOT NULL, message BLOB, PRIMARY KEY (state_key, ", 0, 53)
+        proof { assert chunk_3.ok }
+        let chunk_4 = B.copy(&mutable sql, 233, &"revision), CHECK ((operation IS NULL) = (message IS NULL)))", 0, 59)
+        proof { assert chunk_4.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxSetupUnavailable },
+        }
+        let statement = match D.prepare(connection, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxSetupUnavailable },
+        }
+        let done = match D.step(statement, false) {
+            SqlStepDone(next) => next,
+            SqlStepRow(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlStepInvalidState(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlStepCancelled(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlStepRejected(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); return OutboxSetupUnavailable },
+        }
+        let finished = match D.finish(done) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxSetupUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxSetupUnavailable },
+        }
+        OutboxInitialized(CommittedWrite { connection: finished })
+    }
+
+    function prepare_seed(target: &Slice<UInt8>) -> OutboxPreparation imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxPrepareUnavailable }
+        let mutable sql: [UInt8; 173] = [0; 173]
+        let chunk_0 = B.copy(&mutable sql, 0, &"INSERT INTO truss_outbox_entries (state_key, revision, ", 0, 55)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 55, &"value) SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM ", 0, 57)
+        proof { assert chunk_1.ok }
+        let chunk_2 = B.copy(&mutable sql, 112, &"truss_outbox_entries WHERE state_key = ?1) RETURNING ", 0, 53)
+        proof { assert chunk_2.ok }
+        let chunk_3 = B.copy(&mutable sql, 165, &"revision", 0, 8)
+        proof { assert chunk_3.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxPrepareUnavailable },
+        }
+        let transaction = match D.begin(connection) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        let prepared = match D.prepare(transaction, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        OutboxPrepared(Statement { connection: prepared, kind: SEED })
+    }
+
+    function prepare_stage(target: &Slice<UInt8>) -> OutboxPreparation imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxPrepareUnavailable }
+        let mutable sql: [UInt8; 284] = [0; 284]
+        let chunk_0 = B.copy(&mutable sql, 0, &"INSERT INTO truss_outbox_entries (state_key, revision, ", 0, 55)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 55, &"operation, value, message) SELECT ?1, ?2 + 1, ?3, ?4, ?5 ", 0, 57)
+        proof { assert chunk_1.ok }
+        let chunk_2 = B.copy(&mutable sql, 112, &"WHERE ?2 = (SELECT MAX(revision) FROM truss_outbox_entries ", 0, 59)
+        proof { assert chunk_2.ok }
+        let chunk_3 = B.copy(&mutable sql, 171, &"WHERE state_key = ?1) AND NOT EXISTS (SELECT 1 FROM ", 0, 52)
+        proof { assert chunk_3.ok }
+        let chunk_4 = B.copy(&mutable sql, 223, &"truss_outbox_entries WHERE operation = ?3) RETURNING ", 0, 53)
+        proof { assert chunk_4.ok }
+        let chunk_5 = B.copy(&mutable sql, 276, &"revision", 0, 8)
+        proof { assert chunk_5.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxPrepareUnavailable },
+        }
+        let transaction = match D.begin(connection) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        let prepared = match D.prepare(transaction, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        OutboxPrepared(Statement { connection: prepared, kind: STAGE })
+    }
+
+    function prepare_receipt(target: &Slice<UInt8>) -> OutboxPreparation imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxPrepareUnavailable }
+        let mutable sql: [UInt8; 160] = [0; 160]
+        let chunk_0 = B.copy(&mutable sql, 0, &"SELECT revision, CASE WHEN state_key = ?1 AND revision = ?2 ", 0, 60)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 60, &"+ 1 AND value = ?4 AND message = ?5 THEN 1 ELSE 0 END FROM ", 0, 59)
+        proof { assert chunk_1.ok }
+        let chunk_2 = B.copy(&mutable sql, 119, &"truss_outbox_entries WHERE operation = ?3", 0, 41)
+        proof { assert chunk_2.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxPrepareUnavailable },
+        }
+        let prepared = match D.prepare(connection, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        OutboxPrepared(Statement { connection: prepared, kind: RECEIPT })
+    }
+
+    function bind_integer(statement: Statement, field: OutboxIntegerField, value: Int64)
+        -> OutboxPreparation imports D = Sql
+    {
+        let index: UInt32 = match field {
+            OutboxKey => 0,
+            OutboxRevision => {
+                if value < 0 or (statement.kind != SEED and value == MAX_REVISION) {
+                    D.close(statement.connection)
+                    return OutboxPrepareUnavailable
+                }
+                1
+            },
+            OutboxOperation => {
+                if statement.kind == SEED or value <= 0 {
+                    D.close(statement.connection)
+                    return OutboxPrepareUnavailable
+                }
+                2
+            },
+        }
+        let kind = statement.kind
+        let bound = match D.bind_scalar(statement.connection, index, SqlInteger(value)) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        OutboxPrepared(Statement { connection: bound, kind: kind })
+    }
+
+    function bind_bytes(statement: Statement, field: OutboxBytesField, bytes: &Slice<UInt8>)
+        -> OutboxPreparation imports D = Sql
+    {
+        let kind = statement.kind
+        let index: UInt32 = match field {
+            OutboxState => if kind == SEED { 2 } else { 3 },
+            OutboxMessage => {
+                if kind == SEED {
+                    D.close(statement.connection)
+                    return OutboxPrepareUnavailable
+                }
+                4
+            },
+        }
+        let bound = match D.bind_bytes(statement.connection, index, SqlBlob, bytes) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxPrepareUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxPrepareUnavailable },
+        }
+        OutboxPrepared(Statement { connection: bound, kind: kind })
+    }
+
+    function close_statement(statement: Statement) -> () imports D = Sql {
+        D.close(statement.connection)
+    }
+
+    function stage(statement: Statement) -> OutboxWrite imports D = Sql {
+        if statement.kind == RECEIPT {
+            D.close(statement.connection)
+            return OutboxWriteUnavailable
+        }
+        let inserted = match D.step(statement.connection, false) {
+            SqlStepRow(row) => row,
+            SqlStepDone(done) => { D.close(done); return OutboxConflict },
+            SqlStepInvalidState(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepCancelled(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepRejected(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); return OutboxWriteUnavailable },
+        }
+        let done = match D.step(inserted, false) {
+            SqlStepDone(complete) => complete,
+            SqlStepRow(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepInvalidState(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepCancelled(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepRejected(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); return OutboxWriteUnavailable },
+        }
+        let finished = match D.finish(done) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxWriteUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxWriteUnavailable },
+        }
+        OutboxStaged(PreparedWrite { connection: finished })
+    }
+
+    function commit(pending: PreparedWrite) -> OutboxCommit imports D = Sql {
+        match D.commit(pending.connection) {
+            SqlApplied(next) => OutboxCommitted(CommittedWrite { connection: next }),
+            SqlOutcomeUnknown(next) => { D.close(next); OutboxOutcomeUnknown },
+            SqlRejected(next) => { D.close(next); OutboxCommitRejected },
+            SqlInvalidState(next) => { D.close(next); OutboxCommitRejected },
+            SqlInvalidParameter(next) => { D.close(next); OutboxCommitRejected },
+            SqlLimit(next) => { D.close(next); OutboxCommitRejected },
+        }
+    }
+
+    function abort(pending: PreparedWrite) -> () imports D = Sql {
+        // Closing the SQLite connection rolls back an open transaction.
+        D.close(pending.connection)
+    }
+
+    function close_committed(committed: CommittedWrite) -> () imports D = Sql {
+        D.close(committed.connection)
+    }
+
+    function read_receipt(statement: Statement) -> OutboxRead imports D = Sql {
+        if statement.kind != RECEIPT {
+            D.close(statement.connection)
+            return OutboxReadUnavailable
+        }
+        match D.step(statement.connection, false) {
+            SqlStepRow(row) => OutboxValue(StoredValue { connection: row }),
+            SqlStepDone(done) => { D.close(done); OutboxMissing },
+            SqlStepInvalidState(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepCancelled(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepRejected(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); OutboxReadUnavailable },
+        }
+    }
+
+    function receipt_matches(value: &StoredValue) -> Bool imports D = Sql {
+        match D.column(&value.connection, 1) {
+            SqlColumnInteger(equal) => equal == 1,
+            SqlColumnMissing => false,
+            SqlColumnNull => false,
+            SqlColumnText(_) => false,
+            SqlColumnBlob(_) => false,
+        }
+    }
+
+    function read_state(target: &Slice<UInt8>, key: Int64) -> OutboxRead imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxReadUnavailable }
+        let mutable sql: [UInt8; 100] = [0; 100]
+        let chunk_0 = B.copy(&mutable sql, 0, &"SELECT revision, value FROM truss_outbox_entries WHERE ", 0, 55)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 55, &"state_key = ?1 ORDER BY revision DESC LIMIT 1", 0, 45)
+        proof { assert chunk_1.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxReadUnavailable },
+        }
+        let statement = match D.prepare(connection, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxReadUnavailable },
+        }
+        let bound = match D.bind_scalar(statement, 0, SqlInteger(key)) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxReadUnavailable },
+        }
+        match D.step(bound, false) {
+            SqlStepRow(row) => OutboxValue(StoredValue { connection: row }),
+            SqlStepDone(next) => { D.close(next); OutboxMissing },
+            SqlStepInvalidState(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepCancelled(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepRejected(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); OutboxReadUnavailable },
+        }
+    }
+
+    function read_message(target: &Slice<UInt8>, operation: Int64) -> OutboxRead imports D = Sql, B = Bytes {
+        if target.len < 2 or target[0] != '/' { return OutboxReadUnavailable }
+        let mutable sql: [UInt8; 71] = [0; 71]
+        let chunk_0 = B.copy(&mutable sql, 0, &"SELECT revision, message FROM truss_outbox_entries WHERE ", 0, 57)
+        proof { assert chunk_0.ok }
+        let chunk_1 = B.copy(&mutable sql, 57, &"operation = ?1", 0, 14)
+        proof { assert chunk_1.ok }
+        let connection = match D.open(target) {
+            Success(opened) => opened,
+            Error(_) => { return OutboxReadUnavailable },
+        }
+        let statement = match D.prepare(connection, &sql) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxReadUnavailable },
+        }
+        let bound = match D.bind_scalar(statement, 0, SqlInteger(operation)) {
+            SqlApplied(ready) => ready,
+            SqlInvalidState(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlInvalidParameter(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlLimit(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlRejected(next) => { D.close(next); return OutboxReadUnavailable },
+            SqlOutcomeUnknown(next) => { D.close(next); return OutboxReadUnavailable },
+        }
+        match D.step(bound, false) {
+            SqlStepRow(row) => OutboxValue(StoredValue { connection: row }),
+            SqlStepDone(next) => { D.close(next); OutboxMissing },
+            SqlStepInvalidState(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepNeedParameter(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepCancelled(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepRejected(next) => { D.close(next); OutboxReadUnavailable },
+            SqlStepOutcomeUnknown(next) => { D.close(next); OutboxReadUnavailable },
+        }
+    }
+
+    function value_revision(value: &StoredValue) -> Int64 imports D = Sql {
+        match D.column(&value.connection, 0) {
+            SqlColumnInteger(revision) => if revision >= 0 { revision } else { 0 },
+            SqlColumnMissing => 0,
+            SqlColumnNull => 0,
+            SqlColumnText(_) => 0,
+            SqlColumnBlob(_) => 0,
+        }
+    }
+
+    function value_length(value: &StoredValue) -> UnsignedWord imports D = Sql {
+        match D.column(&value.connection, 1) {
+            SqlColumnBlob(length) => length,
+            SqlColumnMissing => 0,
+            SqlColumnNull => 0,
+            SqlColumnText(_) => 0,
+            SqlColumnInteger(_) => 0,
+        }
+    }
+
+    function value_byte(value: &StoredValue, offset: UnsignedWord) -> Option<UInt8> imports D = Sql {
+        D.column_byte(&value.connection, 1, offset)
+    }
+
+    function close_value(value: StoredValue) -> () imports D = Sql { D.close(value.connection) }
+}

@@ -1,0 +1,7 @@
+package "truss/database/sql/outbox/sqlite" {
+    requires TransactionalOutbox from "truss/database/sql/outbox" version "1.0.0"
+    requires Sql from "truss/database/sql" version "1.0.0"
+    bind Sql to provider "truss/database/sqlite/system" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+}

@@ -8,7 +8,7 @@ Choose a package by task. Its README explains the contract guarantees you can us
 | [Collections](collections/) | [Vec](collections/vec/), [Deque](collections/deque/), [Heap](collections/heap/), [Map](collections/map/), [OwningMap](collections/owning-map/), [OwningSet](collections/owning-set/), [ScalarMap](collections/scalar-map/), [ByteMap](collections/byte-map/), [Sort](collections/sort/), [WordCounts](collections/word-counts/) |
 | [Compression](compress/) | [DEFLATE](compress/deflate/), [Gzip](compress/gzip/), [Zlib](compress/zlib/) |
 | [Cryptography](crypto/) | [SHA-256](crypto/sha256/), [HMAC-SHA-256](crypto/hmac-sha256/), [PBKDF2-SHA-256](crypto/pbkdf2-sha256/), [System randomness](crypto/random/) |
-| [Database](database/) | [SQL](database/sql/), [SQLite](database/sqlite/), [PostgreSQL](database/postgres/), [Connection pools](database/sql/pool/owned/) |
+| [Database](database/) | [SQL](database/sql/), [SQLite](database/sqlite/), [PostgreSQL](database/postgres/), [Connection pools](database/sql/pool/owned/), [Transactional outbox](database/sql/outbox/) |
 | [Encoding](encoding/) | [Byte order](encoding/byte-order/), [UTF-8](encoding/utf8/), [Streaming UTF-8](encoding/streaming-utf8/), [JSON](encoding/json/), [JSON streams](encoding/json-stream/), [Typed JSON](encoding/json-codec/), [CSV](encoding/csv/), [Numbers](encoding/numbers/), [Decimal](encoding/decimal/), [Base64](encoding/base64/), [Hex](encoding/hex/), [Varint](encoding/varint/), [Journal frames](encoding/journal-frame/) |
 | [Hashing](hash/) | [Adler-32](hash/adler32/), [CRC-32 and CRC-32C](hash/crc32/) |
 | [HTML](html/) | [Templates](html/template/) |

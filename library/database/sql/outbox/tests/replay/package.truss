@@ -1,0 +1,6 @@
+package "sql-outbox-replay-test" {
+    requires TransactionalOutbox from "truss/database/sql/outbox" version "1.0.0"
+    bind TransactionalOutbox to provider "truss/database/sql/outbox/sqlite" version "1.0.0"
+    requires Files from "truss/io/files" version "1.0.0"
+    bind Files to provider "truss/io/files/local" version "1.0.0"
+}
