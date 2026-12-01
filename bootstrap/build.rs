@@ -6,13 +6,21 @@ use std::{env, fs, io, path::Path};
 #[path = "src/digest.rs"]
 mod digest;
 
+#[allow(dead_code)]
+#[path = "src/target.rs"]
+mod target;
+
 fn main() -> io::Result<()> {
     let mut input = b"truss-bootstrap-source-build-v1\0".to_vec();
     for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src"] {
         println!("cargo:rerun-if-changed={path}");
         fingerprint(Path::new(path), &mut input)?;
     }
-    input.extend_from_slice(env::var("TARGET").expect("Cargo target").as_bytes());
+    let cargo_target = env::var("TARGET").expect("Cargo target");
+    input.extend_from_slice(cargo_target.as_bytes());
+    if let Some(target) = target::Target::parse(cargo_target.as_ref()) {
+        println!("cargo:rustc-env=TRUSS_NATIVE_TEST_TARGET={}", target.name());
+    }
     println!(
         "cargo:rustc-env=TRUSS_BOOTSTRAP_FINGERPRINT={}",
         digest::sha256(&input)

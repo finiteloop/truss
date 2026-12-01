@@ -1436,7 +1436,7 @@ mod tests {
             ),
             (
                 "record Unused<T> { child: &T }",
-                "outside the logical storage contract profile",
+                "logical borrow requires a slice or an opaque nominal",
             ),
             (
                 "record Unused<T> { child: Option<Unused<T>> }",

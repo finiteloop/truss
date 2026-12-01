@@ -54,15 +54,16 @@ mkdir -p "$sources" "$stage/work" "$install_root/bin" "$install_root/share/truss
             -o \( ! -type d ! -name .DS_Store ! -path 'library/*.py' -print0 \) > "$manifest"
     fi
     # Live fixtures use checkout tooling that is outside the installed library.
+    # The inventory lists files, so match the contents of each excluded directory.
     COPYFILE_DISABLE=1 tar -cf "$stage/sources.tar" --no-recursion --null \
-        --exclude=library/network/tls-stream/tests/openssl \
-        --exclude=library/network/dns/configured/client/tests/loopback \
-        --exclude=library/network/http-server/tests/reactor \
-        --exclude=library/network/http-two/tests/reactor \
-        --exclude=library/database/sql/pool/owned/tests/postgres \
-        --exclude=library/database/sql/pool/owned/tests/sqlite \
+        --exclude='library/network/tls-stream/tests/openssl/*' \
+        --exclude='library/network/dns/configured/client/tests/loopback/*' \
+        --exclude='library/network/http-server/tests/reactor/*' \
+        --exclude='library/network/http-two/tests/reactor/*' \
+        --exclude='library/database/sql/pool/owned/tests/postgres/*' \
+        --exclude='library/database/sql/pool/owned/tests/sqlite/*' \
         --exclude=library/database/postgres/test-fixtures/commit-fault.sql \
-        --exclude=library/io/rooted-files/tests/stream-relay/linux \
+        --exclude='library/io/rooted-files/tests/stream-relay/linux/*' \
         --exclude=library/io/rooted-files/tests/stream-relay/check-linux.sh \
         -T "$manifest"
 )

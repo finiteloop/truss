@@ -15,7 +15,16 @@ check_log() {
 
 children() {
     if [ "$(uname -s)" = Linux ]; then
-        cat "/proc/$1/task/$1/children" 2>/dev/null || :
+        if [ -r "/proc/$1/task/$1/children" ]; then
+            cat "/proc/$1/task/$1/children" 2>/dev/null || :
+        else
+            # Some Linux hosts expose parent PIDs without the task children file.
+            cat /proc/[0-9]*/status 2>/dev/null |
+                awk -v parent="$1" '
+                    /^Pid:/ { pid = $2 }
+                    /^PPid:/ && $2 == parent { print pid }
+                '
+        fi
     else
         pgrep -P "$1" || :
     fi
