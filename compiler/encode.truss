@@ -1820,11 +1820,13 @@ function a64_emit_record(
         state.frame_registers = a64_frame_register_plan(words, cursor, rotates)
     }
     if operation == 4 {
+        let compared = a64_frame_slice_length_branch(words, cursor, code, state)
+        if compared != cursor { return compared }
         let record_load = a64_frame_record_load(words, cursor, code, state)
         if record_load != cursor { return record_load }
         let record_store = a64_frame_record_store(words, cursor, rotates, code, state)
         if record_store != cursor { return record_store }
-        let scalar_store = a64_frame_index_store(words, cursor, rotates, code, state)
+        let scalar_store = a64_frame_index_store(words, cursor, rotates, false, code, state)
         if scalar_store != cursor { return scalar_store }
         let next = a64_local_increment(words, cursor, code, state)
         if next != cursor { return next }
@@ -1928,7 +1930,7 @@ function native_program_size(
         if debug_traps {
             cursor = a64_debug_record(words, cursor, &mutable empty_code[0..0], &mutable empty_relocations[0..0], &mutable state)
         } else {
-            let boundary = a64_frame_loop_boundary(&words[0..length], uses, cursor, leaf.end,
+            let boundary = a64_frame_boundary(&words[0..length], uses, cursor, leaf.end, &rotates[0..rotate_count],
                 &mutable empty_code[0..0], &mutable state)
             if boundary != cursor { cursor = boundary }
             else {
@@ -1993,7 +1995,7 @@ function encode_program(
         if debug_traps {
             cursor = a64_debug_record(words, cursor, code, relocations, &mutable state)
         } else {
-            let boundary = a64_frame_loop_boundary(&words[0..length], uses, cursor, leaf.end,
+            let boundary = a64_frame_boundary(&words[0..length], uses, cursor, leaf.end, &rotates[0..rotate_count],
                 code, &mutable state)
             if boundary != cursor { cursor = boundary }
             else {

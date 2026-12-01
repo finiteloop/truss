@@ -8,6 +8,7 @@ implementation InlineDecimal of DecimalCodec {
         let first: UnsignedWord = if negative { 1 } else { 0 }
         if first >= input.len { return DecimalMalformed(first) }
         let limit = if negative { NEGATIVE_LIMIT } else { POSITIVE_LIMIT }
+        let last_digit: UInt64 = if negative { 8 } else { 7 }
         let mutable at = first
         let mutable fraction = false
         let mutable scale: UInt8 = 0
@@ -29,7 +30,9 @@ implementation InlineDecimal of DecimalCodec {
                     scale = scale + 1
                 }
                 let digit = UInt64(byte - 48)
-                if magnitude > (limit - digit) / 10 { return DecimalOutOfRange(at) }
+                // Both signed limits have the same quotient by ten.
+                if magnitude > 922337203685477580
+                    or (magnitude == 922337203685477580 and digit > last_digit) { return DecimalOutOfRange(at) }
                 magnitude = magnitude * 10 + digit
             }
             at = at + 1

@@ -1,0 +1,9 @@
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord
+    imports B = Base64 effects { read(input), write(out) }
+{
+    match B.decode(input, &mutable out[1..out.len]) {
+        Written(n) => { out[0] = 1; n + 1 },
+        InvalidInput => { out[0] = 0; 1 },
+        InsufficientSpace => { out[0] = 2; 1 },
+    }
+}

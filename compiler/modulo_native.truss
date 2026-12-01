@@ -1,5 +1,32 @@
 // Copyright Bret Taylor
 
+// Match two adjacent local stores: q = n / d, r = n modulo d. Storing q
+// must not change n before its second read. A nonzero UInt64 literal makes
+// both operations total, and n - q*d is the exact unsigned remainder.
+function a64_frame_literal_divmod(
+    words: &Slice<UnsignedWord>, cursor: UnsignedWord,
+    code: &mutable Slice<UnsignedWord>, state: &mutable A64Encoder,
+) -> Bool effects { read(words), write(code), read(state), write(state) } {
+    if words.len - cursor < 32 or words[cursor] != 4 or words[cursor + 4] != 3
+        or words[cursor + 6] != 0 or words[cursor + 9] != 64 { return false }
+    let dividend = words[cursor + 1]
+    let divisor = words[cursor + 5]
+    if divisor == 0 or bitwise_and(divisor, divisor - 1) == 0
+        or words[cursor + 13] == dividend
+        or words[cursor + 16] != 4 or words[cursor + 17] != dividend
+        or words[cursor + 20] != 3 or words[cursor + 21] != divisor or words[cursor + 22] != 0
+        or words[cursor + 24] != 24 or words[cursor + 25] != 64 or words[cursor + 28] != 5 {
+        return false
+    }
+    a64_load_local(code, state, dividend, 9)
+    a64_move_immediate(code, state, 0, divisor)
+    a64_write(code, state, a64_three_registers(A64_UDIV, 11, 9, 0))
+    a64_write(code, state, a64_three_registers(A64_MSUB, 0, 11, 0) + 1024 * 9)
+    a64_store_local(code, state, words[cursor + 13], 11)
+    a64_store_local(code, state, words[cursor + 29], 0)
+    true
+}
+
 // The literal is the top operand of an unsigned remainder. Both records
 // belong to the same basic block, so the literal need not be materialized.
 function a64_literal_modulo_width(

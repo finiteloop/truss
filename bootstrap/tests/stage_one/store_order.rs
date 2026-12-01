@@ -116,3 +116,68 @@ function main() -> UInt8 {
         "{report}"
     );
 }
+
+#[test]
+fn only_a_dominating_guard_on_the_same_slice_and_index_can_replace_the_access_check() {
+    let fixture = Fixture::new();
+    let compiler = fixture.stage_one();
+    let source = r#"
+function guarded(src: &Slice<UInt8>, dst: &mutable Slice<UInt8>, i: UInt64) -> UInt8
+    effects { read(src), write(dst) } {
+    if i >= src.len { return 81 }
+    if i >= dst.len { return 82 }
+    let value = src[i]
+    dst[i] = value
+    value
+}
+function changed(src: &Slice<UInt8>, init: UInt64, next: UInt64) -> UInt8 effects { read(src) } {
+    let mutable at = init
+    if at >= src.len { return 81 }
+    at = next
+    let value = src[at]
+    value
+}
+function other(src: &Slice<UInt8>, dst: &mutable Slice<UInt8>, i: UInt64) -> UInt8 effects { read(src), write(dst) } {
+    if i >= src.len { return 81 }
+    dst[i] = 99
+    99
+}
+function bypass(src: &Slice<UInt8>, at: UInt64, check: Bool) -> UInt8 effects { read(src) } {
+    if check { if at >= src.len { return 81 } }
+    let value = src[at]
+    value
+}
+function main() -> UInt8 effects { read_stdin, write_stdout } {
+    let mode = read_byte()
+    let i = UInt64(read_byte())
+    let src: [UInt8; 2] = [11, 17]
+    let mutable dst: [UInt8; 1] = [0]
+    if mode == 0 {
+        write_byte(guarded(&src, &mutable dst, i))
+        write_byte(dst[0])
+    } else if mode == 1 { write_byte(changed(&src, 0, i)) }
+    else if mode == 2 { write_byte(other(&src, &mutable dst, i)) }
+    else { write_byte(bypass(&src, i, mode == 3)) };
+    0
+}
+"#;
+    let pkg = package(&fixture, "guarded-index", source);
+    let bootstrap = fixture.0.join("guarded-index-bootstrap");
+    fixture.bootstrap(&pkg, &bootstrap);
+    let bytes = succeed(fixture.compile(&compiler, source.as_bytes()));
+    let native = fixture.save_executable(&bytes, "guarded-index-native");
+    for executable in [&bootstrap, &native] {
+        for (input, expected) in [
+            ([0, 0], &[11, 11][..]),
+            ([0, 1], &[82, 0]),
+            ([0, 2], &[81, 0]),
+            ([1, 1], &[17]),
+            ([3, 2], &[81]),
+        ] {
+            assert_eq!(succeed(fixture.compile(executable, &input)), expected);
+        }
+        for input in [[1, 2], [2, 1], [4, 2]] {
+            assert_eq!(fixture.compile(executable, &input).status.signal(), Some(5));
+        }
+    }
+}

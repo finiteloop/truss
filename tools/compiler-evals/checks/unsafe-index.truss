@@ -1,0 +1,14 @@
+function at(input: &Slice<UInt8>, initial: UInt64, next: UInt64) -> UInt8 effects { read(input) } {
+    let mutable index = initial
+    if index >= input.len { return 81 }
+    index = next
+    let value = input[index]
+    value
+}
+
+function main() -> UInt8 effects { read_stdin, write_stdout } {
+    let i = UInt64(read_byte())
+    let j = UInt64(read_byte())
+    write_byte(at(&"ab", i, j))
+    0
+}

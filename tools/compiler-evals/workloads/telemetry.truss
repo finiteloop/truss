@@ -1,0 +1,31 @@
+// Each packet gives the expected output length, then (run length, sample) pairs.
+function expand(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Bool effects { read(input), write(output) } {
+    let mutable src: UnsignedWord = 0
+    let mutable dst: UnsignedWord = 0
+    while src < input.len {
+        let count = UnsignedWord(input[src])
+        src = src + 1
+        if src >= input.len { return false }
+        let sample = input[src]
+        src = src + 1
+        if count == 0 { return false }
+        let mutable i: UnsignedWord = 0
+        while i < count {
+            if dst >= output.len { return false }
+            output[dst] = sample
+            dst = dst + 1
+            i = i + 1
+        }
+    }
+    dst == output.len
+}
+
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord effects { read(input), write(out) } {
+    out[0] = 0
+    if input.len < 2 { return 1 }
+    let n = UnsignedWord(input[0]) + 256 * UnsignedWord(input[1])
+    if n >= out.len { return 1 }
+    if expand(&input[2..input.len], &mutable out[1..n + 1]) == false { return 1 }
+    out[0] = 1
+    n + 1
+}

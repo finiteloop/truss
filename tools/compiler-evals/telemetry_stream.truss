@@ -1,0 +1,42 @@
+// Stream length-prefixed telemetry packets to length-prefixed decoded records.
+function main() -> UInt8 imports F = Files effects { host_io } {
+    let mutable input: [UInt8; 32768] = [0; 32768]
+    let mutable output: [UInt8; 65536] = [0; 65536]
+    let mutable left: UnsignedWord = 0
+    let mutable written: UnsignedWord = 0
+    let mutable eof = false
+    while eof == false {
+        if left == input.len { return 2 }
+        let n = match F.read_input(&mutable input[left..input.len]) {
+            Progress(size) => size,
+            EndOfInput => { eof = true; 0 },
+            Interrupted => 0,
+            Failed(_) => { return 4 },
+        }
+        let used = left + n
+        let mutable pos: UnsignedWord = 0
+        let mutable partial = false
+        while used - pos >= 2 and partial == false {
+            let length = UnsignedWord(input[pos]) + 256 * UnsignedWord(input[pos + 1])
+            if length > used - pos - 2 { partial = true }
+            else {
+                if output.len - written < 4098 {
+                    if F.write_all_output(&output[0..written]) == false { return 4 }
+                    written = 0
+                }
+                pos = pos + 2
+                let nout = evaluate(&input[pos..pos + length], &mutable output[written + 2..written + 4098])
+                if nout == 0 or nout > 4096 { return 3 }
+                output[written] = UInt8(nout modulo 256)
+                output[written + 1] = UInt8(nout / 256)
+                written = written + 2 + nout
+                pos = pos + length
+            };
+        }
+        left = used - pos
+        let mutable i: UnsignedWord = 0
+        while i < left { input[i] = input[pos + i]; i = i + 1 }
+    }
+    if left != 0 { return 2 }
+    if F.write_all_output(&output[0..written]) { 0 } else { 4 }
+}

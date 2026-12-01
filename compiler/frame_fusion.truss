@@ -100,6 +100,9 @@ function a64_frame_scalar_store(
     }
     if words.len - cursor < 16 or a64_frame_scalar_operand(words[cursor + 4]) == false
         or words[cursor + 12] != 5 { return cursor }
+    if words[cursor + 8] == 23 and a64_frame_literal_divmod(words, cursor, code, state) {
+        return cursor + 32
+    }
     let modulo_width = a64_literal_modulo_width(words, cursor + 4, cursor + 12)
     if modulo_width != 0 {
         a64_frame_scalar(code, state, words[cursor], words[cursor + 1], 9)
@@ -356,11 +359,75 @@ function a64_guarded_store_load(
     access + 4
 }
 
+// Prove a local index on the continuation of "if index >= slice.len { return ... }".
+// The label must have exactly one incoming branch and no fallthrough. Walk back
+// across consecutive guards and straight-line operations that preserve all three
+// locals. Calls, indirect writes, joins and unknown operations end the search.
+function a64_dominating_index_guard(
+    words: &Slice<UnsignedWord>, uses: &Slice<UnsignedWord>, access: UnsignedWord,
+) -> Bool effects { read(words), read(uses) } {
+    let base = words[access + 1]
+    let length = words[access + 5]
+    let index = words[access + 9]
+    let mutable at = access
+    while at >= 4 and access - at < 128 {
+        at = at - 4
+        let op = words[at]
+        if op == 7 {
+            let label = words[at + 1]
+            if at < 4 or words[at - 4] != 2 or label >= uses.len / 2 { return false }
+            let incoming = uses[2 * label]
+            if incoming < 21 or incoming >= at or incoming != uses[2 * label + 1] { return false }
+            let guard = incoming - 21
+            if words[guard] != 4 or words[guard + 4] != 4 or words[guard + 8] != 4
+                or words[guard + 12] != 19 or words[guard + 16] != 35 or words[guard + 17] != 64
+                or words[guard + 20] != 9 { return false }
+            if words[guard + 1] == index and words[guard + 5] == base and words[guard + 9] == length {
+                return true
+            }
+            at = guard
+        } else if op == 5 {
+            let slot = words[at + 1]
+            if slot == base or slot == length or slot == index { return false }
+        } else if op != 3 and op != 4 and op != 17 and op != 19
+            and (op < 20 or op > 24) and (op < 30 or op > 36) { return false };
+    }
+    false
+}
+
+// A slice length discards its base. Compare the two locals directly and keep
+// the original branch target, including on the error path.
+function a64_frame_slice_length_branch(
+    words: &Slice<UnsignedWord>, cursor: UnsignedWord, code: &mutable Slice<UnsignedWord>, state: &mutable A64Encoder,
+) -> UnsignedWord effects { read(words), write(code), read(state), write(state) } {
+    if words.len - cursor < 24 or words[cursor + 4] != 4 or words[cursor + 8] != 4
+        or words[cursor + 12] != 19 or words[cursor + 16] != 35 or words[cursor + 17] != 64
+        or words[cursor + 20] != 9 { return cursor }
+    let index = a64_frame_operand_register(code, state, 4, words[cursor + 1], 9)
+    let length = a64_frame_operand_register(code, state, 4, words[cursor + 9], 0)
+    a64_write(code, state, a64_three_registers(A64_SUBS, 31, index, length))
+    a64_compare_branch(code, state, 9, words[cursor + 21], a64_inverse_compare(35), 0)
+    cursor + 24
+}
+
+function a64_frame_guarded_index_load(
+    words: &Slice<UnsignedWord>, cursor: UnsignedWord,
+    code: &mutable Slice<UnsignedWord>, state: &mutable A64Encoder,
+) -> UnsignedWord effects { read(words), write(code), read(state), write(state) } {
+    if words.len - cursor < 20 or words[cursor + 16] != 5 { return cursor }
+    let base = a64_frame_operand_register(code, state, 4, words[cursor + 1], 2)
+    let index = a64_frame_operand_register(code, state, 4, words[cursor + 9], 3)
+    let opcode = A64_LOAD_INDEXED + 1073741824 * a64_element_shift(integer_bits(words[cursor + 13]))
+    a64_write(code, state, a64_three_registers(opcode, 0, base, index))
+    a64_store_local(code, state, words[cursor + 17], 0)
+    cursor + 20
+}
+
 // Keep the guard and its descriptor before the entire right-hand side.
 // The expression uses X10–X15, leaving the guarded operands intact in
 // their incoming, promoted or temporary registers.
 function a64_frame_index_store(
-    words: &Slice<UnsignedWord>, cursor: UnsignedWord, rotates: &Slice<UnsignedWord>,
+    words: &Slice<UnsignedWord>, cursor: UnsignedWord, rotates: &Slice<UnsignedWord>, proven: Bool,
     code: &mutable Slice<UnsignedWord>, state: &mutable A64Encoder,
 ) -> UnsignedWord effects { read(words), read(rotates), write(code), read(state), write(state) } {
     if words.len - cursor < 24 or words[cursor + 4] != 4 or a64_frame_scalar_operand(words[cursor + 8]) == false
@@ -370,9 +437,11 @@ function a64_frame_index_store(
     if end == value { return cursor }
 
     let base = a64_frame_operand_register(code, state, 4, words[cursor + 1], 2)
-    let length = a64_frame_operand_register(code, state, 4, words[cursor + 5], 1)
     let index = a64_frame_operand_register(code, state, words[cursor + 8], words[cursor + 9], 3)
-    a64_register_index_guard(code, state, index, length)
+    if proven == false {
+        let length = a64_frame_operand_register(code, state, 4, words[cursor + 5], 1)
+        a64_register_index_guard(code, state, index, length)
+    }
     let store = end - 4
     let guard = A64StoreGuard {
         base: words[cursor + 1], length: words[cursor + 5],

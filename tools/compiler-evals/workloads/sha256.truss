@@ -1,0 +1,5 @@
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord
+    imports S = Sha256 effects { read(input), write(out) }
+{
+    if S.digest(input, &mutable out[0..32]) { 32 } else { 0 }
+}

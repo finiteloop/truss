@@ -1,0 +1,31 @@
+// Quantity left after one day. A morning balance below 96 triggers a 480-unit delivery.
+function close_day(stock: UInt64, demand: UInt64) -> UInt64
+    requires stock <= 1024 and demand <= 96
+    ensures if stock < 96 { to_natural(result) + to_natural(demand) == to_natural(stock) + 480 } else { to_natural(result) + to_natural(demand) == to_natural(stock) }
+    terminates
+{
+    if stock < 96 { stock + 480 - demand } else { stock - demand }
+}
+
+function scenario(seed: UInt64) -> UInt64 {
+    let mutable state = seed
+    let mutable stock: UInt64 = 700 + seed modulo 256
+    let mutable inventory_days: UInt64 = 0
+    let mutable day: UInt64 = 0
+    while day < 365 {
+        state = (state * 109 + 89) modulo 65521
+        let demand = state modulo 97
+        if stock > 1024 or demand > 96 { return 0 }
+        stock = close_day(stock, demand)
+        inventory_days = inventory_days + stock
+        day = day + 1
+    }
+    inventory_days
+}
+
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord effects { read(input), write(out) } {
+    if input.len != 2 { out[0] = 0; return 1 }
+    let seed = 256 * UInt64(input[0]) + UInt64(input[1])
+    put_word(scenario(seed), out)
+    8
+}

@@ -1,0 +1,8 @@
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord
+    imports J = Json effects { read(input), write(out) }
+{
+    let mutable stack: [UInt8; 128] = [0; 128]
+    let result = J.validate(input, &mutable stack)
+    out[0] = if result.valid { 1 } else { 0 }
+    1
+}

@@ -344,6 +344,76 @@ function main() -> UInt8 {
 }
 
 #[test]
+fn framed_literal_division_reuses_the_quotient_only_for_the_same_dividend() {
+    let fixture = Fixture::new();
+    let package = fixture.0.join("paired-divmod");
+    fs::create_dir(&package).unwrap();
+    fs::write(
+        package.join("package.truss"),
+        "package \"paired-divmod\" {}\n",
+    )
+    .unwrap();
+    fs::write(
+        package.join("main.truss"),
+        r#"
+record Split { quotient: UInt64, remainder: UInt64 }
+function split(n: UInt64) -> Split {
+    let q = n / 1000000000
+    let r = n modulo 1000000000
+    Split { quotient: q, remainder: r }
+}
+function overwritten(input: UInt64) -> UInt64 {
+    let mutable n = input
+    n = n / 10
+    let r = n modulo 10
+    r
+}
+function different(n: UInt64, other: UInt64) -> UInt64 {
+    let q = n / 10
+    let r = other modulo 10
+    q + r
+}
+function different_literal(n: UInt64) -> UInt64 {
+    let q = n / 10
+    let r = n modulo 11
+    q + r
+}
+function main() -> UInt8 {
+    let zero = split(0)
+    let exact = split(1000000000)
+    let last = split(18446744073709551615)
+    if zero.quotient != 0 or zero.remainder != 0 { return 1 }
+    if exact.quotient != 1 or exact.remainder != 0 { return 2 }
+    if last.quotient != 18446744073 or last.remainder != 709551615 { return 3 }
+    if overwritten(73) != 7 or different(73, 18) != 15 or different_literal(73) != 14 { return 4 }
+    0
+}
+"#,
+    )
+    .unwrap();
+    succeed(provider_cli(&package, "lock", &[]));
+    let stage_one = fixture.stage_one();
+    let native = package.join("build/aarch64-apple-darwin/paired-divmod");
+    for compiler in [Path::new(env!("CARGO_BIN_EXE_truss")), &stage_one] {
+        succeed(bounded_output(
+            Command::new(compiler).current_dir(&package).arg("build"),
+        ));
+        succeed(bounded_output(&mut Command::new(&native)));
+        succeed(bounded_output(
+            Command::new(compiler)
+                .current_dir(&package)
+                .args(["check", "--replay-only"]),
+        ));
+    }
+    let image = fs::read(native).unwrap();
+    let code = &image[machine_text_range(&image)];
+    let words = code.as_chunks::<4>().0;
+    // UDIV X11, X9, X0 followed by MSUB X0, X11, X0, X9.
+    let pair = [0x9ac0_092bu32.to_le_bytes(), 0x9b00_a560u32.to_le_bytes()];
+    assert_eq!(words.windows(2).filter(|w| *w == pair).count(), 1);
+}
+
+#[test]
 fn both_compilers_check_literal_unsigned_quotient_and_remainder() {
     let fixture = Fixture::new();
     let package = fixture.0.join("unsigned-remainder-proof");

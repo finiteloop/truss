@@ -171,17 +171,24 @@ function a64_frame_loop_finish(
 
 // Sizing and emission keep visiting every body label. They cap lookahead at
 // the active latch so scalar fusions cannot consume its counter update.
-function a64_frame_loop_boundary(
-    words: &Slice<UnsignedWord>, uses: &Slice<UnsignedWord>, cursor: UnsignedWord, leaf_end: UnsignedWord,
+function a64_frame_boundary(
+    words: &Slice<UnsignedWord>, uses: &Slice<UnsignedWord>, cursor: UnsignedWord, leaf_end: UnsignedWord, rotates: &Slice<UnsignedWord>,
     code: &mutable Slice<UnsignedWord>, state: &mutable A64Encoder,
-) -> UnsignedWord effects { read(words), read(uses), write(code), read(state), write(state) } {
+) -> UnsignedWord effects { read(words), read(uses), read(rotates), write(code), read(state), write(state) } {
     let latch = state.frame_loop.latch
     if latch != 0 {
         if cursor == latch { return a64_frame_loop_finish(words, cursor, code, state) }
     } else if words[cursor] == 7 and cursor >= leaf_end {
         return a64_frame_loop_begin(words, uses, cursor, code, state)
     };
-    cursor
+    let end = if latch == 0 { words.len } else { latch }
+    if cursor < leaf_end or end - cursor < 16 or words[cursor] != 4 or words[cursor + 4] != 4
+        or words[cursor + 8] != 4 { return cursor }
+    let access = words[cursor + 12]
+    if access != 17 and access != INDEXED_STORE_GUARD { return cursor }
+    if a64_dominating_index_guard(words, uses, cursor) == false { return cursor }
+    if access == 17 { return a64_frame_guarded_index_load(&words[0..end], cursor, code, state) }
+    a64_frame_index_store(&words[0..end], cursor, rotates, true, code, state)
 }
 
 function native_branch_uses(words: &Slice<UnsignedWord>, length: UnsignedWord)

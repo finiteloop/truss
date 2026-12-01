@@ -1,0 +1,8 @@
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord
+    imports U = Utf8 effects { read(input), write(out) }
+{
+    let result = U.validate(input)
+    out[0] = if result.valid { 1 } else { 0 }
+    put_word(UInt64(result.prefix), &mutable out[1..9])
+    9
+}

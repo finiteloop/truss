@@ -1,27 +1,39 @@
 truss-proof-v1
 
 claim operation InlineDecimal.format {
-  subject f2b965c39ea08f2192319c34584270b6eb8dc5dc447d7fbf2163caaf8d0780f3
+  subject f39721998bead102c2f1b2a7f98528a496f66adc69049e3c5b08f7f1d66fa702
 }
 
 claim operation InlineDecimal.parse {
-  subject d844146f9a69d9f9608a8bf99a6e1a38bb09866e3250a57fab6e8996b59a0805
-  root 4f91e5142690f60f13c7efca3e18649e322c4e21106b8d3f2ba04cabe40753f0
-  root 77229c61b59093cb868c4bacb0ba41c216b84993df5bbb23b6680d67494e699a
-  root 9def036739aa05e861bd3ef45ed4480f7b861d96bee1a6d4681ea7a2a3083ef7
-  root 4ad018e64ca25148a2bf4a3cac73f386a37bc1bd26e82264206dd7c4dc6528b9
-  root 0034a60826c9c50dfa796a11cc145fe6c68cf065bce1b7fd304673a4691325ac
-  root 87378a23bafb34a7fd6a9719805334f39017ab14b3618a320df9e3538550cb65
-  root 14716c86f2dfdf6dca31a58a063cda45b5652069a9ad3670d3208ef0e9d495a2
-  root cec656e6c1fa82edc2d62b50fb288ec031af7f30b4a5a9cdf8b5aabfa08cd8f1
-  root 732ff59104fdd189d424bc793e3fa188d60f40608753c71337cc36de4fefad7d
-  root 8369c343839b75645eb2a061cecbe47d2cbaa6cd11bd8a83f2864fec0f07299c
-  root f60a7b9cf21dd78b4fab4535309ff1b2746c59b53dab6f2484252d5743fc6712
-  root 54ce25f68b307be3ba8931f28dfee3976b9d23174f23222d5546b731d1d96f4d
+  subject 20999f6546bd1fe214f0c136e4fd45f1e08d620c386bbae81fb0611e9b78ac6c
+  root 797dbfabb65391c7ea3b1a26888daec99a4c13054b1e1a7598978de5f87cb32a
+  root 480c396b123670dc5e434c26b1a49bf5ed258248973d4803a1daaf90e71639d7
+  root 3d627210d7e6836d14fecd9446139d66135a2f4450b1b9cce646a59b05526f29
+  root 89dad670fdd561e977f7cdac8a0df7df60a6d73c623e21e974b4b5b65c21fb38
+  root 867398d57bcd3202e6a5b7938135d36ec44f8f6ded88655dd3bf21b13baa72e9
+  root d2e1cd12a9c8d901babd4552a1f49b62ccd74e45f96d91599ff141d4be8a358e
+  root d73c0922466435b1743af2317b23e0f51b29cfd91f977f895c6a205bea34a282
+  root ac4d182a91fe47c2e02dd9823f5e60cdc1c03ebb638ffc792fab2ff9a617fe4e
+  root 124db4c5facaaebd57ba57a15632603eefe9ca3628e60523b09c586aa0805aa1
+  root 4a02eee71143d6c34ff57faa2b21d8f8e97b3672e4376583f0f35d1ea50eaa0a
+  root 74c1f0e2239fd344e5643fc0bd4c9b24824372f088ceb7a2a6659fbc685f8d3e
+  root 37c1fc4d96a2fd87f7f72f5527f4ed70438d0b18d79cf6a71d2365fefb0844c0
+  root d14d8af35f18e928230fa6104099daac495c6eb18bdbebfc792af1ce8a9d6cf8
+  root 126dd919b7648a2f42ab6fd1894ec331a9289b65b78727f59c2e9e22e6c42e34
+  root e139b7d62f98297a2796596be84ec7dfe77b50a97b19744be32900117b97f6b6
+  root 57ea9207beb9be160cf58bb1d4828e7a3721cceb564fc358d85f720f83b0ee65
+  root a0177a099f43bfe5334f608c2e6341d1b5153a6d707e91f74ead0ac8b28da861
+  root 0d999f72e0fc92e207d1dddde1246d9949c1e4883aa935fad0847f8d69bd5b31
+  root c4ac214311cb748f18e0ce7c4d95127417830884f9ed99f607fb6da47273e5ce
+  root 9152606ad00d386da4b6edba23206ab0720a49a27a11436206481153439c603b
+  root ac1757635bae153e98392d227ad242525234c34714e3f9b61793dafeccb6c919
+  root d247d4b5ebd87feafb079c444561b4aa5707eddf8b7a9b223582addf0eb370a6
+  root 898c9370d971e67ce6ac04bc5559e1742b70cfa13d2dfdea01cab4f31394579d
+  root 31f50cc58abd146c934fe16fc23e62764dc9437ca1b064021a251aa923309a03
 }
 
 claim support InlineDecimal.emit {
-  subject 88ceb107852a3bd0bd0584468f3afb2cbd536cb29af78951e39f4702c83d9b38
+  subject 17e92fe2f58254ca1ba79ccedfc243883c7827927f102f3576160941760c6a0f
   root 9019e4e56d023105c2d336080f8b69c7a9254b13a41e0de921bc3a5d14127a58
   root 280044db927808260c54a2b348a0bec4e5abd569283477bde2b14523e3308646
   root 5fd6841a804d27911727a3cc16542ef545b23f94a18ab367f995c410ed85ce0c
@@ -97,6 +109,14 @@ witness affine 280044db927808260c54a2b348a0bec4e5abd569283477bde2b14523e3308646 
   combine 1 * @0 + 1 * @3
 }
 
+witness affine 797dbfabb65391c7ea3b1a26888daec99a4c13054b1e1a7598978de5f87cb32a for 0604d587cdf9e11344eff6b2f4d62be9971118ca44b80ebde76c46674ba4dfca {
+  premise 0
+  premise 20
+  premise 24
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
 witness affine 5fd6841a804d27911727a3cc16542ef545b23f94a18ab367f995c410ed85ce0c for 06273bbdd8ef31d9560edf46bf29c6ded5695a61e3db2a747f43c9a740e18cd6 {
   premise 7
   premise 24
@@ -113,22 +133,28 @@ witness affine 4533012265b2a5333f78f19c3c9ee33c5b7c2ebc425d2b6d343258acf64bcb32 
   combine 1 * @1 + 1 * @3
 }
 
-witness affine 4f91e5142690f60f13c7efca3e18649e322c4e21106b8d3f2ba04cabe40753f0 for 0c5b309c31116e16b5d8fda38d0a3fbbea80268aff1c26627030dcb0cce5ecf3 {
-  premise 0
-  premise 16
-  premise 20
-  premise 32
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
-}
-
 witness affine beb227913c38ea00e8d74f18beceef6826045da7b67cbecc89be3ba82d9fc341 for 0cd902435fbf2067c778ad4f61d355722d7b56b3cdfc98e6609cecc9bf3ef962 {
   premise 0
   premise 4
   negated-goal
   combine 1 * @0 + 1 * @2
   combine 1 * @1 + 1 * @3
+}
+
+witness affine 480c396b123670dc5e434c26b1a49bf5ed258248973d4803a1daaf90e71639d7 for 113feff978d00701207764f455505fd6472430c402de0de1e36dfcf37a043919 {
+  premise 0
+  premise 18
+  premise 22
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 3d627210d7e6836d14fecd9446139d66135a2f4450b1b9cce646a59b05526f29 for 1159a67ae27bd34a81f8ed2c78851aa23a1e0e58d671019a00135f4771a0a817 {
+  premise 0
+  premise 21
+  premise 26
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine 51d8e51ffeebc42e444e85cd8f123b94d1363a4ca629a5ca8970e9440965b59a for 1195c52b5ad7c24a372adcd80d3560936ec1aa805b7a82c290062462b331801d {
@@ -165,6 +191,14 @@ witness affine bc7361e10a27e40f2c4f329c668d440e5ca3b2084ed6631ac2477769ea32c10f 
   combine 1 * @0 + 1 * @3
 }
 
+witness affine 89dad670fdd561e977f7cdac8a0df7df60a6d73c623e21e974b4b5b65c21fb38 for 177ba7328434fa382f26a8b8a42e61cb3df03032837a443051cef778b3ddba20 {
+  premise 0
+  premise 19
+  premise 23
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
 witness affine c6105d81985dc0187d57c9a435f636eb2feef6ff3a437c713ffdee4c8aa3e11f for 18be593e89e10167359a586de04413018f361df90ee614983a5938f293668a38 {
   premise 0
   premise 1
@@ -197,6 +231,22 @@ witness affine a352c7b1580e9b0bbad7b0086eba2111093f14580b35cf65f7cf8fba6d30b644 
   combine 1 * @2 + 1 * @3
 }
 
+witness affine 867398d57bcd3202e6a5b7938135d36ec44f8f6ded88655dd3bf21b13baa72e9 for 2341f89ca4684b9d90ada03d2e27a9434ddc1bdfa488e167347e191cd4fad613 {
+  premise 0
+  premise 19
+  premise 24
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine d2e1cd12a9c8d901babd4552a1f49b62ccd74e45f96d91599ff141d4be8a358e for 23a86f965ca53b8f0828047fdb9476f66003e384d6802ab96b51d8cf146fc979 {
+  premise 17
+  premise 22
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
 witness affine 89fefacfcae9dd9084bde4e398bbb51ebda13415c07a5cffa2f7d42abfb1545f for 246094812596dde7c832cc4e2db8870ac1b784916b3a007a7c6419c27585638c {
   premise 0
   premise 20
@@ -205,14 +255,20 @@ witness affine 89fefacfcae9dd9084bde4e398bbb51ebda13415c07a5cffa2f7d42abfb1545f 
   combine 1 * @0 + 1 * @3
 }
 
-witness affine 77229c61b59093cb868c4bacb0ba41c216b84993df5bbb23b6680d67494e699a for 28cef056d194acbe197b7c0438542a4f26e2a5646f6b48e74537c22ac7d6aa5c {
-  premise 0
-  premise 14
-  premise 18
-  premise 30
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
+witness affine d73c0922466435b1743af2317b23e0f51b29cfd91f977f895c6a205bea34a282 for 29210c4454b726158f824c6ce25790ff82e80e11afaabeeb1e67f0e954458227 {
+  premise 17
+  premise 21
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
+witness affine ac4d182a91fe47c2e02dd9823f5e60cdc1c03ebb638ffc792fab2ff9a617fe4e for 2d33b47bef016f0be7b6850b36f0a8d14f1bfff56eabe6966e89e8e823f14122 {
+  premise 19
+  premise 23
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
 }
 
 witness affine 47babed751156594e208be8f974956e0b8d1703c45f02bcddf3685079091b0a4 for 31eaf7ac8b471022f434c251c5d26e3b14fab40d2d02ff8afcd0837c6b560569 {
@@ -235,14 +291,44 @@ witness affine 840026e082987d448755d2cae9b727d6d551b36caad415b4ad3f727ae8fde672 
   combine 1 * @1 + 1 * @3
 }
 
-witness affine 9def036739aa05e861bd3ef45ed4480f7b861d96bee1a6d4681ea7a2a3083ef7 for 3d1064ba4aa2b1a8ea848bbf68e7131e1e16af123bc1c685bc292ee0671fbdbe {
-  premise 15
-  premise 19
-  premise 30
+witness affine 124db4c5facaaebd57ba57a15632603eefe9ca3628e60523b09c586aa0805aa1 for 388b7f2873465a95f394923fb58345a952a41db8db98cb5c835e4c2894e8ec39 {
+  premise 20
+  premise 24
   negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
+witness affine 4a02eee71143d6c34ff57faa2b21d8f8e97b3672e4376583f0f35d1ea50eaa0a for 39dffcea8c411cecc9ec5241328431882474f4709c3485e2ffa2d7228cfea5e3 {
+  premise 16
+  premise 20
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
+witness affine 74c1f0e2239fd344e5643fc0bd4c9b24824372f088ceb7a2a6659fbc685f8d3e for 3dffe8c3946a84d7fa1e570afa631141bd2d2f563a86d25e4420e47f1f45ef1c {
+  premise 0
+  premise 21
+  premise 25
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 37c1fc4d96a2fd87f7f72f5527f4ed70438d0b18d79cf6a71d2365fefb0844c0 for 3e0d149a656093945a9468ad76fa42560f9d29b01061b72a5ba0223aa5448d23 {
+  premise 0
+  premise 18
+  premise 22
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine d14d8af35f18e928230fa6104099daac495c6eb18bdbebfc792af1ce8a9d6cf8 for 3e13f36f9546ee2b6c4472e669d9870573bf0ceb4515b688c995c30b09798b83 {
+  premise 17
+  premise 21
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
 }
 
 witness affine e89147fa142e92d2146753361fa5ea5a84f14741aece90782df44c194bb0dbbf for 4079e0d928d1eda6790223d4219bccda6e364e230da67b06e7f9ef1fc7742b5a {
@@ -287,14 +373,12 @@ witness affine f1367aa90d7eedba44f2814a04505207bf155b79334676e8ce16d06c52aeae15 
   combine 1 * @3 + 1 * @1
 }
 
-witness affine 4ad018e64ca25148a2bf4a3cac73f386a37bc1bd26e82264206dd7c4dc6528b9 for 4bbff7b544bcdf055f885bf3d1b9dba865d976793383914cb4215fe1a766fb0a {
-  premise 0
-  premise 16
-  premise 20
-  premise 31
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
+witness affine 126dd919b7648a2f42ab6fd1894ec331a9289b65b78727f59c2e9e22e6c42e34 for 4c6d914f1588447487a4bb97db0ed21633db535582703ab71e662a0dc1b6d410 {
+  premise 18
+  premise 23
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
 }
 
 witness affine 9088444f933459abb818b8dea8cc0bd0e76b6216ab9b48c1d6289025fdaaae0e for 52cef1f5594d7cd0c88a9a18c16f3081dde79b0212f392fb0c490a2b48cf99d6 {
@@ -303,26 +387,6 @@ witness affine 9088444f933459abb818b8dea8cc0bd0e76b6216ab9b48c1d6289025fdaaae0e 
   negated-goal
   combine 1 * @1 + 1 * @0
   combine 1 * @3 + 1 * @2
-}
-
-witness affine 0034a60826c9c50dfa796a11cc145fe6c68cf065bce1b7fd304673a4691325ac for 56373fa9196eaba224d4a92f91fe156338bf34046e345bf9a7b151aab578f87f {
-  premise 12
-  premise 16
-  premise 28
-  negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
-}
-
-witness affine 87378a23bafb34a7fd6a9719805334f39017ab14b3618a320df9e3538550cb65 for 61dcfa6a2282a276089e878cf83e543b1a387994f493741fa8928cd8aa0fc6ee {
-  premise 15
-  premise 19
-  premise 31
-  negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
 }
 
 witness affine 4a5e3e96d0749eacc1324bb658961411d375c5c68b636302ac6fa2d64f21cef5 for 69ad06b73e8710ad09d118ce651d9b0ea2da6811fb3c9285b8fd2cc4438b9490 {
@@ -369,22 +433,20 @@ witness affine 1bdf093a7cf1226df13f17acaa48adda21cfe582e9bcb254bea48b5f5f73fe3c 
   combine 1 * @0 + 1 * @3
 }
 
+witness affine e139b7d62f98297a2796596be84ec7dfe77b50a97b19744be32900117b97f6b6 for 87d1dcb304b45d2a55b2c055c314b5478ae23c90fbbb8a27d540eee1e25f9663 {
+  premise 0
+  premise 20
+  premise 25
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
 witness affine b67e714422fa092b10914813f8438332540f73ae0937ec4722c3003d262898cc for 8dc582905888dcd700d2b93421e8a9f507a3caeeb7890c9e39472e341a2fc746 {
   premise 0
   premise 1
   negated-goal
   combine 1 * @0 + 1 * @2
   combine 1 * @1 + 1 * @3
-}
-
-witness affine 14716c86f2dfdf6dca31a58a063cda45b5652069a9ad3670d3208ef0e9d495a2 for 8ee4566c8e496559a3ab14f9c775735d00fefe703784723385d91cf5305a1f44 {
-  premise 0
-  premise 13
-  premise 17
-  premise 30
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
 }
 
 witness affine 65e58cf6c2ddf6f2a6e2a41098d64346b38266c35c890f76d3916369e4d224ad for 92d1e501149d26ba2910c7dfea5b5d1c832a679ad3a0221a434587bf2b02aab6 {
@@ -401,6 +463,14 @@ witness affine 79438ee79d45f8b6e239ed0e66c3324c54ad47deeaf18f80b75b19fd98bfb8a2 
   negated-goal
   combine 1 * @1 + 1 * @0
   combine 1 * @3 + 1 * @2
+}
+
+witness affine 57ea9207beb9be160cf58bb1d4828e7a3721cceb564fc358d85f720f83b0ee65 for 947bcd4e1a1138590ccd85d07db1f3bb32452b200b331a086c11f9a004cb58a0 {
+  premise 0
+  premise 19
+  premise 24
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine 946e1ecb70d39bd87929555f0c02995754f9cd4cb482f27b6952a51cdbc26a1f for 96e9fe9e91c387651557126d7a7d30a1f2386b5cdeddd7411ebf3cfe665abffe {
@@ -425,12 +495,28 @@ witness affine 08fdb38b06ac63c91f3757bff097a84e3435b0520633515eeb99e01aaf48da15 
   combine 1 * @1 + 1 * @5
 }
 
+witness affine a0177a099f43bfe5334f608c2e6341d1b5153a6d707e91f74ead0ac8b28da861 for 9ce113d4404bbdec5c75a8f5d2f68387bf1520a90d665f48b963e85a32458a2e {
+  premise 16
+  premise 20
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
 witness affine a4253c811359e58e88d5014039fdd396a8bb7a42f2e39329e4d09d23c459ef29 for a70ddfc8d622e50ed4f188353c870f83572768826a390e80da26a247fbabbf7b {
   premise 0
   premise 3
   negated-goal
   combine 1 * @0 + 1 * @2
   combine 1 * @1 + 1 * @3
+}
+
+witness affine 0d999f72e0fc92e207d1dddde1246d9949c1e4883aa935fad0847f8d69bd5b31 for a8e00e0398951e5a51d04737be615a36c73bf86b5b8d4ae22c86aa9087142ea6 {
+  premise 0
+  premise 20
+  premise 25
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine 5a85f7bfeff28825bd7fb3125a8ba91f3e11a1e2df3e416ead6454d83e6c7ebc for a9cb8071738a9304f3dde6e7f6e6efb6d69f4eba0c3aa9a80465180908b38f4b {
@@ -449,6 +535,14 @@ witness affine 362b0be7a559c85b5a39612f1d62eeca00248bc0935a74a4b0d6449d886a8969 
   combine 1 * @3 + 1 * @0
 }
 
+witness affine c4ac214311cb748f18e0ce7c4d95127417830884f9ed99f607fb6da47273e5ce for b403d4bd7e7f900ac93ba9d81bc380480d803e80b7bb2b1972c1d42934fb295e {
+  premise 17
+  premise 22
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
 witness affine 586d342f0ee54248c134403699b80ff6f6bbf2d33110dd9b7c8e51f1bcdcd5c1 for b65e6b5aa28f25a980bf2c150d53a655db2f6a086b7d2084bfafe67d5c8b2895 {
   premise 0
   premise 3
@@ -457,6 +551,14 @@ witness affine 586d342f0ee54248c134403699b80ff6f6bbf2d33110dd9b7c8e51f1bcdcd5c1 
   combine 1 * @0 + 1 * @2
   combine 1 * @3 + 1 * @4
   combine 1 * @1 + 1 * @5
+}
+
+witness affine 9152606ad00d386da4b6edba23206ab0720a49a27a11436206481153439c603b for b829d6e439932cd14d3dbdbab317c5713959b6cb81f7134fa87cbb701a4e5004 {
+  premise 18
+  premise 23
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
 }
 
 witness affine e646872fdce82d01b3cd41596f4a0f56e98b101bf0d5b01ac1c6c86eb7a51784 for b8b620a19c07fb567e48bd03ccb924e9f5c97df339c9a5c446f76193cc1a707c {
@@ -505,6 +607,14 @@ witness affine 66f4a03e857b04cae0396f4bedfcbd7b14f7237f52fd459b6855dc7ff8976fe3 
   combine 1 * @2 + 1 * @5
 }
 
+witness affine ac1757635bae153e98392d227ad242525234c34714e3f9b61793dafeccb6c919 for c8eca4c5ccf206184083b2804710943a262e5f691a5582a91eca2f8fed669000 {
+  premise 21
+  premise 26
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
 witness affine b9b40dfc928f9354ccce5a0e32c76a2cf484024ed719d4a21ae137b399649528 for cada1f41be023b6a39d5913a8e8dd2a580221f8c876bbf8e81858925341b5c84 {
   premise 7
   premise 24
@@ -529,14 +639,12 @@ witness affine cc92a4fdc94ef84e08d357659124a1fd4fbdd51fff1dc4c557db6f1c6b75e8cf 
   combine 1 * @2 + 1 * @3
 }
 
-witness affine cec656e6c1fa82edc2d62b50fb288ec031af7f30b4a5a9cdf8b5aabfa08cd8f1 for d4f17ba66f427522d6b8a20d64da4a5b8d4a2610b4661011f81b7490427ffe3c {
-  premise 13
-  premise 17
-  premise 28
-  negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
+witness affine d247d4b5ebd87feafb079c444561b4aa5707eddf8b7a9b223582addf0eb370a6 for d2cbacfca54a5e38ecbade8e31a50c45117c7e431c8bb6410b691f8f1c8f3eba {
+  premise 0
+  premise 22
+  premise 27
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
 }
 
 witness affine 0d59c56074c62b872e26198986b5ed3ff39332312224ae9ce3e15cc083051ab2 for d7cfc063666c20e4d59630606f82a30a0ed07c2e4dc8cd0c2ba3ac3012290b8f {
@@ -547,32 +655,12 @@ witness affine 0d59c56074c62b872e26198986b5ed3ff39332312224ae9ce3e15cc083051ab2 
   combine 1 * @2 + 1 * @3
 }
 
-witness affine 732ff59104fdd189d424bc793e3fa188d60f40608753c71337cc36de4fefad7d for dc0f3606617107709420a5536845017fa2dc3b1b2e5036266e2384d0fb85d142 {
-  premise 0
-  premise 14
-  premise 18
-  premise 29
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
-}
-
 witness affine 3ecdcac5ccd4b0f1d48db66f806c2c0539ef8fdcf936f7e091baf2ebef5707f0 for de947cb71a21005fb08ad9cf93de762515f1192c57df0942ee6e6459332b8ec2 {
   premise 3
   premise 11
   negated-goal
   combine 1 * @1 + 1 * @0
   combine 1 * @2 + 1 * @3
-}
-
-witness affine 8369c343839b75645eb2a061cecbe47d2cbaa6cd11bd8a83f2864fec0f07299c for df087972945e73c8dc3f3663033d67d4bd22817e9009b62ecd2d45cf003dcf37 {
-  premise 0
-  premise 13
-  premise 17
-  premise 29
-  combine 1 * @2 + 1 * @3
-  combine 1 * @0 + 10 * @1
-  combine 1 * @5 + 1 * @4
 }
 
 witness affine 245f6b65c5c87dbcb025f1acbe0d90550791bf72aec0afbc6f22b7cb3d5b39a5 for e28f9ae9c6e8a0de5947d8207af821e65b4d1ad872766fbccc585bb01d19b75d {
@@ -611,6 +699,22 @@ witness affine 945bd156c4d01f5f64d1123204dec402e58a89d719fd2461a223a81c921d9d12 
   combine 1 * @7 + 1 * @5
 }
 
+witness affine 898c9370d971e67ce6ac04bc5559e1742b70cfa13d2dfdea01cab4f31394579d for ea88ddc1d97c2973498451be5389ccf201eefcbcd2f89e3f07e22b09f66ed8bd {
+  premise 0
+  premise 19
+  premise 23
+  combine 1 * @0 + 10 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 31f50cc58abd146c934fe16fc23e62764dc9437ca1b064021a251aa923309a03 for eb97e2ddf056196d0245ea987ac845efb0be494f166331e53a5701ae1779e2df {
+  premise 20
+  premise 25
+  negated-goal
+  combine 1 * @2 + 10 * @1
+  combine 1 * @3 + 1 * @0
+}
+
 witness affine 92da3471ed49c77f8e4b6e5f012a058bbf88f1f8891ef4d42da05ba132217ef8 for ecbd38b8823c3362dd497653424b0514b0b0e36f50eedb2ff6f3e349078d4e54 {
   premise 0
   premise 19
@@ -635,16 +739,6 @@ witness affine 668e62cd2a8bb587df710147d7fcb220ca123002282379ed91e3ffe218f8a9f7 
   combine 1 * @3 + 1 * @1
 }
 
-witness affine f60a7b9cf21dd78b4fab4535309ff1b2746c59b53dab6f2484252d5743fc6712 for f515086a3252f18d84d31fbee64567200d3db6d995a0e188a75a3b73b7e396df {
-  premise 12
-  premise 16
-  premise 27
-  negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
-}
-
 witness affine 18dfb55f18500ded899a0c8ed4c0ac37f13d2311b1c1e5c4537240c6a31a9011 for f845aac77000178f3dcb3a51a9e71e540829b13fa501fa2dfeec813ea76af752 {
   premise 0
   premise 19
@@ -659,16 +753,6 @@ witness affine 42670fe048a98ea9eb1e6b24a04ae9693f20adbd51fc91171fac1eff82a7939b 
   negated-goal
   combine 1 * @0 + 1 * @2
   combine 1 * @1 + 1 * @3
-}
-
-witness affine 54ce25f68b307be3ba8931f28dfee3976b9d23174f23222d5546b731d1d96f4d for fa1ababdde8b9581f13c1d7dd28cc1927711ef56a444d5193f8ab436997378a3 {
-  premise 13
-  premise 17
-  premise 27
-  negated-goal
-  combine 1 * @1 + 1 * @2
-  combine 1 * @3 + 10 * @0
-  combine 1 * @5 + 1 * @4
 }
 
 witness affine 40f2793495e633e7e7e53c9a174e15c4abd71fb2c220be06f1c2687524593997 for fbfecf9738a30bfe717afcba8a48377db2c880aabb1441cf4e93026967d215a7 {

@@ -1,0 +1,21 @@
+function failure(tag: UInt8, at: UnsignedWord, out: &mutable Slice<UInt8>) -> UnsignedWord effects { write(out) } {
+    out[0] = tag
+    put_word(UInt64(at), &mutable out[1..9])
+    9
+}
+
+function evaluate(input: &Slice<UInt8>, out: &mutable Slice<UInt8>) -> UnsignedWord
+    imports D = DecimalCodec effects { read(input), write(out) }
+{
+    match D.parse(input) {
+        DecimalParsed(value) => {
+            out[0] = 1
+            out[1] = value.scale
+            put_word(reinterpret_bits<UInt64>(value.coefficient), &mutable out[2..10])
+            10
+        },
+        DecimalMalformed(at) => failure(2, at, out),
+        DecimalTooPrecise(at) => failure(3, at, out),
+        DecimalOutOfRange(at) => failure(4, at, out),
+    }
+}

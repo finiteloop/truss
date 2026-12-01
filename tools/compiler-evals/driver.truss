@@ -1,0 +1,52 @@
+// Framed corpus: a little-endian pass count followed by length-prefixed records.
+// Emit every result in full on the first pass and consume a summary every pass.
+function put_word(value: UInt64, out: &mutable Slice<UInt8>) -> () effects { write(out) } {
+    let mutable n = value
+    let mutable at: UnsignedWord = 0
+    while at < 8 {
+        out[at] = UInt8(n modulo 256)
+        n = n / 256
+        at = at + 1
+    }
+}
+
+function main() -> UInt8 imports F = Files effects { host_io } {
+    let mutable data: [UInt8; 65536] = [0; 65536]
+    let mutable out: [UInt8; 4096] = [0; 4096]
+    let mutable size: UnsignedWord = 0
+    let mutable eof = false
+    while eof == false {
+        if size >= data.len { return 2 }
+        match F.read_input(&mutable data[size..data.len]) {
+            Progress(n) => { size = size + n },
+            EndOfInput => { eof = true },
+            Interrupted => {},
+            Failed(_) => { return 4 },
+        };
+    }
+    if size < 2 { return 2 }
+    let passes = UnsignedWord(data[0]) + UnsignedWord(data[1]) * 256
+    if passes == 0 { return 2 }
+    let mutable pass: UnsignedWord = 0
+    let mutable sum: UInt64 = 0
+    while pass < passes {
+        let mutable pos: UnsignedWord = 2
+        while pos < size {
+            if size - pos < 2 { return 2 }
+            let n = UnsignedWord(data[pos]) + 256 * UnsignedWord(data[pos + 1])
+            pos = pos + 2
+            if n > size - pos { return 2 }
+            let count = evaluate(&data[pos..pos + n], &mutable out)
+            if count == 0 or count > out.len { return 3 }
+            sum = wrapping_add(sum, UInt64(count) + UInt64(out[0]) + UInt64(out[count - 1]))
+            if pass == 0 {
+                let width: [UInt8; 2] = [UInt8(count modulo 256), UInt8(count / 256)]
+                if F.write_all_output(&width) == false or F.write_all_output(&out[0..count]) == false { return 4 }
+            }
+            pos = pos + n
+        }
+        pass = pass + 1
+    }
+    put_word(sum, &mutable out[0..8])
+    if F.write_all_output(&out[0..8]) { 0 } else { 4 }
+}
