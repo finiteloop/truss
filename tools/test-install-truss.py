@@ -125,6 +125,21 @@ case "$1" in
 esac
 """
 
+CAPTURE_TAR_INPUT = """#!/bin/sh
+set -eu
+read_list=no
+for argument do
+    if [ "$read_list" = yes ]; then
+        /bin/cp "$argument" "$TRUSS_TEST_TAR_INPUT"
+        break
+    fi
+    if [ "$argument" = -T ]; then
+        read_list=yes
+    fi
+done
+exec "$TRUSS_TEST_REAL_TAR" "$@"
+"""
+
 LINUX_COMPILER = COMPILER_PRELUDE + """
 tool=${0##*/}
 action=$1
@@ -269,7 +284,7 @@ class InstallTrussTests(unittest.TestCase):
                     dispatch("run", "pkg", "--", "--target"), prepared(*forwarded),
                 )
 
-    def fixture(self, name, *, linux=False):
+    def fixture(self, name, *, linux=False, extra_files=()):
         source = self.root / name
         files = {
             "LICENSE.md": "Fixture distribution terms.\n",
@@ -312,6 +327,7 @@ class InstallTrussTests(unittest.TestCase):
                 )
                 files[f"library/{path}/linux/package.truss"] = f'package "truss/{path}" {{}}\n'
             files["compiler/package.truss"] = "\n".join([*manifest, "}", ""])
+        files.update(extra_files)
         for relative, contents in files.items():
             path = source / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -347,9 +363,9 @@ class InstallTrussTests(unittest.TestCase):
             umask=umask,
         )
 
-    def install(self, source, name, *, arguments=(FIXTURE_VERSION,), umask=0o022):
+    def install(self, source, name, *, arguments=(FIXTURE_VERSION,), umask=0o022, environment=None):
         destination = self.root / name
-        result = self.run_install(source, destination, arguments, umask=umask)
+        result = self.run_install(source, destination, arguments, umask=umask, environment=environment)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return destination
 
@@ -516,6 +532,59 @@ class InstallTrussTests(unittest.TestCase):
             (actual / "share/truss" / AUTHOR_SKILL).read_bytes(),
             (exported / AUTHOR_SKILL).read_bytes(),
         )
+
+    def test_checkout_only_paths_are_removed_from_the_archive_inventory(self):
+        fixture_directories = (
+            "library/network/tls-stream/tests/openssl",
+            "library/network/dns/configured/client/tests/loopback",
+            "library/network/http-server/tests/reactor",
+            "library/network/http-two/tests/reactor",
+            "library/database/sql/pool/owned/tests/postgres",
+            "library/database/sql/pool/owned/tests/sqlite",
+            "library/io/rooted-files/tests/stream-relay/linux",
+        )
+        omitted = (
+            *(f"{directory}/nested/live fixture\ninput.txt" for directory in fixture_directories),
+            "library/database/postgres/test-fixtures/commit-fault.sql",
+            "library/io/rooted-files/tests/stream-relay/check-linux.sh",
+        )
+        retained = (
+            "library/network/tls-stream/tests/openssl-independent/library file\ninput.txt",
+            "library/database/postgres/test-fixtures/commit-fault.sql.notes",
+            "library/io/rooted-files/tests/stream-relay/check-linux.sh.example",
+        )
+        contents = "archive inventory fixture\n"
+        checkout = self.fixture(
+            "checkout with live fixtures",
+            extra_files=((relative, contents) for relative in (*omitted, *retained)),
+        )
+        archive = self.root / "source.tar"
+        self.git(checkout, "archive", "-o", archive, "HEAD")
+        exported = self.root / "exported fixtures"
+        exported.mkdir()
+        subprocess.run(["tar", "-xf", archive, "-C", exported], check=True, timeout=20)
+
+        real_tar = shutil.which("tar")
+        self.assertIsNotNone(real_tar)
+        wrapper = self.tools / "tar"
+        wrapper.write_text(CAPTURE_TAR_INPUT)
+        wrapper.chmod(0o755)
+        for kind, source in (("checkout", checkout), ("archive", exported)):
+            with self.subTest(source=kind):
+                capture = self.root / f"{kind}-inventory"
+                installed = self.install(source, f"install-{kind}", environment={
+                    "TRUSS_TEST_REAL_TAR": real_tar,
+                    "TRUSS_TEST_TAR_INPUT": str(capture),
+                })
+                inventory = set(capture.read_bytes().split(b"\0"))
+                unexpected = inventory.intersection(map(os.fsencode, omitted))
+                self.assertEqual(unexpected, set())
+                payload = installed / "share/truss"
+                for relative in omitted:
+                    self.assertFalse((payload / relative).exists(), relative)
+                for relative in retained:
+                    self.assertIn(os.fsencode(relative), inventory)
+                    self.assertEqual((payload / relative).read_text(), contents)
 
     def test_source_distribution_rebuilds_with_package_evidence(self):
         for host, target in (

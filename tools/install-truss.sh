@@ -37,6 +37,7 @@ trap 'exit 1' HUP INT TERM
 compiler="$stage/work/compiler"
 install_root="$stage/install/$name"
 sources="$stage/sources"
+inventory="$stage/source-inventory"
 manifest="$stage/source-paths"
 author_skill=skills/truss-package-author/SKILL.md
 mkdir -p "$sources" "$stage/work" "$install_root/bin" "$install_root/share/truss"
@@ -46,26 +47,33 @@ mkdir -p "$sources" "$stage/work" "$install_root/bin" "$install_root/share/truss
         bootstrap/Cargo.toml bootstrap/Cargo.lock bootstrap/build.rs bootstrap/src verification compiler library
     if [ -e .git ]; then
         git ls-files --cached --deduplicate -z -- "$@" ':(exclude)library/proof-catalog' \
-            ':(exclude,glob)library/**/*.py' > "$manifest"
+            ':(exclude,glob)library/**/*.py'
     else
         # A source archive supplies the inventory through its extracted files.
         find "$@" \( -path library/proof-catalog -o -path '*/packages/.proof-catalog' \
             -o -type d \( -name build -o -name target -o -path '*/packages/truss' \) \) -prune \
-            -o \( ! -type d ! -name .DS_Store ! -path 'library/*.py' -print0 \) > "$manifest"
-    fi
+            -o \( ! -type d ! -name .DS_Store ! -path 'library/*.py' -print0 \)
+    fi > "$inventory"
     # Live fixtures use checkout tooling that is outside the installed library.
-    # The inventory lists files, so match the contents of each excluded directory.
-    COPYFILE_DISABLE=1 tar -cf "$stage/sources.tar" --no-recursion --null \
-        --exclude='library/network/tls-stream/tests/openssl/*' \
-        --exclude='library/network/dns/configured/client/tests/loopback/*' \
-        --exclude='library/network/http-server/tests/reactor/*' \
-        --exclude='library/network/http-two/tests/reactor/*' \
-        --exclude='library/database/sql/pool/owned/tests/postgres/*' \
-        --exclude='library/database/sql/pool/owned/tests/sqlite/*' \
-        --exclude=library/database/postgres/test-fixtures/commit-fault.sql \
-        --exclude='library/io/rooted-files/tests/stream-relay/linux/*' \
-        --exclude=library/io/rooted-files/tests/stream-relay/check-linux.sh \
-        -T "$manifest"
+    # Append a slash when matching so a subtree pattern also matches its root.
+    LC_ALL=C xargs -0 /bin/sh -ec '
+        for path do
+            case "$path/" in
+                library/network/tls-stream/tests/openssl/*|\
+                library/network/dns/configured/client/tests/loopback/*|\
+                library/network/http-server/tests/reactor/*|\
+                library/network/http-two/tests/reactor/*|\
+                library/database/sql/pool/owned/tests/postgres/*|\
+                library/database/sql/pool/owned/tests/sqlite/*|\
+                library/io/rooted-files/tests/stream-relay/linux/*|\
+                library/database/postgres/test-fixtures/commit-fault.sql/|\
+                library/io/rooted-files/tests/stream-relay/check-linux.sh/)
+                    continue ;;
+            esac
+            printf "%s\000" "$path"
+        done
+    ' filter-install-sources < "$inventory" > "$manifest"
+    COPYFILE_DISABLE=1 tar -cf "$stage/sources.tar" --no-recursion --null -T "$manifest"
 )
 COPYFILE_DISABLE=1 tar -xmf "$stage/sources.tar" -C "$sources"
 special=$(find "$sources" ! -type d ! -type f -print)
