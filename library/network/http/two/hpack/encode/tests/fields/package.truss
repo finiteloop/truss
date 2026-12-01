@@ -1,0 +1,8 @@
+package "hpack-encode-fields" {
+    requires HpackEncode from "truss/network/http/two/hpack/encode" version "1.0.0"
+    bind HpackEncode to provider "truss/network/http/two/hpack/encode/inline" version "1.0.0"
+    requires HpackBlock from "truss/network/http/two/hpack/block" version "1.0.0"
+    bind HpackBlock to provider "truss/network/http/two/hpack/block/inline" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+}

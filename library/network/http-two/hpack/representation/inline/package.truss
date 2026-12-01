@@ -1,5 +1,0 @@
-package "truss/network/http-two/hpack/representation/inline" {
-    requires HpackRepresentation from "truss/network/http-two/hpack/representation" version "1.0.0"
-    requires Hpack from "truss/network/http-two/hpack" version "1.0.0"
-    bind Hpack to provider "truss/network/http-two/hpack/inline" version "1.0.0"
-}

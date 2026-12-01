@@ -1,7 +1,0 @@
-package "truss/network/http-server/static-files/inline" {
-    requires HttpStaticPath from "truss/network/http-server/static-files" version "1.0.0"
-    requires Bytes from "truss/memory/bytes" version "1.0.0"
-    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
-    requires Url from "truss/network/url" version "1.0.0"
-    bind Url to provider "truss/network/url/inline" version "1.0.0"
-}

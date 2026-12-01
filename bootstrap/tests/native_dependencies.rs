@@ -444,32 +444,36 @@ fn tls_engine_imports_are_unavailable_to_application_source_and_ordinary_assembl
 
 #[test]
 fn rustls_engine_imports_reject_relocked_provider_sources_at_the_same_coordinates() {
-    check_counterfeit_provider_rejected(
-        "truss/network/tls-stream/engine/backend",
-        "truss/network/tls-stream/engine/backend/rustls",
-        "truss_tls_engine_close",
-        "Rustls TLS engine imports require the approved provider definition",
-    );
+    for version in ["1.0.0", "1.1.0"] {
+        check_counterfeit_provider_rejected(
+            "truss/network/tls-stream/engine/backend",
+            "truss/network/tls-stream/engine/backend/rustls",
+            version,
+            "truss_tls_engine_close",
+            "Rustls TLS engine imports require the approved provider definition",
+        );
+    }
 }
 
 fn check_counterfeit_provider_rejected(
     contract_id: &str,
     provider_id: &str,
+    version: &str,
     import: &str,
     rejection: &str,
 ) {
     let bundle = Bundle::new();
     let root = bundle.path("package");
-    let contract = root.join(format!("packages/{contract_id}/1.0.0"));
-    let provider = root.join(format!("packages/{provider_id}/1.0.0"));
+    let contract = root.join(format!("packages/{contract_id}/{version}"));
+    let provider = root.join(format!("packages/{provider_id}/{version}"));
     fs::create_dir_all(&contract).unwrap();
     fs::create_dir_all(&provider).unwrap();
     fs::write(
         root.join("package.truss"),
         format!(
             r#"package "counterfeit-provider-check" {{
-    requires TlsStream from "{contract_id}" version "1.0.0"
-    bind TlsStream to provider "{provider_id}" version "1.0.0"
+    requires TlsStream from "{contract_id}" version "{version}"
+    bind TlsStream to provider "{provider_id}" version "{version}"
 }}
 "#
         ),

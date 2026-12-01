@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/two/hpack/huffman b4beb55517db331a6b3372511d140063cdb357ac10c28119e02f77a47131cde5

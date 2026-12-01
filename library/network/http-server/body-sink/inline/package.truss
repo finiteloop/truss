@@ -1,5 +1,0 @@
-package "truss/network/http-server/body-sink/inline" {
-    requires HttpBodySink from "truss/network/http-server/body-sink" version "1.0.0"
-    requires StreamPump from "truss/io/stream/pump" version "1.0.0"
-    bind StreamPump to provider "truss/io/stream/pump/inline" version "1.0.0"
-}

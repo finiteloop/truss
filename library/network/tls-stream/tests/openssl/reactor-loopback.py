@@ -31,6 +31,10 @@ def verify(command, certs, family, host):
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.maximum_version = ssl.TLSVersion.TLSv1_3
     context.set_alpn_protocols(["http/1.1"])
+    both = ssl.create_default_context(cafile=str(certs / "trusted.pem"))
+    both.minimum_version = ssl.TLSVersion.TLSv1_3
+    both.maximum_version = ssl.TLSVersion.TLSv1_3
+    both.set_alpn_protocols(["http/1.1", "h2"])
     with subprocess.Popen([*command, certs / "server.pem", certs / "server.key", host],
                           stdout=subprocess.PIPE, bufsize=0) as server:
         try:
@@ -45,9 +49,9 @@ def verify(command, certs, family, host):
                     assert blocked.selected_alpn_protocol() == "http/1.1"
                     line(server, b"blocked\n")
                     replacement = connect(family, host, port)
-                    with context.wrap_socket(replacement, server_hostname="fixture.local",
-                                             suppress_ragged_eofs=False) as active:
-                        assert active.selected_alpn_protocol() == "http/1.1"
+                    with both.wrap_socket(replacement, server_hostname="fixture.local",
+                                          suppress_ragged_eofs=False) as active:
+                        assert active.selected_alpn_protocol() == "h2"
                         active.sendall(b"X")
                         line(server, b"independent\n")
                         # The listener is also readable when the Truss owner
@@ -66,7 +70,7 @@ def verify(command, certs, family, host):
             if server.poll() is None:
                 server.kill()
                 server.wait()
-    print(f"{host}: fragment pending, stale generation rejected, second peer backpressured, "
+    print(f"{host}: mixed ALPN, fragment pending, stale generation rejected, second peer backpressured, "
           "replacement progressed before draining, exact 4194304 bytes, cancellation closed both peers cleanly")
 
 

@@ -1,0 +1,4 @@
+package "hpack-huffman-reject-count" {
+    requires HpackHuffman from "truss/network/http/two/hpack/huffman" version "1.0.0"
+    bind HpackHuffman to provider "truss/network/http/two/hpack/huffman/inline" version "1.0.0"
+}

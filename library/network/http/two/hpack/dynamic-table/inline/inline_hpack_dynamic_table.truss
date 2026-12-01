@@ -1,0 +1,168 @@
+implementation InlineHpackDynamicTable of HpackDynamicTable {
+    private function read_field(storage: &Slice<UInt8>, at: UnsignedWord, used: UnsignedWord) -> Option<DynamicFieldSpan>
+        imports E = ByteOrder effects { read(storage) }
+        requires at <= used and used <= storage.len
+        ensures match result {
+            Some(field) => to_natural(field.start) == to_natural(at) + 32
+                and field.start <= field.name_end and field.name_end <= field.end and field.end <= used
+                and to_natural(field.name_end) == to_natural(field.start) + to_natural(storage[at])
+                + 256 * to_natural(storage[at + 1]) + 65536 * to_natural(storage[at + 2])
+                + 16777216 * to_natural(storage[at + 3])
+                and to_natural(field.end) == to_natural(field.name_end) + to_natural(storage[at + 4])
+                + 256 * to_natural(storage[at + 5]) + 65536 * to_natural(storage[at + 6])
+                + 16777216 * to_natural(storage[at + 7])
+                and to_natural(field.name_end) == to_natural(field.start) + to_natural(storage[field.start - 32])
+                + 256 * to_natural(storage[field.start - 31]) + 65536 * to_natural(storage[field.start - 30])
+                + 16777216 * to_natural(storage[field.start - 29])
+                and to_natural(field.end) == to_natural(field.name_end) + to_natural(storage[field.start - 28])
+                + 256 * to_natural(storage[field.start - 27]) + 65536 * to_natural(storage[field.start - 26])
+                + 16777216 * to_natural(storage[field.start - 25]),
+            None => true,
+        }
+        terminates
+    {
+        if used - at < HPACK_ENTRY_OVERHEAD { return None }
+        let names = UInt64(E.read_little_32(&storage[at..at + 4]))
+        let values = UInt64(E.read_little_32(&storage[at + 4..at + 8]))
+        let start = at + HPACK_ENTRY_OVERHEAD
+        if names > used - start { return None }
+        let name_end = start + names
+        if values > used - name_end { return None }
+        Some(DynamicFieldSpan { start: start, name_end: name_end, end: name_end + values })
+    }
+
+    private function retained_prefix(storage: &Slice<UInt8>, used: UnsignedWord, budget: UnsignedWord)
+        -> Option<UnsignedWord> effects { read(storage) }
+        requires used <= storage.len
+        ensures match result {
+            Some(kept) => kept <= used and kept <= budget
+                and (if used <= budget { kept == used } else { to_natural(kept) + 32 <= used
+                        and budget < to_natural(kept) + 32 + to_natural(storage[kept]) + 256 * to_natural(storage[kept + 1])
+                        + 65536 * to_natural(storage[kept + 2]) + 16777216 * to_natural(storage[kept + 3])
+                        + to_natural(storage[kept + 4]) + 256 * to_natural(storage[kept + 5])
+                        + 65536 * to_natural(storage[kept + 6]) + 16777216 * to_natural(storage[kept + 7])
+                        and to_natural(kept) + 32 + to_natural(storage[kept]) + 256 * to_natural(storage[kept + 1])
+                        + 65536 * to_natural(storage[kept + 2]) + 16777216 * to_natural(storage[kept + 3])
+                        + to_natural(storage[kept + 4]) + 256 * to_natural(storage[kept + 5])
+                        + 65536 * to_natural(storage[kept + 6]) + 16777216 * to_natural(storage[kept + 7]) <= used }),
+            None => true,
+        }
+        terminates
+    {
+        if used <= budget { return Some(used) }
+        let mutable at: UnsignedWord = 0
+        while at < used
+            invariant at <= used and at <= budget
+            decreases used - at
+        {
+            let field = match read_field(storage, at, used) {
+                Some(field) => field,
+                None => { return None },
+            }
+            if field.end > budget { return Some(at) }
+            at = field.end
+        }
+        Some(at)
+    }
+
+    private function shift_prefix(storage: &mutable Slice<UInt8>, kept: UnsignedWord, shift: UnsignedWord)
+        -> () effects { read(storage), write(storage) }
+        requires to_natural(kept) + to_natural(shift) <= to_natural(storage.len)
+        ensures same_bytes(storage, kept + shift, old(storage), kept + shift, storage.len - kept - shift)
+        terminates
+    {
+        let mutable remaining = kept
+        while remaining > 0
+            invariant remaining <= kept
+            invariant same_bytes(storage, kept + shift, old(storage), kept + shift, storage.len - kept - shift)
+            decreases remaining
+        {
+            remaining = remaining - 1
+            storage[remaining + shift] = storage[remaining]
+        }
+    }
+
+    private function write_field(storage: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> () imports E = ByteOrder, B = Bytes effects { write(storage), read(name), read(value) }
+        requires 32 + to_natural(name.len) + to_natural(value.len) <= to_natural(storage.len)
+        requires name.len <= 4294967295 and value.len <= 4294967295
+        ensures same_bytes(storage, 32, name, 0, name.len)
+            and same_bytes(storage, 32 + name.len, value, 0, value.len)
+        terminates
+    {
+        E.write_little_32(&mutable storage[0..4], UInt32(name.len));
+        E.write_little_32(&mutable storage[4..8], UInt32(value.len));
+        let name_end = HPACK_ENTRY_OVERHEAD + name.len
+        let end = name_end + value.len
+        B.copy(&mutable storage[HPACK_ENTRY_OVERHEAD..name_end], 0, name, 0, name.len);
+        B.copy(&mutable storage[name_end..end], 0, value, 0, value.len);
+    }
+
+    function empty(limit: UInt32) -> DynamicTableState {
+        DynamicTableState { limit: limit, used: 0 }
+    }
+
+    function lookup(index: UInt64, storage: &Slice<UInt8>, state: &DynamicTableState) -> DynamicLookup {
+        if index < HPACK_DYNAMIC_FIRST or state.used == 0 { return DynamicIndexMissing }
+        let used = state.used
+        if index == 63 {
+            let head = match read_field(storage, 0, used) {
+                Some(field) => field,
+                None => { return MalformedDynamicTable },
+            }
+            if head.end == used { return DynamicIndexMissing }
+            return match read_field(storage, head.end, used) {
+                Some(field) => DynamicField(field),
+                None => MalformedDynamicTable,
+            }
+        }
+        let rank = index - 61
+        let mutable remaining = rank
+        let mutable at: UnsignedWord = 0
+        while at < used
+            invariant at <= used and 0 < remaining and remaining <= rank
+            invariant calls(read_field) + to_natural(remaining) == rank
+            invariant 32 * (to_natural(rank) - to_natural(remaining)) <= to_natural(at)
+            invariant if remaining == rank { at == 0 } else { true }
+            decreases used - at
+        {
+            let field = match read_field(storage, at, used) {
+                Some(field) => field,
+                None => { return MalformedDynamicTable },
+            }
+            if remaining == 1 {
+                proof { assert calls(read_field) == rank }
+                return DynamicField(field)
+            }
+            remaining = remaining - 1
+            at = field.end
+        }
+        DynamicIndexMissing
+    }
+
+    function resize(state: &DynamicTableState, storage: &Slice<UInt8>, limit: UInt32, allowed: UInt32) -> DynamicResize {
+        if limit > allowed or UInt64(limit) > storage.len { return DynamicResizeLimit }
+        match retained_prefix(storage, state.used, UInt64(limit)) {
+            Some(used) => DynamicResized(DynamicTableState { limit: limit, used: used }),
+            None => DynamicResizeMalformed,
+        }
+    }
+
+    function insert(state: &DynamicTableState, storage: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> DynamicInsert
+    {
+        let limit = UInt64(state.limit)
+        if limit < HPACK_ENTRY_OVERHEAD or name.len > limit - HPACK_ENTRY_OVERHEAD
+            or value.len > limit - HPACK_ENTRY_OVERHEAD - name.len {
+            return DynamicCleared(DynamicTableState { limit: state.limit, used: 0 })
+        }
+        let charge = HPACK_ENTRY_OVERHEAD + name.len + value.len
+        let kept = match retained_prefix(&storage, state.used, limit - charge) {
+            Some(used) => used,
+            None => { return DynamicInsertMalformed },
+        }
+        shift_prefix(storage, kept, charge)
+        write_field(&mutable storage[0..charge], name, value)
+        DynamicInserted(DynamicTableState { limit: state.limit, used: charge + kept })
+    }
+}

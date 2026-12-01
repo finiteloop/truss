@@ -1,0 +1,124 @@
+implementation InlineHttpTwoPreface of HttpTwoPreface {
+    private function first_settings(header: &H.FrameHeader) -> Bool imports H = HttpTwo effects { read(header) }
+        terminates
+    {
+        header.kind == 4 and header.stream_id == 0 and header.flags modulo 2 == 0
+    }
+
+    private function ready(frame: H.FrameSpan, base: UnsignedWord, length: UnsignedWord, max_payload: UInt32)
+        -> PeerPrefaceResult imports H = HttpTwo
+        requires base <= length and frame.payload_end <= length - base and frame.payload_end >= PREFACE_HEADER_BYTES
+            and frame.header.payload_length <= max_payload
+            and to_natural(frame.payload_end) == PREFACE_HEADER_BYTES + to_natural(frame.header.payload_length)
+        ensures match result {
+            PeerPrefaceReady(span) => span.start == base + PREFACE_HEADER_BYTES and span.start <= span.end
+                and span.end <= length and span.length <= max_payload and to_natural(span.length) == 6 * to_natural(span.entries)
+                and to_natural(span.end - span.start) == to_natural(span.length),
+            PeerPrefacePending => false,
+            BadConnectionPreface => true,
+            PrefaceFrameSizeError => true,
+        }
+        terminates
+    {
+        let header = frame.header
+        if first_settings(&header) == false { return BadConnectionPreface }
+        let entries = header.payload_length / 6
+        if 6 * entries != header.payload_length { return PrefaceFrameSizeError }
+        PeerPrefaceReady(PeerSettingsSpan { start: base + PREFACE_HEADER_BYTES, end: base + frame.payload_end,
+            length: header.payload_length, entries: entries })
+    }
+
+    private function read_settings(input: &Slice<UInt8>, base: UnsignedWord, max_payload: UInt32)
+        -> PeerPrefaceResult imports H = HttpTwo effects { read(input) }
+        requires base <= input.len
+        ensures match result {
+            PeerPrefaceReady(span) => span.start == base + PREFACE_HEADER_BYTES and span.start <= span.end
+                and span.end <= input.len and span.length <= max_payload and to_natural(span.length) == 6 * to_natural(span.entries)
+                and to_natural(span.end - span.start) == to_natural(span.length),
+            PeerPrefacePending => true,
+            BadConnectionPreface => true,
+            PrefaceFrameSizeError => true,
+        }
+        terminates
+    {
+        match H.inspect_frame(&input[base..input.len], max_payload) {
+            FrameReady(frame) => ready(frame, base, input.len, max_payload),
+            NeedFrameHeader => PeerPrefacePending,
+            NeedFramePayload(header) => {
+                if first_settings(&header) == false { return BadConnectionPreface }
+                if header.payload_length modulo 6 != 0 { return PrefaceFrameSizeError }
+                PeerPrefacePending
+            },
+            FrameLimit(_) => PrefaceFrameSizeError,
+        }
+    }
+
+    function read(input: &Slice<UInt8>, peer_is_server: Bool, max_payload: UInt32)
+        -> PeerPrefaceResult imports B = Bytes
+    {
+        if peer_is_server { return read_settings(input, 0, max_payload) }
+        let magic = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+        if input.len < CLIENT_MAGIC_BYTES {
+            return if B.starts_with(input, 0, &magic[0..input.len]) { PeerPrefacePending } else { BadConnectionPreface }
+        }
+        if B.starts_with(input, 0, &magic) == false { return BadConnectionPreface }
+        read_settings(input, CLIENT_MAGIC_BYTES, max_payload)
+    }
+
+    private function write_empty_settings(output: &mutable Slice<UInt8>, start: UnsignedWord) -> ()
+        effects { write(output) }
+        requires start <= output.len and 9 <= output.len - start
+        ensures output[start] == 0 and output[start + 1] == 0 and output[start + 2] == 0
+            and output[start + 3] == 4 and output[start + 4] == 0 and output[start + 5] == 0
+            and output[start + 6] == 0 and output[start + 7] == 0 and output[start + 8] == 0
+            and same_bytes(output, 0, old(output), 0, start)
+            and same_bytes(output, start + 9, old(output), start + 9, output.len - start - 9)
+        terminates
+    {
+        output[start + 0] = 0
+        output[start + 1] = 0
+        output[start + 2] = 0
+        output[start + 3] = 4
+        output[start + 4] = 0
+        output[start + 5] = 0
+        output[start + 6] = 0
+        output[start + 7] = 0
+        output[start + 8] = 0
+    }
+
+    function write_default(output: &mutable Slice<UInt8>, local_is_server: Bool) -> UnsignedWord {
+        if local_is_server {
+            if output.len < PREFACE_HEADER_BYTES { return 0 }
+            write_empty_settings(output, 0);
+            return PREFACE_HEADER_BYTES
+        }
+        let needed = CLIENT_MAGIC_BYTES + PREFACE_HEADER_BYTES
+        if output.len < needed { return 0 }
+        write_empty_settings(output, CLIENT_MAGIC_BYTES);
+        output[0] = 'P'
+        output[1] = 'R'
+        output[2] = 'I'
+        output[3] = ' '
+        output[4] = '*'
+        output[5] = ' '
+        output[6] = 'H'
+        output[7] = 'T'
+        output[8] = 'T'
+        output[9] = 'P'
+        output[10] = '/'
+        output[11] = '2'
+        output[12] = '.'
+        output[13] = '0'
+        output[14] = '\r'
+        output[15] = '\n'
+        output[16] = '\r'
+        output[17] = '\n'
+        output[18] = 'S'
+        output[19] = 'M'
+        output[20] = '\r'
+        output[21] = '\n'
+        output[22] = '\r'
+        output[23] = '\n'
+        needed
+    }
+}

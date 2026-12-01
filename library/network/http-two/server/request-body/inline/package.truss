@@ -1,5 +1,0 @@
-package "truss/network/http-two/server/request-body/inline" {
-    requires HttpTwoServerRequestBody from "truss/network/http-two/server/request-body" version "1.0.0"
-    requires Numbers from "truss/encoding/numbers" version "1.0.0"
-    bind Numbers to provider "truss/encoding/numbers/inline" version "1.0.0"
-}

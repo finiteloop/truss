@@ -1,0 +1,1139 @@
+implementation TcpHttpClientExchange of HttpClientExchange {
+    const REQUEST_BYTES: UnsignedWord = 8192
+    const HEAD_BYTES: UnsignedWord = 16384
+    const READ_BYTES: UnsignedWord = 4096
+    const LINE_BYTES: UnsignedWord = 1024
+    const DECODED_LIMIT: UnsignedWord = 67108864
+    const FRAMING_LIMIT: UnsignedWord = 1048576
+    const MAX_INFORMATIONAL: UnsignedWord = 8
+
+    private function report_ready() -> ClientExchangeReport
+        ensures result.status == 0 and result.head_length == 0 and result.body_length == 0
+        terminates
+    {
+        ClientExchangeReport { outcome: ClientExchangeComplete, wire: ExchangeWireNone, status: 0,
+            head_length: 0, body_length: 0 }
+    }
+
+    private function admitted_head(head: &Slice<UInt8>, destination: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport,
+        stdout: Bool, print_head: Bool) -> ClientExchangeOutcome
+        imports B = Bytes, F = Files effects { host_io, read(head), write(destination), read(report), write(report) }
+        requires stdout or report.head_length <= destination.len
+        ensures report.status == old(report.status) and report.body_length == old(report.body_length)
+            and (if stdout == false { report.head_length <= destination.len } else { report.head_length <= head.len })
+    {
+        if stdout {
+            if print_head {
+                let written = F.write_all_output_count(head)
+                report.head_length = written.count
+                if written.count != head.len { return ClientExchangeOutputFailure }
+            } else { report.head_length = head.len };
+            return ClientExchangeComplete
+        }
+        if head.len > destination.len { return ClientExchangeResponseLimit }
+        B.copy(destination, 0, head, 0, head.len);
+        report.head_length = head.len
+        ClientExchangeComplete
+    }
+
+    private function accepted_body(bytes: &Slice<UInt8>, destination: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport,
+        stdout: Bool) -> ClientExchangeOutcome
+        imports B = Bytes, F = Files effects { host_io, read(bytes), write(destination), read(report), write(report) }
+        requires report.body_length <= DECODED_LIMIT
+        requires stdout or report.body_length <= destination.len
+        ensures report.status == old(report.status) and report.head_length == old(report.head_length)
+            and report.body_length <= DECODED_LIMIT
+            and (stdout or report.body_length <= destination.len)
+    {
+        if bytes.len > DECODED_LIMIT - report.body_length { return ClientExchangeResponseLimit }
+        if stdout {
+            let written = F.write_all_output_count(bytes)
+            report.body_length = report.body_length + written.count
+            if written.count != bytes.len { return ClientExchangeOutputFailure }
+            return ClientExchangeComplete
+        }
+        let room = destination.len - report.body_length
+        let count = if bytes.len < room { bytes.len } else { room }
+        B.copy(destination, report.body_length, bytes, 0, count);
+        report.body_length = report.body_length + count
+        if count != bytes.len { ClientExchangeResponseLimit } else { ClientExchangeComplete }
+    }
+
+    private function final_result(status: UInt16) -> ClientExchangeOutcome terminates {
+        if status >= 400 { ClientExchangeHttpFailure } else { ClientExchangeComplete }
+    }
+
+    // The request and response regions never overlap. The HTTP/1.x driver
+    // reuses the HTTP/2 frame and table regions for input, line, and cursor.
+    const H2_FRAME_BYTES: UnsignedWord = 16384
+    const H2_TABLE_BYTES: UnsignedWord = 4096
+    const FRAME_AT: UnsignedWord = REQUEST_BYTES
+    const TABLE_AT: UnsignedWord = FRAME_AT + H2_FRAME_BYTES
+    const BLOCK_AT: UnsignedWord = TABLE_AT + H2_TABLE_BYTES
+    const HEAD_AT: UnsignedWord = BLOCK_AT + HEAD_BYTES
+    const WORK_BYTES: UnsignedWord = HEAD_AT + HEAD_BYTES
+    const HTTP1_INPUT_END: UnsignedWord = FRAME_AT + READ_BYTES
+    const HTTP1_LINE_END: UnsignedWord = TABLE_AT + LINE_BYTES
+    const HTTP1_CURSOR_END: UnsignedWord = HTTP1_LINE_END + 48
+    const HEAD_MATCHED_AT: UnsignedWord = 8
+    const HEAD_COMPLETE_AT: UnsignedWord = 9
+    const INFORMATION_AT: UnsignedWord = 10
+    const BODY_PHASE_AT: UnsignedWord = 11
+    const LINE_MATCH_AT: UnsignedWord = 12
+
+    private record H2Profile { head_only: Bool, stdout: Bool, deadline: UInt64 }
+    private record H2Frame { status: ClientExchangeOutcome, length: UInt32, kind: UInt8, flags: UInt8, stream: UInt32 }
+    private record H2Block { status: ClientExchangeOutcome, length: UnsignedWord, ended: Bool }
+    private record H2SendCredit { connection: Int64, stream: Int64 }
+
+    private function h2_has_flag(flags: UInt8, flag: UInt8) -> Bool requires flag > 0 terminates {
+        flags / flag modulo 2 == 1
+    }
+
+    private function send_secure(stream: &mutable S.Stream, bytes: &Slice<UInt8>, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient effects { host_io, read(stream), write(stream), read(bytes) }
+    {
+        let mutable first: UnsignedWord = 0
+        while first < bytes.len invariant first <= bytes.len {
+            let step = S.send_until(stream, &bytes[first..bytes.len], deadline)
+            if step.status == HttpsTransferTimedOut { return ClientExchangeTimedOut }
+            if step.status != HttpsProgress or step.count == 0 or step.count > bytes.len - first { return ClientExchangeNetworkFailure }
+            first = first + step.count
+        }
+        ClientExchangeComplete
+    }
+
+    private function h2_read_exact(stream: &mutable S.Stream, bytes: &mutable Slice<UInt8>, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient effects { host_io, read(stream), write(stream), write(bytes) }
+    {
+        let mutable first: UnsignedWord = 0
+        while first < bytes.len invariant first <= bytes.len {
+            let step = S.receive_until(stream, &mutable bytes[first..bytes.len], deadline)
+            if step.status == HttpsTransferTimedOut { return ClientExchangeTimedOut }
+            if step.status == HttpsPeerClosed or (step.status == HttpsTransferFailed and step.error == 9) {
+                return ClientExchangeTruncated
+            }
+            if step.status != HttpsProgress or step.count == 0 or step.count > bytes.len - first { return ClientExchangeNetworkFailure }
+            first = first + step.count
+        }
+        ClientExchangeComplete
+    }
+
+    private function h2_failed_frame(status: ClientExchangeOutcome) -> H2Frame ensures result.length == 0 terminates {
+        H2Frame { status: status, length: 0, kind: 0, flags: 0, stream: 0 }
+    }
+
+    private function h2_read_frame(stream: &mutable S.Stream, payload: &mutable Slice<UInt8>, deadline: UInt64) -> H2Frame
+        imports S = HttpsClient, H = HttpTwo effects { host_io, read(stream), write(stream), write(payload) }
+        ensures to_natural(result.length) <= to_natural(payload.len)
+    {
+        let mutable bytes: [UInt8; 9] = [0; 9]
+        let status = h2_read_exact(stream, &mutable bytes, deadline)
+        if status != ClientExchangeComplete { return h2_failed_frame(status) }
+        let frame = H.read_header(&bytes)
+        if frame.payload_length > 16384 or UnsignedWord(frame.payload_length) > payload.len {
+            return h2_failed_frame(ClientExchangeInvalidResponse)
+        }
+        let shape = H.control_shape(&frame)
+        if shape.checked and (shape.length_valid == false or shape.stream_valid == false) {
+            return h2_failed_frame(ClientExchangeInvalidResponse)
+        }
+        let body = h2_read_exact(stream, &mutable payload[0..UnsignedWord(frame.payload_length)], deadline)
+        if body != ClientExchangeComplete { return h2_failed_frame(body) }
+        H2Frame { status: ClientExchangeComplete, length: frame.payload_length, kind: frame.kind, flags: frame.flags, stream: frame.stream_id }
+    }
+
+    private function h2_control(stream: &mutable S.Stream, kind: UInt8, flags: UInt8, id: UInt32,
+        payload: &Slice<UInt8>, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient, H = HttpTwo, B = Bytes effects { host_io, read(stream), write(stream), read(payload) }
+    {
+        if payload.len > 8 { return ClientExchangeInvalidResponse }
+        let mutable wire: [UInt8; 17] = [0; 17]
+        let head = H.FrameHeader { payload_length: UInt32(payload.len), kind: kind, flags: flags, stream_id: id }
+        if H.write_header(&mutable wire, &head) == false { return ClientExchangeInvalidResponse }
+        B.copy(&mutable wire, 9, payload, 0, payload.len);
+        send_secure(stream, &wire[0..9 + payload.len], deadline)
+    }
+
+    private function h2_apply_settings(stream: &mutable S.Stream, peer: &mutable P.PeerSettings, frame: H2Frame,
+        payload: &Slice<UInt8>, first: Bool, stream_open: Bool, credit: &mutable H2SendCredit, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings, C = HttpTwoFlowControl
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(payload), read(credit), write(credit) }
+    {
+        if peer.initial_window_size > 2147483647 or peer.max_frame_size < 16384 or peer.max_frame_size > 16777215 {
+            return ClientExchangeInvalidResponse
+        }
+        let previous = peer.initial_window_size
+        match P.apply_frame(peer, frame.kind, frame.flags, frame.stream, frame.length, payload, true) {
+            SettingsApplied(_) => {
+                if stream_open {
+                    match C.adjust_initial(credit.stream, previous, peer.initial_window_size) {
+                        WindowChanged(next) => { credit.stream = next },
+                        WindowInvalid => { return ClientExchangeInvalidResponse },
+                        WindowOverflow => { return ClientExchangeInvalidResponse },
+                    };
+                };
+                h2_control(stream, 4, 1, 0, &"", deadline)
+            },
+            SettingsAck => if first { ClientExchangeInvalidResponse } else { ClientExchangeComplete },
+            WrongFrameType => ClientExchangeInvalidResponse,
+            InvalidSettingsStream => ClientExchangeInvalidResponse,
+            InvalidSettingsSize => ClientExchangeInvalidResponse,
+            SettingsProtocolError => ClientExchangeInvalidResponse,
+            SettingsFlowControlError => ClientExchangeInvalidResponse,
+        }
+    }
+
+    private record H2Fragment { valid: Bool, start: UnsignedWord, end: UnsignedWord, finished: Bool }
+
+    private function h2_fragment(frame: &H2Frame, payload: &Slice<UInt8>) -> H2Fragment
+        imports F = HttpTwoHeaderFragment effects { read(frame), read(payload) } terminates
+    {
+        let invalid = H2Fragment { valid: false, start: 0, end: 0, finished: false }
+        match F.inspect(frame.kind, frame.flags, frame.stream, frame.length, payload) {
+            HeaderFragmentReady(span) => H2Fragment { valid: true, start: span.start, end: span.end, finished: span.end_headers },
+            WrongHeaderFragmentKind => invalid,
+            HeaderFragmentFrameSizeError => invalid,
+            HeaderFragmentConnectionProtocolError => invalid,
+            HeaderFragmentStreamProtocolError(_) => invalid,
+        }
+    }
+
+    private function copy_fragment(block: &mutable Slice<UInt8>, written: UnsignedWord, payload: &Slice<UInt8>,
+        start: UnsignedWord, count: UnsignedWord) -> () imports B = Bytes effects { write(block), read(payload) }
+        requires written <= block.len and count <= block.len - written
+            and start <= payload.len and count <= payload.len - start
+        terminates
+    {
+        B.copy(block, written, payload, start, count);
+    }
+
+    private record H2HeaderTurn { status: ClientExchangeOutcome, written: UnsignedWord, finished: Bool }
+
+    private function append_h2_fragment(block: &mutable Slice<UInt8>, written: UnsignedWord,
+        frame: &H2Frame, payload: &Slice<UInt8>) -> H2HeaderTurn effects { write(block), read(frame), read(payload) }
+        requires written <= block.len
+        ensures result.written <= block.len
+        terminates
+    {
+        if frame.status != ClientExchangeComplete { return H2HeaderTurn { status: frame.status, written: 0, finished: false } }
+        if frame.stream != 1 or UnsignedWord(frame.length) > payload.len {
+            return H2HeaderTurn { status: ClientExchangeInvalidResponse, written: 0, finished: false }
+        }
+        let fragment = h2_fragment(frame, &payload[0..UnsignedWord(frame.length)])
+        if fragment.valid == false or fragment.start > fragment.end or fragment.end > payload.len {
+            return H2HeaderTurn { status: ClientExchangeInvalidResponse, written: 0, finished: false }
+        }
+        let count = fragment.end - fragment.start
+        if count > block.len - written {
+            return H2HeaderTurn { status: ClientExchangeResponseLimit, written: 0, finished: false }
+        }
+        copy_fragment(block, written, payload, fragment.start, count);
+        H2HeaderTurn { status: ClientExchangeComplete, written: written + count, finished: fragment.finished }
+    }
+
+    private function h2_collect_headers(stream: &mutable S.Stream, first: &H2Frame, payload: &mutable Slice<UInt8>,
+        block: &mutable Slice<UInt8>, deadline: UInt64) -> H2Block
+        imports S = HttpsClient
+        effects { host_io, read(stream), write(stream), read(first), read(payload), write(payload), write(block) }
+        ensures result.length <= block.len
+    {
+        let ended = h2_has_flag(first.flags, 1)
+        let initial = append_h2_fragment(block, 0, first, &payload[0..payload.len])
+        if initial.status != ClientExchangeComplete { return H2Block { status: initial.status, length: 0, ended: false } }
+        let mutable written = initial.written
+        if initial.finished { return H2Block { status: ClientExchangeComplete, length: written, ended: ended } }
+        while true invariant written <= block.len {
+            let frame = h2_read_frame(stream, payload, deadline)
+            if frame.status != ClientExchangeComplete { return H2Block { status: frame.status, length: 0, ended: false } }
+            if frame.kind != 9 { return H2Block { status: ClientExchangeInvalidResponse, length: 0, ended: false } }
+            let turn = append_h2_fragment(block, written, &frame, &payload[0..payload.len])
+            if turn.status != ClientExchangeComplete { return H2Block { status: turn.status, length: 0, ended: false } }
+            written = turn.written
+            if turn.finished { return H2Block { status: ClientExchangeComplete, length: written, ended: ended } }
+        }
+        H2Block { status: ClientExchangeInvalidResponse, length: 0, ended: false }
+    }
+
+    private function h2_window_credit(stream: &mutable S.Stream, count: UInt32, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient effects { host_io, read(stream), write(stream) }
+    {
+        if count == 0 { return ClientExchangeComplete }
+        let payload = [UInt8(count / 16777216 modulo 256), UInt8(count / 65536 modulo 256),
+            UInt8(count / 256 modulo 256), UInt8(count modulo 256)]
+        let status = h2_control(stream, 8, 0, 0, &payload, deadline)
+        if status != ClientExchangeComplete { return status }
+        h2_control(stream, 8, 0, 1, &payload, deadline)
+    }
+
+    private function h2_apply_window_update(credit: &mutable H2SendCredit, frame: H2Frame, payload: &Slice<UInt8>) -> Bool
+        imports C = HttpTwoFlowControl effects { read(credit), write(credit), read(payload) } terminates
+    {
+        if frame.stream > 1 { return false }
+        let increment = match C.read_update(frame.kind, frame.length, frame.stream, payload) {
+            UpdateReady(update) => update.increment,
+            UpdateWrongKind => { return false },
+            UpdateInvalidStream => { return false },
+            UpdateFrameSizeError => { return false },
+            UpdateConnectionProtocolError => { return false },
+            UpdateStreamProtocolError => { return false },
+        }
+        let prior = if frame.stream == 0 { credit.connection } else { credit.stream }
+        match C.apply_increment(prior, increment) {
+            WindowChanged(next) => {
+                if frame.stream == 0 { credit.connection = next } else { credit.stream = next };
+                true
+            },
+            WindowInvalid => false,
+            WindowOverflow => false,
+        }
+    }
+
+    private function h2_wait_for_stream(stream: &mutable S.Stream, peer: &mutable P.PeerSettings, payload: &mutable Slice<UInt8>,
+        credit: &mutable H2SendCredit, deadline: UInt64) -> ClientExchangeOutcome imports S = HttpsClient, P = HttpTwoSettings
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(payload), write(payload), read(credit), write(credit) }
+    {
+        while peer.has_concurrent_limit and peer.max_concurrent_streams == 0 {
+            let frame = h2_read_frame(stream, payload, deadline)
+            if frame.status != ClientExchangeComplete { return frame.status }
+            if UnsignedWord(frame.length) > payload.len { return ClientExchangeInvalidResponse }
+            if frame.kind == 4 {
+                let status = h2_apply_settings(stream, peer, frame, &payload[0..UnsignedWord(frame.length)], false, false, credit, deadline)
+                if status != ClientExchangeComplete { return status }
+            } else if frame.kind == 6 {
+                if h2_has_flag(frame.flags, 1) == false {
+                    let status = h2_control(stream, 6, 1, 0, &payload[0..UnsignedWord(frame.length)], deadline)
+                    if status != ClientExchangeComplete { return status }
+                };
+            } else if frame.kind == 7 {
+                return ClientExchangeTruncated
+            } else if frame.kind == 8 {
+                if frame.stream != 0 or h2_apply_window_update(credit, frame, &payload[0..UnsignedWord(frame.length)]) == false {
+                    return ClientExchangeInvalidResponse
+                };
+            } else if frame.kind == 0 or frame.kind == 1 or frame.kind == 3 or frame.kind == 5 or frame.kind == 9 {
+                return ClientExchangeInvalidResponse
+            };
+        }
+        ClientExchangeComplete
+    }
+
+    private function read_h2_block(decoder: &mutable X.Http2HeaderTable, table: &mutable Slice<UInt8>,
+        block: &Slice<UInt8>, head: &mutable Slice<UInt8>, length: UnsignedWord, trailers: Bool)
+        -> X.ExchangeResponseHead imports X = HttpExchange
+        effects { read(decoder), write(decoder), read(table), write(table), read(block), write(head) }
+        ensures result.written <= head.len
+    {
+        if length > block.len {
+            return X.ExchangeResponseHead { result: ExchangeHeadMalformed, status: 0, has_length: false, length: 0, written: 0 }
+        }
+        X.read_http2_head(decoder, table, &block[0..length], head, trailers)
+    }
+
+    private record H2HeadTurn {
+        outcome: ClientExchangeOutcome, status: UInt16, has_length: Bool, length: UnsignedWord,
+        written: UnsignedWord, ended: Bool,
+    }
+
+    private function h2_head_failed(outcome: ClientExchangeOutcome) -> H2HeadTurn
+        ensures result.written == 0 and result.status == 0
+        terminates
+    {
+        H2HeadTurn { outcome: outcome, status: 0, has_length: false, length: 0, written: 0, ended: false }
+    }
+
+    private function h2_head_turn(stream: &mutable S.Stream, decoder: &mutable X.Http2HeaderTable,
+        work: &mutable Slice<UInt8>, frame: &H2Frame, trailers: Bool, deadline: UInt64) -> H2HeadTurn
+        imports S = HttpsClient, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(decoder), write(decoder), read(work), write(work), read(frame) }
+        requires work.len >= WORK_BYTES
+        ensures result.written <= HEAD_BYTES and result.status <= 599
+    {
+        let fields = h2_collect_headers(stream, frame, &mutable work[FRAME_AT..TABLE_AT],
+            &mutable work[BLOCK_AT..HEAD_AT], deadline)
+        if fields.status != ClientExchangeComplete { return h2_head_failed(fields.status) }
+        let block_length = fields.length
+        let parsed = read_h2_block(decoder, &mutable work[TABLE_AT..BLOCK_AT],
+            &work[BLOCK_AT..HEAD_AT], &mutable work[HEAD_AT..WORK_BYTES], block_length, trailers)
+        if parsed.result == ExchangeHeadLimit { return h2_head_failed(ClientExchangeResponseLimit) }
+        if parsed.result != ExchangeHeadReady or parsed.status > 599 { return h2_head_failed(ClientExchangeInvalidResponse) }
+        H2HeadTurn { outcome: ClientExchangeComplete, status: parsed.status, has_length: parsed.has_length,
+            length: parsed.length, written: parsed.written, ended: fields.ended }
+    }
+
+    private record H2BodyState { received: UnsignedWord, length: UnsignedWord, has_length: Bool, allowed: Bool }
+    private record H2BodyProgress { length: UnsignedWord }
+    private record H2DataTurn { outcome: ClientExchangeOutcome, count: UnsignedWord, ended: Bool }
+
+    private function h2_body_failed(outcome: ClientExchangeOutcome) -> H2DataTurn
+        ensures result.count == 0
+        terminates
+    {
+        H2DataTurn { outcome: outcome, count: 0, ended: false }
+    }
+
+    private function h2_body_turn(stream: &mutable S.Stream, frame: &H2Frame, payload: &Slice<UInt8>,
+        body: &mutable Slice<UInt8>, progress: &mutable H2BodyProgress, state: &H2BodyState,
+        stdout: Bool, deadline: UInt64) -> H2DataTurn
+        imports S = HttpsClient, R = HttpTwoReceiveFlow
+        effects { host_io, read(stream), write(stream), read(frame), read(payload), write(body),
+            read(progress), write(progress), read(state) }
+        requires state.received <= DECODED_LIMIT and progress.length <= DECODED_LIMIT
+        requires stdout or progress.length <= body.len
+        ensures result.count <= DECODED_LIMIT - state.received
+            and progress.length <= DECODED_LIMIT and (stdout or progress.length <= body.len)
+    {
+        if frame.stream != 1 { return h2_body_failed(ClientExchangeInvalidResponse) }
+        let span = match R.read_data(frame.stream, frame.length, h2_has_flag(frame.flags, 8), payload) {
+            DataPayloadReady(span) => span,
+            DataFrameSizeError => { return h2_body_failed(ClientExchangeInvalidResponse) },
+            DataConnectionProtocolError => { return h2_body_failed(ClientExchangeInvalidResponse) },
+        }
+        let start = UnsignedWord(span.start)
+        let end = UnsignedWord(span.end)
+        if start > end or end > payload.len { return h2_body_failed(ClientExchangeInvalidResponse) }
+        let count = end - start
+        if count > 0 and state.allowed == false { return h2_body_failed(ClientExchangeInvalidResponse) }
+        if count > DECODED_LIMIT - state.received { return h2_body_failed(ClientExchangeResponseLimit) }
+        if state.has_length and (state.received > state.length or count > state.length - state.received) {
+            return h2_body_failed(ClientExchangeInvalidResponse)
+        }
+        if count > 0 {
+            let mutable report = ClientExchangeReport { outcome: ClientExchangeComplete, wire: ExchangeWireHttp2,
+                status: 0, head_length: 0, body_length: progress.length }
+            let delivered = accepted_body(&payload[start..end], body, &mutable report, stdout)
+            progress.length = report.body_length
+            if delivered != ClientExchangeComplete { return h2_body_failed(delivered) }
+        };
+        let ended = h2_has_flag(frame.flags, 1)
+        if ended == false {
+            let updated = h2_window_credit(stream, span.charge, deadline)
+            if updated != ClientExchangeComplete { return h2_body_failed(updated) }
+        };
+        H2DataTurn { outcome: ClientExchangeComplete, count: count, ended: ended }
+    }
+
+    private function h2_response_control(stream: &mutable S.Stream, peer: &mutable P.PeerSettings,
+        credit: &mutable H2SendCredit, frame: H2Frame, payload: &Slice<UInt8>, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(credit), write(credit), read(payload) }
+    {
+        if frame.kind == 4 { return h2_apply_settings(stream, peer, frame, payload, false, true, credit, deadline) }
+        if frame.kind == 6 and h2_has_flag(frame.flags, 1) == false { return h2_control(stream, 6, 1, 0, payload, deadline) }
+        if frame.kind == 7 {
+            if payload.len < 8 { return ClientExchangeInvalidResponse }
+            let last = UnsignedWord(payload[0] modulo 128) * 16777216 + UnsignedWord(payload[1]) * 65536
+                + UnsignedWord(payload[2]) * 256 + UnsignedWord(payload[3])
+            if last < 1 or payload[4] != 0 or payload[5] != 0 or payload[6] != 0 or payload[7] != 0 {
+                return ClientExchangeTruncated
+            }
+        } else if frame.kind == 8 {
+            if h2_apply_window_update(credit, frame, payload) == false { return ClientExchangeInvalidResponse }
+        } else if frame.kind == 3 {
+            if frame.stream != 1 { return ClientExchangeInvalidResponse }
+            return ClientExchangeTruncated
+        } else if frame.kind == 5 or frame.kind == 9 {
+            return ClientExchangeInvalidResponse
+        }
+        ClientExchangeComplete
+    }
+
+    private function h2_await_head(stream: &mutable S.Stream, peer: &mutable P.PeerSettings,
+        work: &mutable Slice<UInt8>, credit: &mutable H2SendCredit, decoder: &mutable X.Http2HeaderTable,
+        deadline: UInt64) -> H2HeadTurn
+        imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(work), write(work),
+            read(credit), write(credit), read(decoder), write(decoder) }
+        requires work.len >= WORK_BYTES
+        ensures result.written <= HEAD_BYTES and result.status <= 599
+    {
+        let mutable informational: UnsignedWord = 0
+        while informational <= MAX_INFORMATIONAL invariant informational <= MAX_INFORMATIONAL {
+            let frame = h2_read_frame(stream, &mutable work[FRAME_AT..TABLE_AT], deadline)
+            if frame.status != ClientExchangeComplete { return h2_head_failed(frame.status) }
+            let size = UnsignedWord(frame.length)
+            if size > H2_FRAME_BYTES { return h2_head_failed(ClientExchangeInvalidResponse) }
+            if frame.kind == 1 {
+                let head = h2_head_turn(stream, decoder, work, &frame, false, deadline)
+                if head.outcome != ClientExchangeComplete or head.status >= 200 { return head }
+                if head.status == 101 or head.ended { return h2_head_failed(ClientExchangeInvalidResponse) }
+                if informational == MAX_INFORMATIONAL { return h2_head_failed(ClientExchangeResponseLimit) }
+                informational = informational + 1
+            } else if frame.kind == 0 {
+                return h2_head_failed(ClientExchangeInvalidResponse)
+            } else {
+                let outcome = h2_response_control(stream, peer, credit, frame, &work[FRAME_AT..FRAME_AT + size], deadline)
+                if outcome != ClientExchangeComplete { return h2_head_failed(outcome) }
+            }
+        }
+        h2_head_failed(ClientExchangeResponseLimit)
+    }
+
+    private function h2_finish_trailers(stream: &mutable S.Stream, decoder: &mutable X.Http2HeaderTable,
+        work: &mutable Slice<UInt8>, frame: &H2Frame, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(decoder), write(decoder), read(work), write(work), read(frame) }
+        requires work.len >= WORK_BYTES
+    {
+        let trailers = h2_head_turn(stream, decoder, work, frame, true, deadline)
+        if trailers.outcome != ClientExchangeComplete { return trailers.outcome }
+        if trailers.ended == false { return ClientExchangeInvalidResponse }
+        ClientExchangeComplete
+    }
+
+    private record H2BodyProfile { allowed: Bool, has_length: Bool, length: UnsignedWord, stdout: Bool, deadline: UInt64 }
+
+    private function h2_receive_body(stream: &mutable S.Stream, peer: &mutable P.PeerSettings,
+        work: &mutable Slice<UInt8>, credit: &mutable H2SendCredit, decoder: &mutable X.Http2HeaderTable,
+        profile: H2BodyProfile, body: &mutable Slice<UInt8>, progress: &mutable H2BodyProgress) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(work), write(work),
+            read(credit), write(credit), read(decoder), write(decoder), write(body), read(progress), write(progress) }
+        requires work.len >= WORK_BYTES
+        requires progress.length <= DECODED_LIMIT and (profile.stdout or progress.length <= body.len)
+        ensures progress.length <= DECODED_LIMIT and (profile.stdout or progress.length <= body.len)
+    {
+        let mutable received: UnsignedWord = 0
+        let mutable ended = false
+        while ended == false
+            invariant received <= DECODED_LIMIT and progress.length <= DECODED_LIMIT
+            invariant profile.stdout or progress.length <= body.len
+        {
+            let frame = h2_read_frame(stream, &mutable work[FRAME_AT..TABLE_AT], profile.deadline)
+            if frame.status != ClientExchangeComplete { return frame.status }
+            let size = UnsignedWord(frame.length)
+            if size > H2_FRAME_BYTES { return ClientExchangeInvalidResponse }
+            if frame.kind == 0 {
+                let state = H2BodyState { received: received, length: profile.length, has_length: profile.has_length, allowed: profile.allowed }
+                let turn = h2_body_turn(stream, &frame, &work[FRAME_AT..FRAME_AT + size],
+                    body, progress, &state, profile.stdout, profile.deadline)
+                if turn.outcome != ClientExchangeComplete { return turn.outcome }
+                received = received + turn.count
+                ended = turn.ended
+            } else if frame.kind == 1 {
+                let outcome = h2_finish_trailers(stream, decoder, work, &frame, profile.deadline)
+                if outcome != ClientExchangeComplete { return outcome }
+                ended = true
+            } else {
+                let outcome = h2_response_control(stream, peer, credit, frame, &work[FRAME_AT..FRAME_AT + size], profile.deadline)
+                if outcome != ClientExchangeComplete { return outcome }
+            }
+        }
+        if profile.has_length and profile.length != received { return ClientExchangeTruncated }
+        ClientExchangeComplete
+    }
+
+    private record H2HeadDelivery { outcome: ClientExchangeOutcome, count: UnsignedWord }
+
+    private function h2_deliver_head(head: &Slice<UInt8>, output: &mutable Slice<UInt8>,
+        stdout: Bool, print_head: Bool) -> H2HeadDelivery effects { host_io, read(head), write(output) }
+        ensures stdout or result.count <= output.len
+    {
+        let mutable report = report_ready()
+        let outcome = admitted_head(head, output, &mutable report, stdout, print_head)
+        H2HeadDelivery { outcome: outcome, count: report.head_length }
+    }
+
+    private record H2CompletedHead {
+        status: UInt16, has_length: Bool, length: UnsignedWord, written: UnsignedWord, ended: Bool,
+        head_only: Bool, stdout: Bool, deadline: UInt64, table_limit: UInt32, table_used: UnsignedWord,
+    }
+
+    private record H2CompletedResult { outcome: ClientExchangeOutcome, head_length: UnsignedWord, body_length: UnsignedWord }
+
+    private function h2_complete_response(stream: &mutable S.Stream, peer: &mutable P.PeerSettings,
+        work: &mutable Slice<UInt8>, credit: &mutable H2SendCredit, completed: &H2CompletedHead, head_out: &mutable Slice<UInt8>, body_out: &mutable Slice<UInt8>) -> H2CompletedResult
+        imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(work), write(work), read(credit), write(credit),
+            read(completed), write(head_out), write(body_out) }
+        requires work.len >= WORK_BYTES and completed.written <= HEAD_BYTES and completed.status >= 200 and completed.status <= 599
+        ensures completed.stdout or (result.head_length <= head_out.len and result.body_length <= body_out.len)
+    {
+        let mutable done = H2CompletedResult { outcome: ClientExchangeComplete, head_length: 0, body_length: 0 }
+        let head_len = completed.written
+        if completed.stdout == false or completed.head_only == false {
+            let delivered = h2_deliver_head(&work[HEAD_AT..HEAD_AT + head_len], head_out, completed.stdout, false)
+            done.head_length = delivered.count
+            if delivered.outcome != ClientExchangeComplete { done.outcome = delivered.outcome; return done }
+        };
+        let allowed = completed.head_only == false and completed.status != 204 and completed.status != 205 and completed.status != 304
+        let has_length = allowed and completed.has_length
+        if has_length and completed.length > DECODED_LIMIT { done.outcome = ClientExchangeResponseLimit; return done }
+        if completed.ended {
+            if has_length and completed.length != 0 { done.outcome = ClientExchangeTruncated; return done }
+        } else {
+            let body_profile = H2BodyProfile { allowed: allowed, has_length: has_length, length: completed.length,
+                stdout: completed.stdout, deadline: completed.deadline }
+            let mutable progress = H2BodyProgress { length: 0 }
+            let mutable decoder = X.Http2HeaderTable { limit: completed.table_limit, used: completed.table_used }
+            let outcome = h2_receive_body(stream, peer, work, credit, &mutable decoder, body_profile, body_out, &mutable progress)
+            done.body_length = progress.length
+            if outcome != ClientExchangeComplete { done.outcome = outcome; return done }
+        };
+        if completed.head_only and completed.stdout {
+            let delivered = h2_deliver_head(&work[HEAD_AT..HEAD_AT + head_len], head_out, completed.stdout, true)
+            done.head_length = delivered.count
+            if delivered.outcome != ClientExchangeComplete { done.outcome = delivered.outcome; return done }
+        };
+        done.outcome = final_result(completed.status)
+        done
+    }
+
+    private function h2_receive_response(stream: &mutable S.Stream, peer: &mutable P.PeerSettings,
+        work: &mutable Slice<UInt8>, credit: &mutable H2SendCredit, profile: H2Profile,
+        head_out: &mutable Slice<UInt8>, body_out: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(peer), write(peer), read(work), write(work), read(credit), write(credit),
+            write(head_out), write(body_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES
+        requires report.status == 0 and report.head_length == 0 and report.body_length == 0
+        ensures (profile.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len))
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let mutable decoder = X.begin_http2_response()
+        let head = h2_await_head(stream, peer, work, credit, &mutable decoder, profile.deadline)
+        if head.outcome != ClientExchangeComplete { return head.outcome }
+        if head.status < 200 { return ClientExchangeInvalidResponse }
+        let completed = H2CompletedHead { status: head.status, has_length: head.has_length, length: head.length,
+            written: head.written, ended: head.ended, head_only: profile.head_only, stdout: profile.stdout,
+            deadline: profile.deadline, table_limit: decoder.limit, table_used: decoder.used }
+        let done = h2_complete_response(stream, peer, work, credit, &completed, head_out, body_out)
+        report.status = head.status
+        report.head_length = done.head_length
+        report.body_length = done.body_length
+        done.outcome
+    }
+
+    private function start_http2(stream: &mutable S.Stream, work: &mutable Slice<UInt8>,
+        peer: &mutable P.PeerSettings, credit: &mutable H2SendCredit, deadline: UInt64) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(work), write(work), read(peer), write(peer), read(credit), write(credit) }
+        requires work.len >= WORK_BYTES
+    {
+        let mutable preface: [UInt8; 39] = [0; 39]
+        let preface_len = X.write_http2_preface(&mutable preface)
+        if preface_len != preface.len { return ClientExchangeInvalidResponse }
+        let sent = send_secure(stream, &preface, deadline)
+        if sent != ClientExchangeComplete { return sent }
+        let initial = h2_read_frame(stream, &mutable work[FRAME_AT..TABLE_AT], deadline)
+        if initial.status != ClientExchangeComplete { return initial.status }
+        let settings = h2_apply_settings(stream, peer, initial, &work[FRAME_AT..FRAME_AT + UnsignedWord(initial.length)], true, false,
+            credit, deadline)
+        if settings != ClientExchangeComplete { return settings }
+        let ready = h2_wait_for_stream(stream, peer, &mutable work[FRAME_AT..TABLE_AT], credit, deadline)
+        if ready != ClientExchangeComplete { return ready }
+        credit.stream = Int64(peer.initial_window_size)
+        ClientExchangeComplete
+    }
+
+    private function send_http2_request(stream: &mutable S.Stream, target: &Slice<UInt8>, authority: &Slice<UInt8>,
+        profile: H2Profile, work: &mutable Slice<UInt8>, peer: &mutable P.PeerSettings, credit: &mutable H2SendCredit)
+        -> ClientExchangeOutcome imports S = HttpsClient, P = HttpTwoSettings, X = HttpExchange
+        effects { host_io, read(stream), write(stream), read(target), read(authority), read(work), write(work),
+            read(peer), write(peer), read(credit), write(credit) }
+        requires work.len >= WORK_BYTES
+    {
+        let method: X.ExchangeMethod = if profile.head_only { ExchangeHead } else { ExchangeGet }
+        let size = X.write_request(&mutable work[0..REQUEST_BYTES], Http2, method, target, authority)
+        if size == 0 { return ClientExchangeInvalidRequest }
+        let started = start_http2(stream, work, peer, credit, profile.deadline)
+        if started != ClientExchangeComplete { return started }
+        send_secure(stream, &work[0..size], profile.deadline)
+    }
+
+    private function exchange_http2(stream: &mutable S.Stream, target: &Slice<UInt8>,
+        authority: &Slice<UInt8>, profile: H2Profile, work: &mutable Slice<UInt8>, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>,
+        report: &mutable ClientExchangeReport) -> ClientExchangeOutcome
+        imports S = HttpsClient, P = HttpTwoSettings, C = HttpTwoFlowControl
+        effects { host_io, read(stream), write(stream), read(target), read(authority), read(work), write(work), write(head), write(body), read(report), write(report) }
+        requires work.len >= WORK_BYTES
+        requires report.status == 0 and report.head_length == 0 and report.body_length == 0
+        ensures (profile.stdout or (report.head_length <= head.len and report.body_length <= body.len))
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let mutable peer = P.initial(true)
+        let mutable credit = H2SendCredit { connection: Int64(C.initial_window()), stream: 0 }
+        let sent = send_http2_request(stream, target, authority, profile, work, &mutable peer, &mutable credit)
+        if sent != ClientExchangeComplete { return sent }
+        h2_receive_response(stream, &mutable peer, work, &mutable credit, profile, head, body, report)
+    }
+
+    private record HttpOneProfile { head_only: Bool, eof: Bool, stdout: Bool }
+    // Keep the cursor between socket offers in caller scratch. Only the
+    // bounded codec cursor is reconstructed for each decode operation.
+    private function reset_http_one_head(state: &mutable Slice<UInt8>) -> ()
+        imports O = ByteOrder effects { write(state) }
+        requires state.len >= 48
+        terminates
+    {
+        O.write_big_64(&mutable state[0..8], 0)
+        state[HEAD_MATCHED_AT] = 0
+        state[HEAD_COMPLETE_AT] = 0
+    }
+
+    private function append_one(state: &mutable Slice<UInt8>, storage: &mutable Slice<UInt8>, input: &Slice<UInt8>,
+        first: UnsignedWord, count: UnsignedWord) -> H.ClientHeadStep imports H = HttpClient, O = ByteOrder
+        effects { read(state), write(state), read(storage), write(storage), read(input) }
+        requires state.len >= 48 and first <= count and count <= input.len
+        ensures result.consumed <= count - first
+        terminates
+    {
+        let mutable cursor = H.ClientHeadCursor { used: O.read_big_64(&state[0..8]),
+            matched: state[HEAD_MATCHED_AT], complete: state[HEAD_COMPLETE_AT] != 0 }
+        let result = H.append_head(storage, &mutable cursor, &input[first..count])
+        O.write_big_64(&mutable state[0..8], cursor.used)
+        state[HEAD_MATCHED_AT] = cursor.matched
+        state[HEAD_COMPLETE_AT] = if cursor.complete { 1 } else { 0 }
+        result
+    }
+
+    private function store_body(state: &mutable Slice<UInt8>, body: H.ClientBodyCursor) -> ()
+        imports H = HttpClient, O = ByteOrder effects { write(state) }
+        requires state.len >= 48
+        terminates
+    {
+        state[BODY_PHASE_AT] = body.phase
+        state[LINE_MATCH_AT] = body.line_match
+        O.write_big_64(&mutable state[16..24], body.remaining)
+        O.write_big_64(&mutable state[24..32], body.body_left)
+        O.write_big_64(&mutable state[32..40], body.framing_left)
+        O.write_big_64(&mutable state[40..48], body.line_used)
+    }
+
+    private function step_one(state: &mutable Slice<UInt8>, line: &mutable Slice<UInt8>, input: &Slice<UInt8>,
+        first: UnsignedWord, count: UnsignedWord, eof: Bool)
+        -> H.ClientBodyStep imports H = HttpClient, O = ByteOrder
+        effects { read(state), write(state), read(line), write(line), read(input) }
+        requires state.len >= 48 and first <= count and count <= input.len
+        terminates
+    {
+        let mutable cursor = H.ClientBodyCursor { phase: state[BODY_PHASE_AT], line_match: state[LINE_MATCH_AT],
+            remaining: O.read_big_64(&state[16..24]), body_left: O.read_big_64(&state[24..32]),
+            framing_left: O.read_big_64(&state[32..40]), line_used: O.read_big_64(&state[40..48]) }
+        let result = H.step_body(&mutable cursor, line, &input[first..count], eof)
+        store_body(state, cursor)
+        result
+    }
+
+    const HTTP1_DONE: UInt8 = 0
+    const HTTP1_REFILL: UInt8 = 1
+    const HTTP1_ADVANCE: UInt8 = 2
+
+    private record HttpOneTurn { next: UnsignedWord, action: UInt8 }
+
+    private function consume_one_head(work: &mutable Slice<UInt8>, first: UnsignedWord, count: UnsignedWord,
+        profile: HttpOneProfile, head_out: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport)
+        -> HttpOneTurn imports H = HttpClient, O = ByteOrder
+        effects { host_io, read(work), write(work), write(head_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES and first <= count and count <= READ_BYTES
+        requires report.status == 0 and (profile.stdout or report.head_length <= head_out.len)
+        ensures result.next <= count and report.body_length == old(report.body_length)
+            and (profile.stdout or report.head_length <= head_out.len)
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let done = HttpOneTurn { next: first, action: HTTP1_DONE }
+        let refill = HttpOneTurn { next: count, action: HTTP1_REFILL }
+        if first == count {
+            if profile.eof { report.outcome = ClientExchangeTruncated; return done }
+            return refill
+        }
+        let step = append_one(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END], &mutable work[HEAD_AT..WORK_BYTES],
+            &work[FRAME_AT..HTTP1_INPUT_END], first, count)
+        if step.consumed > count - first { report.outcome = ClientExchangeInvalidResponse; return done }
+        let next = first + step.consumed
+        if step.status == ClientHeadWaiting {
+            if next == count { return refill }
+            report.outcome = ClientExchangeInvalidResponse
+            return done
+        }
+        if step.status == ClientHeadLimit { report.outcome = ClientExchangeResponseLimit; return done }
+        let used = O.read_big_64(&work[HTTP1_LINE_END..HTTP1_LINE_END + 8])
+        if step.consumed == 0 or used > HEAD_BYTES { report.outcome = ClientExchangeInvalidResponse; return done }
+        let method: H.ClientMethod = if profile.head_only { ClientHead } else { ClientGet }
+        let response = H.parse_response(&work[HEAD_AT..HEAD_AT + used], method)
+        if response.kind == ClientMalformedHead or response.kind == ClientUnsupportedHead {
+            report.outcome = ClientExchangeInvalidResponse
+            return done
+        }
+        if response.kind == ClientInformational {
+            let seen = work[HTTP1_LINE_END + INFORMATION_AT]
+            if UnsignedWord(seen) >= MAX_INFORMATIONAL { report.outcome = ClientExchangeResponseLimit; return done }
+            work[HTTP1_LINE_END + INFORMATION_AT] = seen + 1
+            reset_http_one_head(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END])
+            return HttpOneTurn { next: next, action: HTTP1_ADVANCE }
+        }
+        if response.status < 200 or response.status > 599 { report.outcome = ClientExchangeInvalidResponse; return done }
+        report.status = response.status
+        let delivered = admitted_head(&work[HEAD_AT..HEAD_AT + used], head_out, report, profile.stdout, profile.head_only)
+        if delivered != ClientExchangeComplete { report.outcome = delivered; return done }
+        store_body(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END], H.begin_body(response, DECODED_LIMIT, FRAMING_LIMIT))
+        HttpOneTurn { next: next, action: HTTP1_ADVANCE }
+    }
+
+    private function consume_one_body(work: &mutable Slice<UInt8>, first: UnsignedWord, count: UnsignedWord,
+        profile: HttpOneProfile, body_out: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport) -> HttpOneTurn
+        effects { host_io, read(work), write(work), write(body_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES and first <= count and count <= READ_BYTES
+        requires report.body_length <= DECODED_LIMIT and (profile.stdout or report.body_length <= body_out.len)
+        ensures result.next <= count and report.body_length <= DECODED_LIMIT
+            and report.status == old(report.status) and report.head_length == old(report.head_length)
+            and (profile.stdout or report.body_length <= body_out.len)
+    {
+        let done = HttpOneTurn { next: first, action: HTTP1_DONE }
+        let eof = profile.eof
+        let step = step_one(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END], &mutable work[TABLE_AT..HTTP1_LINE_END],
+            &work[FRAME_AT..HTTP1_INPUT_END], first, count, eof)
+        if step.consumed > count - first or step.payload > step.consumed {
+            report.outcome = ClientExchangeInvalidResponse
+            return done
+        }
+        if step.payload > 0 {
+            let status = accepted_body(&work[FRAME_AT + first..FRAME_AT + first + step.payload], body_out, report, profile.stdout)
+            if status != ClientExchangeComplete { report.outcome = status; return done }
+        }
+        let next = first + step.consumed
+        let result = match step.status {
+            ClientBodyWaiting => {
+                if next == count { return HttpOneTurn { next: count, action: HTTP1_REFILL } }
+                ClientExchangeInvalidResponse
+            },
+            ClientBodyProgress => {
+                if step.consumed > 0 { return HttpOneTurn { next: next, action: HTTP1_ADVANCE } }
+                ClientExchangeInvalidResponse
+            },
+            ClientBodyData => {
+                if step.payload > 0 { return HttpOneTurn { next: next, action: HTTP1_ADVANCE } }
+                ClientExchangeInvalidResponse
+            },
+            ClientBodyFinished => final_result(report.status),
+            ClientBodyMalformed => ClientExchangeInvalidResponse,
+            ClientBodyTruncated => ClientExchangeTruncated,
+            ClientBodyLimit => ClientExchangeResponseLimit,
+        }
+        report.outcome = result
+        done
+    }
+
+    // Consume one socket offer. Unused bytes following an informational head
+    // are offered again to the next head or to the admitted body's decoder.
+    private function consume_http_one(work: &mutable Slice<UInt8>, count: UnsignedWord, profile: HttpOneProfile,
+        head_out: &mutable Slice<UInt8>, body_out: &mutable Slice<UInt8>, report: &mutable ClientExchangeReport) -> Bool
+        effects { host_io, read(work), write(work), write(head_out), write(body_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES and count <= READ_BYTES
+        requires (profile.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len))
+            and report.body_length <= DECODED_LIMIT
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+        ensures (profile.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len))
+            and report.body_length <= DECODED_LIMIT
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let mutable first: UnsignedWord = 0
+        while true
+            invariant first <= count and report.body_length <= DECODED_LIMIT
+            invariant profile.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len)
+            invariant report.status == 0 or (report.status >= 200 and report.status <= 599)
+        {
+            let turn = if report.status == 0 {
+                consume_one_head(work, first, count, profile, head_out, report)
+            } else {
+                consume_one_body(work, first, count, profile, body_out, report)
+            }
+            if turn.action != HTTP1_ADVANCE { return turn.action == HTTP1_REFILL }
+            first = turn.next
+        }
+        false
+    }
+
+    private record HttpOneIo { request_size: UnsignedWord, head_only: Bool, stdout: Bool, deadline: UInt64 }
+
+    private function send_clear(stream: &mutable S.Stream, request: &Slice<UInt8>, deadline: UInt64)
+        -> ClientExchangeOutcome imports S = Tcp effects { host_io, read(stream), write(stream), read(request) }
+    {
+        let mutable offset: UnsignedWord = 0
+        while offset < request.len invariant offset <= request.len {
+            let sent = S.buffered_send_until(stream, &request[offset..request.len], deadline, false)
+            if sent.status == TcpBufferTimedOut { return ClientExchangeTimedOut }
+            if sent.status != TcpBufferProgress or sent.count == 0 or sent.count > request.len - offset {
+                return ClientExchangeNetworkFailure
+            }
+            offset = offset + sent.count
+        }
+        ClientExchangeComplete
+    }
+
+    private function exchange_http_one_clear(stream: &mutable S.Stream, work: &mutable Slice<UInt8>,
+        io: HttpOneIo, head_out: &mutable Slice<UInt8>, body_out: &mutable Slice<UInt8>,
+        report: &mutable ClientExchangeReport) -> () imports S = Tcp
+        effects { host_io, read(stream), write(stream), read(work), write(work), write(head_out), write(body_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES and io.request_size <= REQUEST_BYTES
+        requires report.status == 0 and report.head_length == 0 and report.body_length == 0
+        ensures (io.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len))
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let sent = send_clear(stream, &work[0..io.request_size], io.deadline)
+        if sent != ClientExchangeComplete { report.outcome = sent; return }
+        reset_http_one_head(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END])
+        work[HTTP1_LINE_END + INFORMATION_AT] = 0
+        while true
+            invariant report.body_length <= DECODED_LIMIT
+            invariant io.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len)
+            invariant report.status == 0 or (report.status >= 200 and report.status <= 599)
+        {
+            let received = S.buffered_receive_until(stream, &mutable work[FRAME_AT..HTTP1_INPUT_END], io.deadline, false)
+            let eof = received.status == TcpBufferEnded
+            if eof == false and (received.status != TcpBufferProgress or received.count == 0 or received.count > READ_BYTES) {
+                report.outcome = if received.status == TcpBufferTimedOut { ClientExchangeTimedOut } else { ClientExchangeNetworkFailure }
+                return
+            }
+            let count = if eof { 0 } else { received.count }
+            let more = consume_http_one(work, count,
+                HttpOneProfile { head_only: io.head_only, eof: eof, stdout: io.stdout }, head_out, body_out, report)
+            if more == false { return }
+            if eof { report.outcome = ClientExchangeTruncated; return }
+        }
+    }
+
+    private function exchange_http_one_secure(stream: &mutable S.Stream, work: &mutable Slice<UInt8>,
+        io: HttpOneIo, head_out: &mutable Slice<UInt8>, body_out: &mutable Slice<UInt8>,
+        report: &mutable ClientExchangeReport) -> () imports S = HttpsClient
+        effects { host_io, read(stream), write(stream), read(work), write(work), write(head_out), write(body_out), read(report), write(report) }
+        requires work.len >= WORK_BYTES and io.request_size <= REQUEST_BYTES
+        requires report.status == 0 and report.head_length == 0 and report.body_length == 0
+        ensures (io.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len))
+            and (report.status == 0 or (report.status >= 200 and report.status <= 599))
+    {
+        let sent = send_secure(stream, &work[0..io.request_size], io.deadline)
+        if sent != ClientExchangeComplete { report.outcome = sent; return }
+        reset_http_one_head(&mutable work[HTTP1_LINE_END..HTTP1_CURSOR_END])
+        work[HTTP1_LINE_END + INFORMATION_AT] = 0
+        while true
+            invariant report.body_length <= DECODED_LIMIT
+            invariant io.stdout or (report.head_length <= head_out.len and report.body_length <= body_out.len)
+            invariant report.status == 0 or (report.status >= 200 and report.status <= 599)
+        {
+            let received = S.receive_until(stream, &mutable work[FRAME_AT..HTTP1_INPUT_END], io.deadline)
+            let eof = received.status == HttpsPeerClosed
+            if eof == false and (received.status != HttpsProgress or received.count == 0 or received.count > READ_BYTES) {
+                report.outcome = if received.status == HttpsTransferTimedOut { ClientExchangeTimedOut } else { ClientExchangeNetworkFailure }
+                return
+            }
+            let count = if eof { 0 } else { received.count }
+            let more = consume_http_one(work, count,
+                HttpOneProfile { head_only: io.head_only, eof: eof, stdout: io.stdout }, head_out, body_out, report)
+            if more == false { return }
+            if eof { report.outcome = ClientExchangeTruncated; return }
+        }
+    }
+
+    private function hostname_argument(input: &Slice<UInt8>) -> Bool effects { read(input) } terminates {
+        let mutable at: UnsignedWord = 0
+        let mutable named = false
+        while at < input.len invariant at <= input.len decreases input.len - at {
+            let byte = input[at]
+            if byte >= 'A' and byte <= 'Z' or byte >= 'a' and byte <= 'z' or byte == '-' {
+                named = true
+            } else if (byte >= '0' and byte <= '9' or byte == '.') == false { return false };
+            at = at + 1
+        }
+        named
+    }
+
+    private function deadline_for(timeout: UInt32) -> UInt64 imports C = Clock effects { host_io } {
+        let duration = UInt64(timeout) * 1000000
+        match C.monotonic_nanoseconds() {
+            Reading(now) => if duration > 18446744073709551615 - now { 18446744073709551615 } else { now + duration },
+            ClockUnavailable => 0,
+        }
+    }
+
+    private function connected_clear(stream: &mutable N.Stream, work: &mutable Slice<UInt8>, io: HttpOneIo, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>) -> ClientExchangeReport imports N = Tcp
+        effects { host_io, read(stream), write(stream), read(work), write(work), write(head), write(body) }
+        requires work.len >= WORK_BYTES and io.request_size <= REQUEST_BYTES
+        ensures (io.stdout or (result.head_length <= head.len and result.body_length <= body.len))
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+    {
+        let mutable report = report_ready()
+        match N.connect_status(&stream) {
+            ConnectionOpened => {
+                report.wire = ExchangeWireHttp1
+                exchange_http_one_clear(stream, work, io, head, body, &mutable report)
+            },
+            ConnectTimedOut => { report.outcome = ClientExchangeTimedOut },
+            ConnectFailed(_) => { report.outcome = ClientExchangeNetworkFailure },
+        };
+        report
+    }
+
+    private function closed_clear(prior: ClientExchangeReport, closed: Bool) -> ClientExchangeReport
+        ensures result.head_length == prior.head_length and result.body_length == prior.body_length and result.status == prior.status
+        terminates
+    {
+        let mutable report = prior
+        if closed == false and report.outcome == ClientExchangeComplete { report.outcome = ClientExchangeNetworkFailure }
+        report
+    }
+
+    private function exchange_name(hostname: &Slice<UInt8>, port: UInt16, timeout: UInt32, work: &mutable Slice<UInt8>,
+        profile: HttpOneIo, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>) -> ClientExchangeReport
+        imports N = Tcp, D = Dns effects { host_io, read(hostname), read(work), write(work), write(head), write(body) }
+        requires work.len >= WORK_BYTES and profile.request_size <= REQUEST_BYTES
+        ensures (profile.stdout or (result.head_length <= head.len and result.body_length <= body.len))
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+    {
+        let mutable report = report_ready()
+        let first = D.resolve_ipv4(hostname)
+        let second = D.resolve_ipv6(hostname)
+        let deadline = deadline_for(timeout)
+        if deadline == 0 { report.outcome = ClientExchangeNetworkFailure; return report }
+        let io = HttpOneIo { request_size: profile.request_size, head_only: profile.head_only,
+            stdout: profile.stdout, deadline: deadline }
+        match first {
+            Success(address) => {
+                let mutable connection = N.connect_ipv4(N.ipv4(address.first, address.second, address.third, address.fourth), port, deadline)
+                match N.connect_status(&connection) {
+                    ConnectionOpened => {
+                        let result = connected_clear(&mutable connection, work, io, head, body)
+                        return closed_clear(result, N.close_stream(connection))
+                    },
+                    ConnectTimedOut => {
+                        N.close_stream(connection);
+                        report.outcome = ClientExchangeTimedOut
+                        return report
+                    },
+                    ConnectFailed(_) => {
+                        N.close_stream(connection);
+                        report.outcome = ClientExchangeNetworkFailure
+                    },
+                }
+            },
+            Error(_) => { report.outcome = ClientExchangeNameFailure },
+        };
+        match second {
+            Success(address) => {
+                let mutable connection = N.connect_ipv6(N.ipv6(address.high, address.low, address.scope), port, deadline)
+                let result = connected_clear(&mutable connection, work, io, head, body)
+                closed_clear(result, N.close_stream(connection))
+            },
+            Error(_) => report,
+        }
+    }
+
+    private function exchange_clear(peer: &Slice<UInt8>, port: UInt16, timeout: UInt32, work: &mutable Slice<UInt8>,
+        profile: HttpOneIo, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>) -> ClientExchangeReport
+        imports N = Tcp, I = IpAddress effects { host_io, read(peer), read(work), write(work), write(head), write(body) }
+        requires work.len >= WORK_BYTES and profile.request_size <= REQUEST_BYTES
+        ensures (profile.stdout or (result.head_length <= head.len and result.body_length <= body.len))
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+    {
+        let mutable report = report_ready()
+        let address = I.parse(peer)
+        if address.kind == InvalidIp {
+            if hostname_argument(peer) == false { report.outcome = ClientExchangeInvalidRequest; return report }
+            return exchange_name(peer, port, timeout, work, profile, head, body)
+        }
+        let deadline = deadline_for(timeout)
+        if deadline == 0 { report.outcome = ClientExchangeNetworkFailure; return report }
+        let io = HttpOneIo { request_size: profile.request_size, head_only: profile.head_only,
+            stdout: profile.stdout, deadline: deadline }
+        if address.kind == Ipv6Literal {
+            let mutable connection = N.connect_ipv6(N.ipv6(address.high, address.low, address.scope), port, deadline)
+            let result = connected_clear(&mutable connection, work, io, head, body)
+            return closed_clear(result, N.close_stream(connection))
+        }
+        let packed = address.low
+        let remote = N.ipv4(UInt8(shift_right(packed, 24) modulo 256), UInt8(shift_right(packed, 16) modulo 256),
+            UInt8(shift_right(packed, 8) modulo 256), UInt8(packed modulo 256))
+        let mutable connection = N.connect_ipv4(remote, port, deadline)
+        let result = connected_clear(&mutable connection, work, io, head, body)
+        closed_clear(result, N.close_stream(connection))
+    }
+
+    private record SecureProfile { port: UInt16, timeout: UInt32, head_only: Bool, stdout: Bool, request_size: UnsignedWord }
+
+    private function exchange_secure(peer: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>, target: &Slice<UInt8>,
+        authority: &Slice<UInt8>, profile: SecureProfile,
+        head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>) -> ClientExchangeReport imports S = HttpsClient
+        effects { host_io, read(peer), read(trust_path), read(work), write(work), read(target), read(authority), write(head), write(body) }
+        requires work.len >= WORK_BYTES and profile.request_size <= REQUEST_BYTES
+        ensures (profile.stdout or (result.head_length <= head.len and result.body_length <= body.len))
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+    {
+        let mutable report = report_ready()
+        let deadline = deadline_for(profile.timeout)
+        if deadline == 0 { report.outcome = ClientExchangeNetworkFailure; return report }
+        let connected = S.connect(peer, profile.port, trust_path, profile.timeout)
+        let outcome = S.connect_status(&connected)
+        let protocol = S.protocol(&connected)
+        let mutable stream = S.finish(connected)
+        match outcome {
+            HttpsEstablished => {
+                match protocol {
+                    HttpsHttpOne => {
+                        report.wire = ExchangeWireHttp1
+                        exchange_http_one_secure(&mutable stream, work, HttpOneIo { request_size: profile.request_size,
+                            head_only: profile.head_only, stdout: profile.stdout, deadline: deadline }, head, body, &mutable report)
+                    },
+                    HttpsHttpTwo => {
+                        report.wire = ExchangeWireHttp2
+                        let result = exchange_http2(&mutable stream, target, authority,
+                            H2Profile { head_only: profile.head_only, stdout: profile.stdout, deadline: deadline }, work, head, body, &mutable report)
+                        report.outcome = result
+                    },
+                    HttpsUnavailable => { report.outcome = ClientExchangeNetworkFailure },
+                }
+            },
+            HttpsInvalidPeer => { report.outcome = ClientExchangeInvalidRequest },
+            HttpsPeerRejected => { report.outcome = ClientExchangePeerFailure },
+            HttpsConnectTimedOut => { report.outcome = ClientExchangeTimedOut },
+            HttpsConnectFailed(_) => { report.outcome = ClientExchangeNetworkFailure },
+        };
+        S.close(stream);
+        report
+    }
+
+    private record ExchangeProfile { scheme: ClientExchangeScheme, head_only: Bool, port: UInt16, timeout: UInt32, stdout: Bool }
+
+    private function exchange(profile: ExchangeProfile, peer: &Slice<UInt8>, authority: &Slice<UInt8>,
+        target: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>)
+        -> ClientExchangeReport imports X = HttpExchange
+        effects { host_io, read(peer), read(authority), read(target), read(trust_path), read(work), write(work), write(head), write(body) }
+        ensures (profile.stdout or (result.head_length <= head.len and result.body_length <= body.len))
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+    {
+        let mutable report = report_ready()
+        if work.len < WORK_BYTES { report.outcome = ClientExchangeResponseLimit; return report }
+        if peer.len == 0 or peer.len > 253 or profile.port == 0 or profile.timeout == 0 or profile.timeout > 600000
+            or (profile.scheme == ExchangeCleartext and trust_path.len != 0) {
+            report.outcome = ClientExchangeInvalidRequest
+            return report
+        }
+        let method: X.ExchangeMethod = if profile.head_only { ExchangeHead } else { ExchangeGet }
+        let count = X.write_request(&mutable work[0..REQUEST_BYTES], Http1, method, target, authority)
+        if count == 0 { report.outcome = ClientExchangeInvalidRequest; return report }
+        if profile.scheme == ExchangeSecure {
+            return exchange_secure(peer, trust_path, work, target, authority,
+                SecureProfile { port: profile.port, timeout: profile.timeout, head_only: profile.head_only,
+                    stdout: profile.stdout, request_size: count }, head, body)
+        }
+        exchange_clear(peer, profile.port, profile.timeout, work,
+            HttpOneIo { request_size: count, head_only: profile.head_only, stdout: profile.stdout, deadline: 0 }, head, body)
+    }
+
+    function fetch(request: ClientExchangeRequest, peer: &Slice<UInt8>, authority: &Slice<UInt8>,
+        target: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>, head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>)
+        -> ClientExchangeReport
+    {
+        exchange(ExchangeProfile { scheme: request.scheme, head_only: request.method == ExchangeFetchHead,
+            port: request.port, timeout: request.timeout_ms, stdout: false }, peer, authority, target, trust_path, work, head, body)
+    }
+
+    function fetch_output(request: ClientExchangeRequest, peer: &Slice<UInt8>, authority: &Slice<UInt8>,
+        target: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>) -> ClientExchangeReport
+    {
+        let mutable head: [UInt8; 1] = [0; 1]
+        let mutable body: [UInt8; 1] = [0; 1]
+        exchange(ExchangeProfile { scheme: request.scheme, head_only: request.method == ExchangeFetchHead,
+            port: request.port, timeout: request.timeout_ms, stdout: true }, peer, authority, target, trust_path,
+            work, &mutable head[0..0], &mutable body[0..0])
+    }
+}

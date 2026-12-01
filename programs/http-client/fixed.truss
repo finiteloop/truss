@@ -24,7 +24,7 @@ function commit_fixed_offer(window: &mutable B.BufferWindow, count: UnsignedWord
 function read_contiguous_body(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     declared: UnsignedWord, until_eof: Bool, deadline: UInt64,
-) -> ReadContiguousBody<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = Tls, B = BufferedBytes
+) -> ReadContiguousBody<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, read(input), write(input), read(window), write(window) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
     requires if until_eof { declared <= DECODED_LIMIT } else { true }

@@ -65,7 +65,7 @@ function replay_verified_head(head: &Slice<UInt8>, wire: &Slice<UInt8>, delimite
 function relate_live_head(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>,
     prefetched: UnsignedWord, transport: VerifiedTransport) -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0 and input.len <= READ_BYTES
     requires window.last - window.first <= wire.len and transport.terminal <= ScriptReceiveFailure
@@ -149,7 +149,7 @@ function replay_verified_metadata(line: &Slice<UInt8>, wire: &Slice<UInt8>, deli
 function relate_live_metadata(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>,
     plan: VerifiedMetadataPlan<C.ClientBodyCursor>) -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
     requires window.last - window.first <= wire.len and plan.transport.terminal <= ScriptReceiveFailure
@@ -189,7 +189,7 @@ function relate_live_payload(connection: Result<Net.Stream, Secure.Stream>, inpu
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, plan: VerifiedPayloadPlan<C.ClientBodyCursor>)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
@@ -244,7 +244,7 @@ record VerifiedSeparatorPlan { framing: UnsignedWord, prefetched: UnsignedWord, 
 function relate_live_separator(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>,
     plan: VerifiedSeparatorPlan) -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, read(input), write(input), read(window), write(window), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
     requires window.last - window.first <= wire.len and plan.transport.terminal <= ScriptReceiveFailure
@@ -293,7 +293,7 @@ function relate_live_data(connection: Result<Net.Stream, Secure.Stream>, input: 
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, plan: VerifiedPayloadPlan<C.ClientBodyCursor>)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
@@ -351,7 +351,7 @@ function relate_live_chunk_cycle(connection: Result<Net.Stream, Secure.Stream>, 
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, setup: &mutable VerifiedCyclePlan)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths), read(setup), write(setup) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
@@ -436,7 +436,7 @@ function relate_live_chunk_body(connection: Result<Net.Stream, Secure.Stream>, i
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, plan: VerifiedBodyPlan)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
@@ -553,7 +553,7 @@ function relate_live_chunk_response(connection: Result<Net.Stream, Secure.Stream
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, plan: VerifiedBodyPlan)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0 and input.len <= READ_BYTES
@@ -610,7 +610,7 @@ function relate_two_live_responses(connection: Result<Net.Stream, Secure.Stream>
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, expected: &mutable Slice<UInt8>,
     wire: &Slice<UInt8>, widths: &Slice<UnsignedWord>, plan: &mutable VerifiedPairPlan)
     -> VerifiedPairPhase<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output),
         read(expected), write(expected), read(wire), read(widths), read(plan), write(plan) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0 and input.len <= READ_BYTES
@@ -659,7 +659,7 @@ function relate_two_live_responses(connection: Result<Net.Stream, Secure.Stream>
 
 function check_verified_pair(connection: Result<Net.Stream, Secure.Stream>, request: &Slice<UInt8>,
     deadline: UInt64, outcome: &mutable FetchOutcome) -> Result<Net.Stream, Secure.Stream>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, X = Bytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, X = Bytes
     effects { host_io, read(request), write(outcome) }
 {
     let short_request = "GET /short HTTP/1.1\r\n"

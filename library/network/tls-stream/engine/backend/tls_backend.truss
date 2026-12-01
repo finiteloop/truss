@@ -15,10 +15,12 @@ contract TlsBackend {
     // 6 reports transport EOF. 7 queues close_notify. 8 previews retained output.
     // 9 acknowledges the transmitted prefix of the latest preview by view length.
     // 10 remembers a plaintext offer. 11 checks an exact retry. 12 clears the offer.
+    // 14 reports authenticated ALPN: 0 absent, 1 HTTP/1.1, 2 HTTP/2, 3 PostgreSQL.
     function call(session: &mutable Session, operation: UInt32, bytes: &mutable Slice<UInt8>)
         -> TlsBackendReport effects { host_io, read(session), write(session), read(bytes), write(bytes) }
         ensures (operation > 4 and operation != 8 or result.value <= bytes.len)
             and (operation != 1 or result.status != 0 or result.value == bytes.len)
+            and (operation != 14 or result.value <= 3)
 
     // Release the engine state without consuming the caller's enclosing owner.
     function abort(session: &mutable Session) -> () effects { host_io, read(session), write(session) }
@@ -35,6 +37,7 @@ contract TlsBackend {
         -> TlsBackendReport effects { host_io, read(sessions), write(sessions), read(bytes), write(bytes) }
         ensures (operation > 4 and operation != 8 or result.value <= bytes.len)
             and (operation != 1 or result.status != 0 or result.value == bytes.len)
+            and (operation != 14 or result.value <= 3)
     function abort_peer(sessions: &mutable ServerSessions, slot: UInt8) -> ()
         effects { host_io, read(sessions), write(sessions) }
     function close_server_sessions(sessions: ServerSessions) -> () effects { host_io }

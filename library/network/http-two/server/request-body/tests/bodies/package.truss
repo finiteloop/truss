@@ -1,4 +1,0 @@
-package "http-two-server-request-body-vectors" {
-    requires HttpTwoServerRequestBody from "truss/network/http-two/server/request-body" version "1.0.0"
-    bind HttpTwoServerRequestBody to provider "truss/network/http-two/server/request-body/inline" version "1.0.0"
-}

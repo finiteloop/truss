@@ -2,9 +2,9 @@ package "two-slot-protected-postgres-pool" {
     requires SqlPool from "truss/database/sql/pool" version "1.0.0"
     bind SqlPool to provider "truss/database/sql/pool/inline" version "1.0.0"
     requires SqlOwnedPool from "truss/database/sql/pool/owned" version "1.0.0"
-    bind SqlOwnedPool to provider "truss/database/sql/pool/owned/postgres" version "1.0.0"
+    bind SqlOwnedPool to provider "truss/database/sql/pool/owned/postgres" version "1.1.0"
     requires Sql from "truss/database/sql" version "1.0.0"
-    bind Sql to provider "truss/database/postgres/client" version "1.0.0"
+    bind Sql to provider "truss/database/postgres/client" version "1.1.0"
     requires Process from "truss/system/process" version "1.0.0"
     bind Process to provider "truss/system/process/system" version "1.0.0"
 }

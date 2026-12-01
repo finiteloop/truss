@@ -1,0 +1,4 @@
+package "http-service-fields" {
+    requires HttpService from "truss/network/http/server" version "1.0.0"
+    bind HttpService to provider "truss/network/http/server/reactor" version "1.0.0"
+}

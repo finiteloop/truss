@@ -1,0 +1,9 @@
+package "truss/network/http/two/server/field-block/inline" {
+    requires HttpTwoServerFieldBlock from "truss/network/http/two/server/field-block" version "1.0.0"
+    requires HttpTwoHeaderFragment from "truss/network/http/two/header-fragment" version "1.0.0"
+    bind HttpTwoHeaderFragment to provider "truss/network/http/two/header-fragment/inline" version "1.0.0"
+    requires HttpTwoStreamState from "truss/network/http/two/stream-state" version "1.0.0"
+    bind HttpTwoStreamState to provider "truss/network/http/two/stream-state/inline" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+}

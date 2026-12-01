@@ -1,0 +1,53 @@
+const CLIENT_MAGIC_BYTES: UnsignedWord = 24
+const PREFACE_HEADER_BYTES: UnsignedWord = 9
+
+record PeerSettingsSpan { start: UnsignedWord, end: UnsignedWord, length: UInt32, entries: UInt32 }
+
+enum PeerPrefaceResult {
+    PeerPrefaceReady(PeerSettingsSpan), PeerPrefacePending, BadConnectionPreface, PrefaceFrameSizeError,
+}
+
+contract HttpTwoPreface {
+    // Select the first complete non-ACK connection SETTINGS payload.
+    function read(input: &Slice<UInt8>, peer_is_server: Bool, max_payload: UInt32)
+        -> PeerPrefaceResult effects { read(input) }
+        ensures match result {
+            PeerPrefaceReady(span) => (if peer_is_server { span.start == PREFACE_HEADER_BYTES }
+                else { span.start == CLIENT_MAGIC_BYTES + PREFACE_HEADER_BYTES })
+                and span.start <= span.end and span.end <= input.len and span.length <= max_payload
+                and to_natural(span.length) == 6 * to_natural(span.entries)
+                and to_natural(span.end - span.start) == to_natural(span.length),
+            PeerPrefacePending => true,
+            BadConnectionPreface => true,
+            PrefaceFrameSizeError => true,
+        }
+        terminates
+
+    // Emit a preface advertising the protocol defaults. The local client adds
+    // the 24 magic bytes, and both roles send the empty initial SETTINGS.
+    function write_default(output: &mutable Slice<UInt8>, local_is_server: Bool) -> UnsignedWord
+        effects { write(output) }
+        ensures result <= output.len and (if local_is_server {
+            if output.len >= PREFACE_HEADER_BYTES {
+                result == PREFACE_HEADER_BYTES and output[0] == 0 and output[1] == 0 and output[2] == 0 and output[3] == 4
+                    and output[4] == 0 and output[5] == 0 and output[6] == 0 and output[7] == 0
+                    and output[8] == 0
+                    and same_bytes(output, 9, old(output), 9, output.len - 9)
+            }
+            else { result == 0 and unchanged(output) }
+        } else {
+            if output.len >= CLIENT_MAGIC_BYTES + PREFACE_HEADER_BYTES {
+                result == CLIENT_MAGIC_BYTES + PREFACE_HEADER_BYTES and output[0] == 80 and output[1] == 82 and output[2] == 73 and output[3] == 32
+                    and output[4] == 42 and output[5] == 32 and output[6] == 72 and output[7] == 84
+                    and output[8] == 84 and output[9] == 80 and output[10] == 47 and output[11] == 50
+                    and output[12] == 46 and output[13] == 48 and output[14] == 13 and output[15] == 10
+                    and output[16] == 13 and output[17] == 10 and output[18] == 83 and output[19] == 77
+                    and output[20] == 13 and output[21] == 10 and output[22] == 13 and output[23] == 10
+                    and output[24] == 0 and output[25] == 0 and output[26] == 0 and output[27] == 4
+                    and output[28] == 0 and output[29] == 0 and output[30] == 0 and output[31] == 0
+                    and output[32] == 0
+                    and same_bytes(output, 33, old(output), 33, output.len - 33)
+            } else { result == 0 and unchanged(output) }
+        })
+        terminates
+}

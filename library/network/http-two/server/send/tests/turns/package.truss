@@ -1,4 +1,0 @@
-package "http-two-send-turns" {
-    requires HttpTwoServerSend from "truss/network/http-two/server/send" version "1.0.0"
-    bind HttpTwoServerSend to provider "truss/network/http-two/server/send/inline" version "1.0.0"
-}

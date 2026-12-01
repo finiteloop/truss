@@ -1,0 +1,4 @@
+package "http-two-server-response-reject-credit" {
+    requires HttpTwoServerResponse from "truss/network/http/two/server/response" version "1.0.0"
+    bind HttpTwoServerResponse to provider "truss/network/http/two/server/response/inline" version "1.0.0"
+}

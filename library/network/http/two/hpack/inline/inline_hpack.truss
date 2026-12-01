@@ -1,0 +1,164 @@
+implementation InlineHpack of Hpack {
+    private record OctetPrefix { value: UInt8, maximum: UInt8, upper: UInt8 }
+
+    private function split_prefix(octet: UInt8, bits: UInt8) -> OctetPrefix
+        requires bits >= 1 and bits <= 8
+        ensures result.value <= result.maximum
+            and (if bits == 1 { result.maximum == 1 and to_natural(octet) == 2 * to_natural(result.upper) + result.value }
+                else { true })
+        and (if bits == 2 { result.maximum == 3 and to_natural(octet) == 4 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 3 { result.maximum == 7 and to_natural(octet) == 8 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 4 { result.maximum == 15 and to_natural(octet) == 16 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 5 { result.maximum == 31 and to_natural(octet) == 32 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 6 { result.maximum == 63 and to_natural(octet) == 64 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 7 { result.maximum == 127 and to_natural(octet) == 128 * to_natural(result.upper) + result.value }
+            else { true })
+        and (if bits == 8 { result.maximum == 255 and result.value == octet and result.upper == 0 }
+            else { true })
+        terminates
+    {
+        if bits == 1 {
+            let upper = octet / 2
+            return OctetPrefix { value: octet - upper * 2, maximum: 1, upper: upper }
+        }
+        if bits == 2 {
+            let upper = octet / 4
+            return OctetPrefix { value: octet - upper * 4, maximum: 3, upper: upper }
+        }
+        if bits == 3 {
+            let upper = octet / 8
+            return OctetPrefix { value: octet - upper * 8, maximum: 7, upper: upper }
+        }
+        if bits == 4 {
+            let upper = octet / 16
+            return OctetPrefix { value: octet - upper * 16, maximum: 15, upper: upper }
+        }
+        if bits == 5 {
+            let upper = octet / 32
+            return OctetPrefix { value: octet - upper * 32, maximum: 31, upper: upper }
+        }
+        if bits == 6 {
+            let upper = octet / 64
+            return OctetPrefix { value: octet - upper * 64, maximum: 63, upper: upper }
+        }
+        if bits == 7 {
+            let upper = octet / 128
+            return OctetPrefix { value: octet - upper * 128, maximum: 127, upper: upper }
+        }
+        OctetPrefix { value: octet, maximum: 255, upper: 0 }
+    }
+
+    private function scan_tail(input: &Slice<UInt8>) -> Option<UnsignedWord>
+        effects { read(input) }
+        requires input.len > 0
+        ensures match result {
+            Some(end) => end >= 2 and end <= input.len and end <= MAX_INTEGER_BYTES and input[end - 1] < 128
+                and forall(index, end - 2, input[index + 1] >= 128),
+            None => true,
+        }
+        terminates
+    {
+        let mutable at: UnsignedWord = 1
+        while at < input.len and at <= MAX_CONTINUATION_BYTES
+            invariant 1 <= at and at <= input.len and at <= MAX_INTEGER_BYTES
+            invariant forall(index, at - 1, input[index + 1] >= 128)
+            decreases input.len - at
+        {
+            if input[at] < 128 { return Some(at + 1) }
+            at = at + 1
+        }
+        None
+    }
+
+    private function low_seven(octet: UInt8) -> UInt8
+        ensures result <= 127 and (if octet < 128 { result == octet } else { to_natural(result) + 128 == octet })
+        terminates
+    {
+        if octet < 128 { octet } else { octet - 128 }
+    }
+
+    private function append_digit(value: UInt64, digit: UInt8) -> Option<UInt64>
+        requires digit <= 127
+        ensures match result {
+            Some(next) => to_natural(next) == 128 * to_natural(value) + to_natural(digit),
+            None => 128 * to_natural(value) + to_natural(digit) > 18446744073709551615,
+        }
+        terminates
+    {
+        if value > 144115188075855871 { return None }
+        Some(value * 128 + UInt64(digit))
+    }
+
+    // Traverse the continuation from its most significant octet to its least.
+    private function suffix_value(input: &Slice<UInt8>, end: UnsignedWord, prefix: UInt8) -> Option<UInt64>
+        effects { read(input) }
+        requires end >= 2 and end <= input.len and end <= MAX_INTEGER_BYTES
+        terminates
+    {
+        let mutable at = end
+        let mutable value: UInt64 = 0
+        while at > 1
+            invariant 1 <= at and at <= end
+            decreases at - 1
+        {
+            at = at - 1
+            let digit = low_seven(input[at])
+            match append_digit(value, digit) {
+                Some(next) => { value = next },
+                None => { return None },
+            }
+        }
+        if value > 18446744073709551615 - UInt64(prefix) { return None }
+        Some(value + UInt64(prefix))
+    }
+
+    function read_integer(input: &Slice<UInt8>, prefix_bits: UInt8) -> IntegerResult {
+        if prefix_bits == 0 or prefix_bits > 8 { return MalformedPrefix }
+        if input.len == 0 { return IntegerTruncated }
+        let prefix = split_prefix(input[0], prefix_bits)
+        if prefix.value < prefix.maximum {
+            return IntegerReady(PrefixInteger { value: UInt64(prefix.value), consumed: 1 })
+        }
+        match scan_tail(input) {
+            None => if input.len >= MAX_INTEGER_BYTES { IntegerTooLong } else { IntegerTruncated },
+            Some(end) => match suffix_value(input, end, prefix.maximum) {
+                Some(value) => IntegerReady(PrefixInteger { value: value, consumed: end }),
+                None => IntegerOverflow,
+            },
+        }
+    }
+
+    function read_short_length(input: &Slice<UInt8>) -> ShortStringLength {
+        if input.len == 0 { return ShortStringLength { width: 0, length: 0 } }
+        if input[0] != 127 and input[0] != 255 {
+            return ShortStringLength { width: 1, length: UnsignedWord(low_seven(input[0])) }
+        }
+        if input.len >= 2 and input[1] < 128 {
+            return ShortStringLength { width: 2, length: 127 + UnsignedWord(input[1]) }
+        }
+        if input.len >= 3 and input[2] < 128 {
+            return ShortStringLength { width: 3, length: UnsignedWord(input[1]) + 128 * UnsignedWord(input[2]) - 1 }
+        }
+        ShortStringLength { width: 0, length: 0 }
+    }
+
+    function read_string(input: &Slice<UInt8>, max_encoded_bytes: UnsignedWord) -> StringResult {
+        match read_integer(input, 7) {
+            IntegerReady(token) => {
+                let length = UnsignedWord(token.value)
+                if length > max_encoded_bytes { return StringLengthLimit }
+                if length > input.len - token.consumed { return StringTruncated }
+                StringReady(StringSpan { first: token.consumed, end: token.consumed + length, huffman: input[0] >= 128 })
+            },
+            MalformedPrefix => { proof { assert false }; StringTruncated },
+            IntegerTruncated => StringTruncated,
+            IntegerTooLong => StringIntegerTooLong,
+            IntegerOverflow => StringIntegerOverflow,
+        }
+    }
+}

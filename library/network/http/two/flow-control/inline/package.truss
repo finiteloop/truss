@@ -1,0 +1,5 @@
+package "truss/network/http/two/flow-control/inline" {
+    requires HttpTwoFlowControl from "truss/network/http/two/flow-control" version "1.0.0"
+    requires ByteOrder from "truss/encoding/byte-order" version "1.0.0"
+    bind ByteOrder to provider "truss/encoding/byte-order/inline" version "1.0.0"
+}

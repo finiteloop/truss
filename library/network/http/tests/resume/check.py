@@ -15,7 +15,7 @@ LIBRARY = TESTS.parents[3]
 TOOL_ENV = {**os.environ, "PATH": "/nonexistent"}
 IMAGE = Path("build/aarch64-apple-darwin/http-resume-proof")
 HTTP_PROVIDER = Path("truss/network/http/http-one/1.0.0")
-HTTP_CLIENT_PROVIDER = Path("truss/network/http-client/http-one-client/1.0.0")
+HTTP_CLIENT_PROVIDER = Path("truss/network/http/client/http-one/http-one-client/1.0.0")
 
 
 def run(compiler, action, package, *options, check=True):

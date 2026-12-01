@@ -1,8 +1,0 @@
-package "http-two-preface-wire" {
-    requires HttpTwoPreface from "truss/network/http-two/preface" version "1.0.0"
-    bind HttpTwoPreface to provider "truss/network/http-two/preface/inline" version "1.0.0"
-    requires HttpTwoSettings from "truss/network/http-two/settings" version "1.0.0"
-    bind HttpTwoSettings to provider "truss/network/http-two/settings/inline" version "1.0.0"
-    requires Bytes from "truss/memory/bytes" version "1.0.0"
-    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
-}

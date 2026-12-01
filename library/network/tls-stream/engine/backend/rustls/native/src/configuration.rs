@@ -14,31 +14,38 @@ pub(crate) const CONFIGURATION_LIMIT: usize = 256 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Alpn {
-    protocol: Option<&'static [u8]>,
+    protocols: &'static [&'static [u8]],
     allow_absent: bool,
 }
 
 impl Alpn {
     fn parse(value: u8) -> Option<Self> {
-        let protocol: Option<&[u8]> = match value {
-            0 => None,
-            1 | 4 => Some(b"http/1.1"),
-            2 => Some(b"h2"),
-            3 => Some(b"postgresql"),
+        let protocols: &[&[u8]] = match value {
+            0 => &[],
+            1 | 4 => &[b"http/1.1"],
+            2 => &[b"h2"],
+            3 => &[b"postgresql"],
+            5 => &[b"h2", b"http/1.1"],
             _ => return None,
         };
         Some(Self {
-            protocol,
-            allow_absent: value == 4,
+            protocols,
+            allow_absent: value == 4 || value == 5,
         })
     }
 
     fn protocols(&self) -> Vec<Vec<u8>> {
-        self.protocol.into_iter().map(<[u8]>::to_vec).collect()
+        self.protocols
+            .iter()
+            .map(|protocol| protocol.to_vec())
+            .collect()
     }
 
     pub(crate) fn accepts(&self, selected: Option<&[u8]>) -> bool {
-        selected == self.protocol || (selected.is_none() && self.allow_absent)
+        match selected {
+            Some(protocol) => self.protocols.contains(&protocol),
+            None => self.protocols.is_empty() || self.allow_absent,
+        }
     }
 }
 
@@ -57,14 +64,14 @@ pub(crate) fn open(bytes: &[u8]) -> Option<(Connection, Alpn, Option<Arc<ServerC
         return None;
     }
     let alpn = Alpn::parse(header[1])?;
-    if header[0] == 2 && !alpn.allow_absent {
+    if header[0] == 2 && header[1] != 4 {
         let config = server(first, second, &alpn)?;
         let connection = Connection::Server(ServerConnection::new(Arc::clone(&config)).ok()?);
         return Some((connection, alpn, Some(config)));
     }
     let connection = match header[0] {
-        1 if !alpn.allow_absent => client(first, second, &alpn, &[&rustls::version::TLS13])?,
-        3 if alpn.allow_absent => client(
+        1 if header[1] != 4 => client(first, second, &alpn, &[&rustls::version::TLS13])?,
+        3 if matches!(header[1], 4 | 5) => client(
             first,
             second,
             &alpn,

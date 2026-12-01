@@ -2,7 +2,7 @@ const TLS_CONFIGURATION_HEADER_BYTES: UnsignedWord = 12
 const TLS_CONFIGURATION_MAX_BYTES: UnsignedWord = 262144
 
 enum TlsEngineProfile { EngineClient13, EngineServer13, EngineHttpClient }
-enum TlsEngineAlpn { EngineNoAlpn, EngineHttpOne, EngineHttpTwo, EnginePostgresql }
+enum TlsEngineAlpn { EngineNoAlpn, EngineHttpOne, EngineHttpTwo, EnginePostgresql, EngineHttpAuto }
 
 contract TlsEngineConfiguration {
     // Client fields are the original reference identity and explicit PEM roots.

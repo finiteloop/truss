@@ -1,0 +1,4 @@
+package "http-two-request-ordinary" {
+    requires HttpTwoRequestHeaders from "truss/network/http/two/request-headers" version "1.0.0"
+    bind HttpTwoRequestHeaders to provider "truss/network/http/two/request-headers/inline" version "1.0.0"
+}

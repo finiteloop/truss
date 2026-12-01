@@ -1,4 +1,0 @@
-package "http-body-sink-windows" {
-    requires HttpBodySink from "truss/network/http-server/body-sink" version "1.0.0"
-    bind HttpBodySink to provider "truss/network/http-server/body-sink/inline" version "1.0.0"
-}

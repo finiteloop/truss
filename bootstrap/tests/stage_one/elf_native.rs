@@ -1438,7 +1438,7 @@ fn both_compilers_check_the_http_reactor_wake_latch() {
         let report = String::from_utf8(succeed(bounded_output_for(
             Command::new("/bin/sh")
                 .current_dir(&checkout)
-                .arg("library/network/http-server/tests/reactor/check.sh")
+                .arg("library/network/http/server/request-plan/tests/reactor/check.sh")
                 .arg(target)
                 .arg(bootstrap)
                 .arg(&compiler),

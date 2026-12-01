@@ -1,4 +1,0 @@
-package "static-path-vectors" {
-    requires HttpStaticPath from "truss/network/http-server/static-files" version "1.0.0"
-    bind HttpStaticPath to provider "truss/network/http-server/static-files/inline" version "1.0.0"
-}

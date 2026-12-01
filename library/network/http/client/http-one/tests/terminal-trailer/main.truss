@@ -1,0 +1,303 @@
+function prove_empty_line_end(input: &Slice<UInt8>, start: UnsignedWord, limit: UnsignedWord)
+    -> UnsignedWord effects { read(input) }
+    requires to_natural(start) + 2 <= to_natural(limit) and limit <= input.len
+    requires input[start] == '\r' and input[start + 1] == '\n'
+    ensures result == start
+    terminates
+{
+    let mutable at = start
+    while at < limit
+        invariant at == start and to_natural(at) + 2 <= to_natural(limit)
+        invariant input[at] == '\r' and input[at + 1] == '\n'
+        decreases to_natural(limit) - to_natural(at)
+    {
+        if input[at] == '\r' {
+            if limit - at >= 2 and input[at + 1] == '\n' { return at }
+            return limit
+        }
+        if input[at] == '\n' { return limit }
+        at = at + 1
+    }
+    limit
+}
+
+function prove_terminal_progress(matched: UInt8, byte: UInt8) -> UInt8
+    requires (matched == 0 and byte == '\r') or (matched == 1 and byte == '\n')
+    ensures to_natural(result) == to_natural(matched) + 1 and result <= 2
+    terminates
+{
+    if byte == '\r' { return if matched == 2 { 3 } else { 1 } }
+    if byte == '\n' {
+        if matched == 1 { return 2 }
+        if matched == 3 { return 4 }
+    }
+    0
+}
+
+function checked_scan_progress(matched: UInt8, byte: UInt8) -> UInt8
+    requires (matched == 0 and byte == '\r') or (matched == 1 and byte == '\n')
+    ensures to_natural(result) == to_natural(matched) + 1 and result <= 2
+    terminates
+{
+    prove_terminal_progress(matched, byte)
+}
+
+function prove_partial_cr(input: &Slice<UInt8>, prefix: UInt8, target: UInt8)
+    -> H.HttpDelimiterScan imports H = Http effects { read(input) }
+    requires prefix == 0 and target == 2 and input.len == 1
+    requires input[0] == '\r'
+    ensures result.consumed == 1 and result.complete == false and result.matched == 1
+    terminates
+{
+    let mutable consumed: UnsignedWord = 0
+    let mutable matched = prefix
+    while consumed < input.len
+        invariant consumed <= 1 and to_natural(matched) == to_natural(consumed)
+        invariant if consumed == 0 { input[consumed] == '\r' } else { true }
+        decreases to_natural(input.len) - to_natural(consumed)
+    {
+        let next = checked_scan_progress(matched, input[consumed])
+        consumed = consumed + 1
+        if next == target {
+            return H.HttpDelimiterScan { consumed: consumed, matched: 0, complete: true }
+        }
+        matched = if next < target { next } else { 0 }
+    }
+    H.HttpDelimiterScan { consumed: consumed, matched: matched, complete: false }
+}
+
+function prove_resumed_lf(input: &Slice<UInt8>, prefix: UInt8, target: UInt8)
+    -> H.HttpDelimiterScan imports H = Http effects { read(input) }
+    requires prefix == 1 and target == 2 and input.len >= 1
+    requires input[0] == '\n'
+    ensures result.consumed == 1 and result.complete and result.matched == 0
+    terminates
+{
+    let mutable consumed: UnsignedWord = 0
+    let mutable matched = prefix
+    while consumed < input.len
+        invariant consumed == 0 and matched == prefix and input[consumed] == '\n'
+        decreases to_natural(input.len) - to_natural(consumed)
+    {
+        let next = checked_scan_progress(matched, input[consumed])
+        consumed = consumed + 1
+        if next == target {
+            return H.HttpDelimiterScan { consumed: consumed, matched: 0, complete: true }
+        }
+        matched = if next < target { next } else { 0 }
+    }
+    H.HttpDelimiterScan { consumed: consumed, matched: matched, complete: false }
+}
+
+function prove_empty_trailer(line: &Slice<UInt8>) -> H.HttpTrailerKind imports H = Http
+    effects { read(line) }
+    requires line.len == 2
+    requires line[0] == '\r' and line[1] == '\n'
+    ensures match result {
+        TrailersDone => true,
+        TrailerField => false,
+        MalformedTrailer => false,
+    }
+    terminates
+{
+    let end = prove_empty_line_end(line, 0, line.len)
+    if end == 0 and end + 2 == line.len { return TrailersDone }
+    MalformedTrailer
+}
+
+function prove_trailer_cut(input: &Slice<UInt8>, origin: UnsignedWord, cut: UnsignedWord)
+    -> UnsignedWord effects { read(input) }
+    requires to_natural(origin) + 2 <= to_natural(input.len) and origin <= cut and cut <= input.len
+    requires input[origin] == '\r' and input[origin + 1] == '\n'
+    ensures result == origin + 2 and result <= input.len
+        and same_bytes(input, result, old(input), result, input.len - result)
+    terminates
+{
+    let first = prove_partial_cr(&input[origin..origin + 1], 0, 2)
+    let next = origin + 1
+    proof { assert next == origin + first.consumed }
+    let last = if cut <= next {
+        prove_resumed_lf(&input[next..input.len], first.matched, 2)
+    } else { prove_resumed_lf(&input[next..cut], first.matched, 2) }
+    next + last.consumed
+}
+
+function prove_trailer_copy(line: &mutable Slice<UInt8>, input: &Slice<UInt8>,
+    origin: UnsignedWord, split: UnsignedWord) -> H.HttpTrailerKind imports H = Http, B = Bytes
+    effects { read(line), write(line), read(input) }
+    requires split <= 2 and line.len >= 2 and to_natural(origin) + 2 <= to_natural(input.len)
+    requires input[origin] == '\r' and input[origin + 1] == '\n'
+    ensures same_bytes(line, 0, input, origin, 2)
+        and (match result {
+            TrailersDone => true,
+            TrailerField => false,
+            MalformedTrailer => false,
+        })
+    terminates
+{
+    B.copy(&mutable line[0..split], 0, input, origin, split);
+    B.copy(&mutable line[split..2], 0, input, origin + split, 2 - split);
+    proof { assert same_bytes(line, 0, input, origin, split) }
+    proof { assert same_bytes(line, split, input, origin + split, 2 - split) }
+    proof { assert same_bytes(line, 0, input, origin, 2) }
+    proof { assert line[0] == input[origin] }
+    proof { assert line[1] == input[origin + 1] }
+    let second = origin + 1
+    proof { assert input[second] == '\n' }
+    proof { assert line[1] == input[second] }
+    proof { assert line[1] == '\n' }
+    prove_empty_trailer(&line[0..2])
+}
+
+function native_test(input: &Slice<UInt8>) -> UInt8 imports H = Http effects { read(input) }
+    requires input.len >= 2
+{
+    if input[0] != '\r' or input[1] != '\n' { return 2 }
+    let boundary = prove_trailer_cut(input, 0, 1)
+    let mutable line: [UInt8; 3] = [165; 3]
+    if boundary != 2 or prove_trailer_copy(&mutable line[0..3], input, 0, 1) != TrailersDone { return 3 }
+    let actual = H.scan_line_delimiter(input, 0)
+    if actual.consumed != boundary or actual.complete == false
+        or H.parse_trailer_line(&input[0..2]) != TrailersDone { return 1 }
+    0
+}
+
+const BODY_DONE: UInt8 = 0
+const BODY_CLOSE: UInt8 = 2
+const BODY_TRAILERS: UInt8 = 7
+const BODY_TRUNCATED: UInt8 = 10
+
+function prove_trailer_eof(cursor: &mutable C.ClientBodyCursor, eof: Bool) -> C.ClientBodyStep
+    imports C = HttpClient effects { read(cursor), write(cursor) }
+    requires cursor.phase == BODY_TRAILERS
+    ensures result.consumed == 0 and result.payload == 0 and result.line_copied == false
+        and cursor.body_left == old(cursor.body_left) and cursor.framing_left == old(cursor.framing_left)
+        and (if eof { cursor.phase == BODY_TRUNCATED } else { cursor.phase == BODY_TRAILERS })
+    terminates
+{
+    if eof == false { return C.ClientBodyStep { status: ClientBodyWaiting, consumed: 0, payload: 0, line_copied: false } }
+    if cursor.phase == BODY_CLOSE {
+        cursor.phase = BODY_DONE
+        return C.ClientBodyStep { status: ClientBodyFinished, consumed: 0, payload: 0, line_copied: false }
+    }
+    cursor.phase = BODY_TRUNCATED
+    C.ClientBodyStep { status: ClientBodyTruncated, consumed: 0, payload: 0, line_copied: false }
+}
+
+const NEEDS_OFFER: UInt8 = 0
+const FINISHED: UInt8 = 1
+const BAD_BODY: UInt8 = 2
+
+record MetadataBoundary { at: UnsignedWord, state: UInt8 }
+
+function metadata_offer(cursor: &mutable C.ClientBodyCursor, line: &mutable Slice<UInt8>,
+    input: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord)
+    -> MetadataBoundary imports C = HttpClient
+    effects { read(cursor), write(cursor), read(line), write(line), read(input) }
+    requires start <= end and end <= input.len
+    ensures start <= result.at and result.at <= end
+        and (if result.state == NEEDS_OFFER { result.at == end } else { true })
+    terminates
+{
+    let mutable at = start
+    while at < end
+        invariant start <= at and at <= end
+        decreases to_natural(end) - to_natural(at)
+    {
+        let step = C.step_body(cursor, line, &input[at..end], false)
+        if step.payload != 0 { return MetadataBoundary { at: at, state: BAD_BODY } }
+        at = at + step.consumed
+        if step.status == ClientBodyFinished { return MetadataBoundary { at: at, state: FINISHED } }
+        if step.status != ClientBodyProgress or step.consumed == 0 {
+            return MetadataBoundary { at: at, state: BAD_BODY }
+        }
+    }
+    MetadataBoundary { at: at, state: NEEDS_OFFER }
+}
+
+function begin_chunked(limit: UnsignedWord) -> C.ClientBodyCursor imports C = HttpClient {
+    let response = C.parse_response(&"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", ClientGet)
+    C.begin_body(response, 16, limit)
+}
+
+function native_cut(input: &Slice<UInt8>, origin: UnsignedWord, cut: UnsignedWord) -> UInt8 imports C = HttpClient
+    effects { read(input) }
+    requires to_natural(origin) + 5 <= to_natural(input.len) and origin <= cut and cut <= input.len
+{
+    let mutable cursor = begin_chunked(5)
+    let mutable line: [UInt8; 3] = [165; 3]
+    let first = metadata_offer(&mutable cursor, &mutable line[0..3], input, origin, cut)
+    if first.state == BAD_BODY { return 1 }
+    let final = if first.state == FINISHED { first } else {
+        metadata_offer(&mutable cursor, &mutable line[0..3], input, first.at, input.len)
+    }
+    if final.state != FINISHED or final.at != origin + 5 or cursor.framing_left != 0
+        or line[0] != '\r' or line[1] != '\n' or line[2] != '\n' { return 1 }
+    let done = C.step_body(&mutable cursor, &mutable line[0..3], &input[final.at..input.len], false)
+    if done.status != ClientBodyFinished or done.consumed != 0 { return 1 }
+    0
+}
+
+function native_eof(partial: Bool) -> UInt8 imports C = HttpClient {
+    let mutable cursor = begin_chunked(5)
+    let mutable line: [UInt8; 3] = [165; 3]
+    let zero = C.step_body(&mutable cursor, &mutable line[0..3], &"0\r\n", false)
+    if zero.status != ClientBodyProgress or zero.consumed != 3 { return 4 }
+    if partial {
+        let cr = C.step_body(&mutable cursor, &mutable line[0..3], &"\r", false)
+        if cr.status != ClientBodyProgress or cr.consumed != 1 { return 4 }
+    }
+    let ended = C.step_body(&mutable cursor, &mutable line[0..3], &"", true)
+    if ended.status != ClientBodyTruncated or ended.consumed != 0 { return 4 }
+    0
+}
+
+function check_witness_eof() -> UInt8 imports C = HttpClient {
+    let mutable cursor = C.ClientBodyCursor {
+        phase: BODY_TRAILERS, remaining: 0, body_left: 0, framing_left: 2, line_used: 0, line_match: 0,
+    }
+    let pending = prove_trailer_eof(&mutable cursor, false)
+    if pending.status != ClientBodyWaiting or pending.consumed != 0 or cursor.phase != BODY_TRAILERS { return 5 }
+    let stopped = prove_trailer_eof(&mutable cursor, true)
+    if stopped.status != ClientBodyTruncated or stopped.consumed != 0 or cursor.phase != BODY_TRUNCATED { return 5 }
+    0
+}
+
+function native_field_then_empty() -> UInt8 imports C = HttpClient {
+    let mutable cursor = begin_chunked(11)
+    let mutable line: [UInt8; 6] = [165; 6]
+    let zero = C.step_body(&mutable cursor, &mutable line[0..6], &"0\r\n", false)
+    if zero.status != ClientBodyProgress or zero.consumed != 3 { return 6 }
+    let field = C.step_body(&mutable cursor, &mutable line[0..6], &"X: y\r\n\r\nnext", false)
+    if field.status != ClientBodyProgress or field.consumed != 6 { return 6 }
+    let last = C.step_body(&mutable cursor, &mutable line[0..6], &"\r\nnext", false)
+    if last.status != ClientBodyFinished or last.consumed != 2 or cursor.framing_left != 0 { return 6 }
+    0
+}
+
+function native_cuts(input: &Slice<UInt8>) -> UInt8 effects { read(input) }
+    requires input.len >= 9
+{
+    let mutable cut: UnsignedWord = 4
+    while cut <= input.len invariant 4 <= cut and cut <= input.len {
+        let actual = native_cut(input, 4, cut)
+        if actual != 0 { return actual }
+        if cut == input.len { return 0 }
+        cut = cut + 1
+    }
+    1
+}
+
+function main() -> UInt8 {
+    let cuts = native_cuts(&"skip0\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n")
+    if cuts != 0 { return cuts }
+    let witness = native_test(&"\r\nnext")
+    if witness != 0 { return witness }
+    let early = native_eof(false)
+    if early != 0 { return early }
+    let partial = native_eof(true)
+    if partial != 0 { return partial }
+    let eof = check_witness_eof()
+    if eof != 0 { return eof }
+    native_field_then_empty()
+}

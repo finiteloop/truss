@@ -1,0 +1,4 @@
+package "http-router-reject-index" {
+    requires HttpRouter from "truss/network/http/router" version "1.0.0"
+    bind HttpRouter to provider "truss/network/http/router/inline" version "1.0.0"
+}

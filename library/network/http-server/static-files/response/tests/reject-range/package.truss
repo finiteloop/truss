@@ -1,4 +1,0 @@
-package "static-response-reject-range" {
-    requires HttpStaticResponse from "truss/network/http-server/static-files/response" version "1.0.0"
-    bind HttpStaticResponse to provider "truss/network/http-server/static-files/response/inline" version "1.0.0"
-}

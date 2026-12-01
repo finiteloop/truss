@@ -1,0 +1,4 @@
+package "http-transport-test" {
+    requires HttpTransport from "truss/network/http/transport" version "1.0.0"
+    bind HttpTransport to provider "truss/network/http/transport/http-one" version "1.0.0"
+}

@@ -1,4 +1,4 @@
-enum TlsAlpn { TlsNoAlpn, TlsHttpOne, TlsHttpTwo, TlsPostgresql }
+enum TlsAlpn { TlsNoAlpn, TlsHttpOne, TlsHttpTwo, TlsPostgresql, TlsHttpAuto }
 enum TlsDirection { TlsRead, TlsWrite }
 enum TlsHandshakeState {
     TlsPending(TlsDirection), TlsAuthenticated, TlsVersionRejected, TlsIdentityRejected, TlsTrustRejected,
@@ -20,6 +20,7 @@ contract TlsReactor {
 
     // The reactor acquires its listener and wake pair together. A bind failure or
     // unavailable wake pair yields an inert owner. Port zero requests an available port.
+    // TlsHttpAuto enables h2 and http/1.1 in that preference order and permits absent ALPN.
     function listen(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
         private_key: &Slice<UInt8>, alpn: TlsAlpn) -> Reactor
         effects { host_io, read(endpoint), read(certificate), read(private_key) }
@@ -35,6 +36,12 @@ contract TlsReactor {
         effects { read(reactor) } terminates
     function advance(reactor: &mutable Reactor, slot: UInt8, generation: UInt64, now: UInt64)
         -> TlsHandshakeState effects { host_io, read(reactor), write(reactor) }
+    // Only the active authenticated generation has a result. Some(TlsNoAlpn)
+    // means the peer completed its handshake without selecting ALPN.
+    function negotiated_protocol(reactor: &Reactor, slot: UInt8, generation: UInt64) -> Option<TlsAlpn>
+        effects { read(reactor) }
+        ensures match result { Some(_) => slot <= 1 and generation != 0, None => true }
+        terminates
     // Retry a suspended send with its original offered prefix, or retire the token.
     // Receive remains suspended until the write completes.
     function send(reactor: &mutable Reactor, slot: UInt8, generation: UInt64, input: &Slice<UInt8>,

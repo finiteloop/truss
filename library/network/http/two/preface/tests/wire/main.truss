@@ -1,0 +1,70 @@
+enum PrefaceCheck { Complete, Pending, Invalid, Size }
+
+function outcome(input: &Slice<UInt8>, server: Bool, maximum: UInt32) -> PrefaceCheck
+    imports P = HttpTwoPreface effects { read(input) }
+{
+    match P.read(input, server, maximum) {
+        PeerPrefaceReady(_) => Complete,
+        PeerPrefacePending => Pending,
+        BadConnectionPreface => Invalid,
+        PrefaceFrameSizeError => Size,
+    }
+}
+
+function write_preface(output: &mutable Slice<UInt8>, server: Bool) -> UnsignedWord
+    imports P = HttpTwoPreface effects { write(output) }
+{
+    P.write_default(output, server)
+}
+
+function defaults() -> Bool imports B = Bytes {
+    let head: [UInt8; 9] = [0, 0, 0, 4, 0, 0, 0, 0, 0]
+    let mutable output: [UInt8; 34] = [165; 34]
+    if write_preface(&mutable output[0..32], false) != 0 or output[0] != 165 { return false }
+    if write_preface(&mutable output, false) != 33 or output[33] != 165
+        or B.starts_with(&output, 0, &"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") == false
+        or B.starts_with(&output, 24, &head) == false { return false }
+    let mutable cut: UnsignedWord = 0
+    while cut < 33 invariant cut <= 33 {
+        if outcome(&output[0..cut], false, 16384) != Pending { return false }
+        cut = cut + 1
+    }
+    if outcome(&output, false, 16384) != Complete { return false }
+    if write_preface(&mutable output[0..8], true) != 0 or output[0] != 'P' { return false }
+    write_preface(&mutable output, true) == 9 and B.starts_with(&output, 0, &head)
+}
+
+function first_settings(input: &Slice<UInt8>) -> Bool imports P = HttpTwoPreface, S = HttpTwoSettings
+    effects { read(input) }
+{
+    let mutable peer = S.initial(true)
+    let span = match P.read(input, true, 16384) {
+        PeerPrefaceReady(span) => span,
+        PeerPrefacePending => { return false },
+        BadConnectionPreface => { return false },
+        PrefaceFrameSizeError => { return false },
+    }
+    proof { assert span.start == 9 and span.end <= input.len };
+    if span.end != 15 or span.entries != 1 { return false }
+    match S.apply_frame(&mutable peer, 4, 0, 0, span.length, &input[span.start..span.end], true) {
+        SettingsApplied(entries) => entries == 1 and peer.initial_window_size == 123 and input[15] == 165,
+        SettingsAck => false, WrongFrameType => false, InvalidSettingsStream => false,
+        InvalidSettingsSize => false, SettingsProtocolError => false, SettingsFlowControlError => false,
+    }
+}
+
+function failures() -> Bool {
+    outcome(&"PRX", false, 16384) == Invalid
+        and outcome(&[0, 0, 0, 4, 1, 0, 0, 0, 0], true, 16384) == Invalid
+        and outcome(&[0, 0, 0, 4, 0, 0, 0, 0, 1], true, 16384) == Invalid
+        and outcome(&[0, 0, 0, 6, 0, 0, 0, 0, 0], true, 16384) == Invalid
+        and outcome(&[0, 0, 5, 4, 0, 0, 0, 0, 0], true, 16384) == Size
+        and outcome(&[0, 0, 6, 4, 0, 0, 0, 0, 0], true, 5) == Size
+        and outcome(&[0, 0, 6, 4, 0, 0, 0, 0, 0], true, 6) == Pending
+}
+
+function main() -> UInt8 {
+    if defaults() == false { return 1 }
+    if first_settings(&[0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 123, 165]) == false { return 2 }
+    if failures() { 0 } else { 3 }
+}

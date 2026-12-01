@@ -1,0 +1,159 @@
+implementation InlineHpackEncode of HpackEncode {
+    private record StringPrefix { count: UnsignedWord, first: UInt8, second: UInt8, third: UInt8 }
+
+    private function string_prefix(length: UnsignedWord) -> StringPrefix
+        requires length <= HPACK_LITERAL_LIMIT
+        ensures result.count >= 1 and result.count <= 3
+            and (if length < 127 { result.count == 1 and result.first == length }
+                else {
+                    if length < 255 {
+                        result.count == 2 and result.first == 127 and result.second < 128
+                            and to_natural(result.second) + 127 == length
+                    } else {
+                        result.count == 3 and result.first == 127 and result.second >= 128
+                            and result.third > 0 and result.third < 128
+                            and to_natural(result.second) + 128 * to_natural(result.third) == to_natural(length) + 1
+                    }
+            })
+        terminates
+    {
+        if length < 127 { return StringPrefix { count: 1, first: UInt8(length), second: 0, third: 0 } }
+        let remaining = length - 127
+        if remaining < 128 { return StringPrefix { count: 2, first: 127, second: UInt8(remaining), third: 0 } }
+        let upper = remaining / 128
+        let low = UInt8(128 + remaining - 128 * upper)
+        let high = UInt8(upper)
+        proof { assert low >= 128 and high < 128 and to_natural(low) + 128 * to_natural(high) == to_natural(length) + 1 }
+        StringPrefix { count: 3, first: 127, second: low, third: high }
+    }
+
+    private function field_prefix(length: UnsignedWord) -> StringPrefix
+        requires length <= HPACK_LITERAL_LIMIT
+        ensures result.count >= 1 and result.count <= 3
+            and (if length < 127 { result.count == 1 } else {
+                if length < 255 { result.count == 2 } else { result.count == 3 }
+            })
+        terminates
+    {
+        string_prefix(length)
+    }
+
+    private function write_prefix(output: &mutable Slice<UInt8>, prefix: &StringPrefix)
+        -> () effects { write(output), read(prefix) }
+        requires prefix.count >= 1 and prefix.count <= 3 and prefix.count <= output.len
+        ensures output[0] == prefix.first
+            and (if prefix.count >= 2 { output[1] == prefix.second } else { true })
+            and (if prefix.count == 3 { output[2] == prefix.third } else { true })
+            and same_bytes(output, prefix.count, old(output), prefix.count, output.len - prefix.count)
+        terminates
+    {
+        proof { assert same_bytes(output, prefix.count, old(output), prefix.count, output.len - prefix.count) }
+        output[0] = prefix.first
+        if prefix.count >= 2 { output[1] = prefix.second }
+        if prefix.count == 3 { output[2] = prefix.third }
+    }
+
+    private function write_string_parts(header: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>,
+        prefix: &StringPrefix, value: &Slice<UInt8>) -> () imports B = Bytes
+        effects { write(header), write(body), read(prefix), read(value) }
+        requires prefix.count >= 1 and prefix.count <= 3 and header.len == prefix.count and body.len == value.len
+        ensures header[0] == prefix.first
+            and (if prefix.count >= 2 { header[1] == prefix.second } else { true })
+            and (if prefix.count == 3 { header[2] == prefix.third } else { true })
+            and same_bytes(body, 0, value, 0, value.len)
+        terminates
+    {
+        write_prefix(header, prefix)
+        let copied = B.copy(body, 0, value, 0, value.len)
+        proof { assert copied.ok }
+    }
+
+    private function write_string(output: &mutable Slice<UInt8>, prefix: &StringPrefix, value: &Slice<UInt8>)
+        -> () effects { write(output), read(prefix), read(value) }
+        requires prefix.count >= 1 and prefix.count <= 3 and to_natural(prefix.count) + value.len == output.len
+        ensures output[0] == prefix.first
+            and (if prefix.count >= 2 { output[1] == prefix.second } else { true })
+            and (if prefix.count == 3 { output[2] == prefix.third } else { true })
+            and same_bytes(output, prefix.count, value, 0, value.len)
+        terminates
+    {
+        let start = prefix.count
+        let end = output.len
+        write_string_parts(&mutable output[0..start], &mutable output[start..end], prefix, value)
+    }
+
+    private function emit_strings(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>,
+        name_prefix: &StringPrefix, value_prefix: &StringPrefix) -> ()
+        effects { write(output), read(name), read(value), read(name_prefix), read(value_prefix) }
+        requires name_prefix.count >= 1 and name_prefix.count <= 3 and value_prefix.count >= 1 and value_prefix.count <= 3
+        requires to_natural(name_prefix.count) + name.len + value_prefix.count + value.len == output.len
+        ensures same_bytes(output, name_prefix.count, name, 0, name.len)
+            and same_bytes(output, output.len - value.len, value, 0, value.len)
+        terminates
+    {
+        let name_end = name_prefix.count + name.len
+        write_string(&mutable output[0..name_end], name_prefix, name)
+        write_string(&mutable output[name_end..output.len], value_prefix, value)
+    }
+
+    private function emit_field(marker: &mutable Slice<UInt8>, strings: &mutable Slice<UInt8>,
+        name: &Slice<UInt8>, value: &Slice<UInt8>, name_prefix: &StringPrefix, value_prefix: &StringPrefix) -> ()
+        effects { write(marker), write(strings), read(name), read(value), read(name_prefix), read(value_prefix) }
+        requires marker.len == 1
+        requires name_prefix.count >= 1 and name_prefix.count <= 3 and value_prefix.count >= 1 and value_prefix.count <= 3
+        requires to_natural(name_prefix.count) + name.len + value_prefix.count + value.len == strings.len
+        ensures marker[0] == 16 and same_bytes(strings, name_prefix.count, name, 0, name.len)
+            and same_bytes(strings, strings.len - value.len, value, 0, value.len)
+        terminates
+    {
+        emit_strings(strings, name, value, name_prefix, value_prefix)
+        marker[0] = 16
+    }
+
+    private function write_planned(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>,
+        name_prefix: &StringPrefix, value_prefix: &StringPrefix) -> UnsignedWord
+        effects { write(output), read(name), read(value), read(name_prefix), read(value_prefix) }
+        requires name.len <= HPACK_LITERAL_LIMIT and value.len <= HPACK_LITERAL_LIMIT
+        requires name_prefix.count >= 1 and name_prefix.count <= 3 and value_prefix.count >= 1 and value_prefix.count <= 3
+        ensures if result == 0 { unchanged(output) } else {
+            result <= output.len and output[0] == 16
+                and to_natural(result) == 1 + to_natural(name_prefix.count) + name.len + value_prefix.count + value.len
+                and same_bytes(output, result, old(output), result, output.len - result)
+                and same_bytes(output, 1 + name_prefix.count, name, 0, name.len)
+                and same_bytes(output, result - value.len, value, 0, value.len)
+        }
+        terminates
+    {
+        let name_end = 1 + name_prefix.count + name.len
+        let end = name_end + value_prefix.count + value.len
+        if output.len < end { return 0 }
+        proof { assert same_bytes(output, end, old(output), end, output.len - end) }
+        emit_field(&mutable output[0..1], &mutable output[1..end], name, value, name_prefix, value_prefix)
+        end
+    }
+
+    function write_field(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> UnsignedWord
+    {
+        if name.len == 0 or name.len > HPACK_LITERAL_LIMIT or value.len > HPACK_LITERAL_LIMIT { return 0 }
+        let name_prefix = field_prefix(name.len)
+        let value_prefix = field_prefix(value.len)
+        write_planned(output, name, value, &name_prefix, &value_prefix)
+    }
+
+    function write_field_exact(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> UnsignedWord
+    {
+        if name.len == 0 or name.len > HPACK_LITERAL_LIMIT or value.len > HPACK_LITERAL_LIMIT { return 0 }
+        let name_prefix = field_prefix(name.len)
+        let value_prefix = field_prefix(value.len)
+        write_planned(output, name, value, &name_prefix, &value_prefix)
+    }
+
+    function write_indexed(output: &mutable Slice<UInt8>, index: UInt32) -> UnsignedWord {
+        if output.len == 0 or index == 0 or index > 61 { return 0 }
+        proof { assert same_bytes(output, 1, old(output), 1, output.len - 1) }
+        output[0] = 128 + UInt8(index)
+        1
+    }
+}

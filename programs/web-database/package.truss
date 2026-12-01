@@ -2,7 +2,7 @@ package "web-database" {
     requires Sql from "truss/database/sql" version "1.0.0"
     bind Sql to provider "truss/database/sql/scripted" version "1.0.0"
     requires HttpTest from "truss/testing/http" version "1.0.0"
-    bind HttpTest to provider "truss/testing/http/inline" version "1.0.0"
+    bind HttpTest to provider "truss/testing/http/inline" version "1.1.0"
     requires Http from "truss/network/http" version "1.0.0"
     bind Http to provider "truss/network/http/http-one" version "1.0.0"
     requires HtmlTemplate from "truss/html/template" version "1.0.0"

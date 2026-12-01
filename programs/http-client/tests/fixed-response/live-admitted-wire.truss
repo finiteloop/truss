@@ -6,7 +6,7 @@ record VerifiedReceive<Stream> { connection: Stream, admitted: Bool, count: Unsi
 function refill_verified_wire(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, offset: UnsignedWord, deadline: UInt64,
     terminal: UInt8) -> VerifiedReceive<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, X = Bytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, X = Bytes
     effects { host_io, read(input), write(input), read(window), write(window), read(wire) }
     requires window.first == window.last and window.last <= input.len and offset <= wire.len
     requires terminal <= 2
@@ -49,7 +49,7 @@ function read_verified_head(connection: Result<Net.Stream, Secure.Stream>, input
     window: &mutable B.BufferWindow, head: &mutable Slice<UInt8>, wire: &Slice<UInt8>,
     delimiter: &Slice<UInt8>, terminal: UInt8, deadline: UInt64)
     -> VerifiedHead<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, X = Bytes
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, X = Bytes
     effects { host_io, read(input), write(input), read(window), write(window), read(head), write(head),
         read(wire), read(delimiter) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
@@ -110,7 +110,6 @@ function read_verified_head(connection: Result<Net.Stream, Secure.Stream>, input
     VerifiedHead { connection: stream, admitted: true, complete: complete, consumed: consumed, published: published }
 }
 
-
 function append_verified_line_offer(line: &mutable Slice<UInt8>, input: &Slice<UInt8>, wire: &Slice<UInt8>,
     delimiter: &Slice<UInt8>, consumed: UnsignedWord) -> C.FirstChunkLine imports C = HttpClient
     effects { read(line), write(line), read(input), read(wire), read(delimiter) }
@@ -160,7 +159,7 @@ function read_verified_chunk_line(connection: Result<Net.Stream, Secure.Stream>,
     window: &mutable B.BufferWindow, line: &mutable Slice<UInt8>, wire: &Slice<UInt8>,
     delimiter: &Slice<UInt8>, terminal: UInt8, deadline: UInt64)
     -> VerifiedLine<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(line), write(line),
         read(wire), read(delimiter) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
@@ -273,7 +272,7 @@ function read_verified_payload(connection: Result<Net.Stream, Secure.Stream>, in
     window: &mutable B.BufferWindow, output: &mutable Slice<UInt8>, wire: &Slice<UInt8>,
     initial: C.ClientBodyCursor, transport: VerifiedTransport)
     -> VerifiedPayload<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(output), write(output), read(wire) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
     requires window.last - window.first <= wire.len and transport.terminal <= 2 and wire.len <= output.len
@@ -352,7 +351,7 @@ record VerifiedSeparator<Stream> {
 function read_verified_separator_byte(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, budget: UnsignedWord, phase: UInt8, transport: VerifiedTransport)
     -> VerifiedSeparator<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(wire) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
     requires window.last - window.first <= wire.len and transport.terminal <= 2
@@ -410,7 +409,7 @@ function read_verified_separator_byte(connection: Result<Net.Stream, Secure.Stre
 function read_verified_separator(connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>,
     window: &mutable B.BufferWindow, wire: &Slice<UInt8>, budget: UnsignedWord, transport: VerifiedTransport)
     -> VerifiedSeparator<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, C = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, C = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(wire) }
     requires window.first <= window.last and window.last <= input.len and input.len > 0
     requires window.last - window.first <= wire.len and transport.terminal <= 2

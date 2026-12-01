@@ -1,0 +1,3 @@
+package "truss/network/http/client/https/tcp" {
+    variant "aarch64-apple-darwin" path "macos"
+}

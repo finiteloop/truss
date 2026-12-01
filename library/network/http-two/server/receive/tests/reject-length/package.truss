@@ -1,4 +1,0 @@
-package "test-http-two-server-receive-reject-length" {
-    requires HttpTwoServerReceive from "truss/network/http-two/server/receive" version "1.0.0"
-    bind HttpTwoServerReceive to provider "truss/network/http-two/server/receive/inline" version "1.0.0"
-}

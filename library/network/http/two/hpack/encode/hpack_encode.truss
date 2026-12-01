@@ -1,0 +1,58 @@
+const HPACK_LITERAL_LIMIT: UnsignedWord = 16384
+
+contract HpackEncode {
+    // Write a never-indexed literal field with no Huffman coding. The caller
+    // validates HTTP field semantics and chooses the frame or block budget.
+    function write_field(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> UnsignedWord effects { write(output), read(name), read(value) }
+        ensures if result == 0 { unchanged(output) } else {
+            name.len > 0 and name.len <= HPACK_LITERAL_LIMIT and value.len <= HPACK_LITERAL_LIMIT
+                and result <= output.len and to_natural(name.len) + value.len + 3 <= result
+                and to_natural(result) <= to_natural(name.len) + value.len + 7 and output[0] == 16
+        }
+        terminates
+
+    // Write the same bytes with exact layout and preservation clauses.
+    // Use this operation when a caller needs to reason about the written bytes.
+    function write_field_exact(output: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> UnsignedWord effects { write(output), read(name), read(value) }
+        ensures if result == 0 { unchanged(output) } else {
+            name.len > 0 and name.len <= HPACK_LITERAL_LIMIT and value.len <= HPACK_LITERAL_LIMIT
+                and result <= output.len and to_natural(name.len) + value.len + 3 <= result
+                and to_natural(result) <= to_natural(name.len) + value.len + 7 and output[0] == 16
+                and same_bytes(output, result, old(output), result, output.len - result)
+                and same_bytes(output, result - value.len, value, 0, value.len)
+                and (if name.len < 127 { same_bytes(output, 2, name, 0, name.len) } else {
+                    if name.len < 255 { same_bytes(output, 3, name, 0, name.len) }
+                    else { same_bytes(output, 4, name, 0, name.len) }
+                })
+                and (if name.len < 127 {
+                    if value.len < 127 { to_natural(result) == to_natural(name.len) + value.len + 3 } else {
+                        if value.len < 255 { to_natural(result) == to_natural(name.len) + value.len + 4 }
+                        else { to_natural(result) == to_natural(name.len) + value.len + 5 }
+                    }
+                } else {
+                    if name.len < 255 {
+                        if value.len < 127 { to_natural(result) == to_natural(name.len) + value.len + 4 } else {
+                            if value.len < 255 { to_natural(result) == to_natural(name.len) + value.len + 5 }
+                            else { to_natural(result) == to_natural(name.len) + value.len + 6 }
+                        }
+                    } else {
+                        if value.len < 127 { to_natural(result) == to_natural(name.len) + value.len + 5 } else {
+                            if value.len < 255 { to_natural(result) == to_natural(name.len) + value.len + 6 }
+                            else { to_natural(result) == to_natural(name.len) + value.len + 7 }
+                        }
+                    }
+                })
+        }
+        terminates
+
+    // Write an indexed field from the RFC 7541 static table.
+    function write_indexed(output: &mutable Slice<UInt8>, index: UInt32)
+        -> UnsignedWord effects { write(output) }
+        ensures if output.len > 0 and index >= 1 and index <= 61 {
+            result == 1 and to_natural(output[0]) == 128 + to_natural(index)
+                and same_bytes(output, 1, old(output), 1, output.len - 1)
+        } else { result == 0 and unchanged(output) }
+        terminates
+}

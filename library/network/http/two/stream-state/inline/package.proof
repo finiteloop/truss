@@ -1,0 +1,33 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoStreamState.data {
+  subject a80acdd90c6d864d1b6d62c11ee80fa72e4351bc572d59ce526a5a02a5b55411
+}
+
+claim operation InlineHttpTwoStreamState.header_sequence {
+  subject 373a06ffeb5106674c3db6a30a7fc8cbe27ac8a5d07dfb31b55b8e03c61b7ff5
+}
+
+claim operation InlineHttpTwoStreamState.headers {
+  subject f30f822d7cc8fae2a674421c92e8957345b72cbfedc7a69a590a3eacac213ec7
+}
+
+claim operation InlineHttpTwoStreamState.idle {
+  subject f6d15fa720717089916d1ae1f78818593b42e6e7b01a1796a6bca9818af3d63b
+}
+
+claim operation InlineHttpTwoStreamState.reset {
+  subject d8232b3d5299951d0c264cc52a4f214fa473c64810fd46d0e8b525b6eb08abd0
+}
+
+claim operation InlineHttpTwoStreamState.window_update {
+  subject dbc1ceee3f2bd130f91cc70f6cbdc23ed10746d73f8d91807a5251f1c14cb56a
+}
+
+claim support InlineHttpTwoStreamState.apply_payload {
+  subject c71886a27fe7fa18d576c83cb2c41314b9dc2e6b149c354af1f29fa0b86f6721
+}
+
+claim support InlineHttpTwoStreamState.finish_side {
+  subject 3a2420fcda8754ad967e32dbabcaa43e20326dfd69701fa33e916517800eaaa3
+}

@@ -1,0 +1,80 @@
+const HTTP_SERVICE_WORK_BYTES: UnsignedWord = 508754
+const HTTP_SERVICE_REQUEST_BYTES: UnsignedWord = 45568
+const HTTP_SERVICE_BODY_BYTES: UnsignedWord = 32768
+const HTTP_SERVICE_FIELD_BYTES: UnsignedWord = 8192
+
+enum ServiceProtocol { ServiceHttp10, ServiceHttp11, ServiceHttp2 }
+enum ServiceMethod { ServiceGet, ServicePost, ServiceHead, ServicePut, ServiceDelete, ServiceOptions, ServiceOther }
+record ExchangeId { peer: UInt8, generation: UInt64, request: UInt64 }
+record ServiceField { name_start: UnsignedWord, name_end: UnsignedWord, value_start: UnsignedWord, value_end: UnsignedWord }
+record ServiceFieldItem { field: ServiceField, next: UnsignedWord }
+enum ServiceFieldTurn { ServiceFieldReady(ServiceFieldItem), ServiceFieldEnd, ServiceFieldInvalid }
+
+record ServiceRequest {
+    exchange: ExchangeId,
+    protocol: ServiceProtocol,
+    method: ServiceMethod,
+    target_start: UnsignedWord,
+    target_end: UnsignedWord,
+    authority_end: UnsignedWord,
+    fields_end: UnsignedWord,
+    body_end: UnsignedWord,
+}
+
+enum ServiceEvent {
+    ServiceRequestReady(ServiceRequest), ServiceCancelled(ExchangeId), ServiceWaiting,
+    ServiceStorageShort(UnsignedWord), ServiceDrained, ServiceFailed,
+}
+enum ServiceReply { ServiceAccepted, ServiceUnknownExchange, ServiceInvalidReply, ServiceReplyTooLarge }
+
+contract HttpService {
+    opaque resource type Server
+
+    // Open a TLS 1.3 listener. Handshake ALPN selects the HTTP driver per peer.
+    function listen(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
+        private_key: &Slice<UInt8>) -> Server
+        effects { host_io, read(endpoint), read(certificate), read(private_key) }
+    function local_port(server: &Server) -> UInt16 effects { read(server) } terminates
+    // Initialize a dedicated buffer. The caller owns the bytes and passes
+    // the same untouched buffer to each operation for the listener lifetime.
+    function workspace(work: &mutable Slice<UInt8>) -> Bool effects { read(work), write(work) }
+
+    // Keep one workspace with its server for the lifetime of the service.
+    // A ready result copies method, target, authority, fields and body in order.
+    // An exchange may be answered after a later request becomes ready.
+    function next(server: &mutable Server, work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>,
+        deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent
+        effects { host_io, read(server), write(server), read(work), write(work), write(output) }
+        ensures match result {
+            ServiceRequestReady(request) => request.exchange.peer < 2 and request.exchange.generation > 0
+                and request.exchange.request > 0 and request.target_start <= request.target_end
+                and request.target_end <= request.authority_end and request.authority_end <= request.fields_end
+                and request.fields_end <= request.body_end and request.body_end <= output.len,
+            ServiceStorageShort(required) => required > output.len and required <= HTTP_SERVICE_REQUEST_BYTES,
+            ServiceCancelled(_) => true, ServiceWaiting => true, ServiceDrained => true, ServiceFailed => true,
+        }
+
+    // Pass the same complete request buffer that was supplied to next. Start
+    // at authority_end and continue with next while passing fields_end as end.
+    function next_field(input: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord) -> ServiceFieldTurn
+        effects { read(input) }
+        ensures match result {
+            ServiceFieldReady(item) => start < item.next and item.next <= end and end <= input.len
+                and start <= item.field.name_start and item.field.name_start < item.field.name_end
+                and item.field.name_end <= item.field.value_start and item.field.value_start <= item.field.value_end
+                and item.field.value_end == item.next,
+            ServiceFieldEnd => start == end and end <= input.len,
+            ServiceFieldInvalid => true,
+        }
+        terminates
+
+    // Copy a final response before returning Accepted. Field offsets name
+    // parts of field_bytes. A rejected reply leaves the exchange answerable.
+    function respond(work: &mutable Slice<UInt8>, exchange: ExchangeId, status: UInt16,
+        fields: &Slice<ServiceField>, field_bytes: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+        effects { read(work), write(work), read(fields), read(field_bytes), read(body) }
+
+    // Stop admissions and drive existing exchanges with next until drained.
+    function drain(work: &mutable Slice<UInt8>) -> () effects { read(work), write(work) }
+    function close(server: Server) -> () effects { host_io }
+}

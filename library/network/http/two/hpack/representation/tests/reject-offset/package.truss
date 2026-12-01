@@ -1,0 +1,4 @@
+package "hpack-representation-reject" {
+    requires HpackRepresentation from "truss/network/http/two/hpack/representation" version "1.0.0"
+    bind HpackRepresentation to provider "truss/network/http/two/hpack/representation/inline" version "1.0.0"
+}

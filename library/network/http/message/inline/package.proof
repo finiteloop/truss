@@ -1,0 +1,9 @@
+truss-proof-v1
+
+claim operation InlineHttpMessage.begin_body {
+  subject 745d2c1e98aec7a4bbc141df1fb0434d42a471023633396b5dc4255a1c332fe1
+}
+
+claim operation InlineHttpMessage.receive_body {
+  subject 78a930d20a7ee2a66086695313d5769d44bda8164fd3579c2d332ae462ab120d
+}

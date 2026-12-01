@@ -18,9 +18,13 @@ pub(crate) const ENGINE_FILE: &str = "libtruss-tls-engine.dylib";
 
 // SHA-256 of the bound contract manifest and source IDs followed by the
 // provider manifest and source IDs, in the order used for provider definitions.
-const RUSTLS_ENGINE_PROVIDER_DEFINITION: Digest = Digest::from_bytes([
+const RUSTLS_ENGINE_LEGACY_PROVIDER_DEFINITION: Digest = Digest::from_bytes([
     0x58, 0xae, 0x30, 0xfc, 0x3b, 0x56, 0x4e, 0x37, 0xe2, 0x30, 0xe1, 0x8b, 0x69, 0x1c, 0xc6, 0x94,
     0xda, 0xf4, 0xeb, 0x81, 0xe7, 0x74, 0x95, 0x4b, 0x40, 0xb4, 0xe3, 0xea, 0x86, 0x2f, 0x11, 0x9b,
+]);
+const RUSTLS_ENGINE_PROVIDER_DEFINITION: Digest = Digest::from_bytes([
+    0xff, 0xd1, 0x02, 0xd7, 0x75, 0x20, 0xe4, 0x17, 0xb6, 0xd7, 0x2b, 0xa9, 0x94, 0x40, 0x00, 0x9c,
+    0xe6, 0x82, 0x90, 0xa8, 0x9f, 0x29, 0xcc, 0xbc, 0x8a, 0x39, 0x3a, 0xed, 0x53, 0x7d, 0x6b, 0xa8,
 ]);
 
 pub(crate) fn approved_rustls_engine(
@@ -29,10 +33,12 @@ pub(crate) fn approved_rustls_engine(
     definition: Digest,
 ) -> bool {
     contract.0 == "truss/network/tls-stream/engine/backend"
-        && contract.1 == "1.0.0"
         && provider.0 == "truss/network/tls-stream/engine/backend/rustls"
-        && matches!(provider.1.as_str(), "" | "1.0.0")
-        && definition == RUSTLS_ENGINE_PROVIDER_DEFINITION
+        && match (contract.1.as_str(), provider.1.as_str()) {
+            ("1.0.0", "" | "1.0.0") => definition == RUSTLS_ENGINE_LEGACY_PROVIDER_DEFINITION,
+            ("1.1.0", "" | "1.1.0") => definition == RUSTLS_ENGINE_PROVIDER_DEFINITION,
+            _ => false,
+        }
 }
 
 #[derive(PartialEq, Eq)]

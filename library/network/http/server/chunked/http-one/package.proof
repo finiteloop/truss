@@ -1,0 +1,31 @@
+truss-proof-v1
+
+claim operation HttpOneChunkedBody.begin {
+  subject d99e5532468d25e47b1c483f524e44f6b6ab49850bd8f2592b833ba2be835c9b
+}
+
+claim operation HttpOneChunkedBody.step {
+  subject 6c793783c84c1bfb5b0008166b9c2891fb34aa6984fd1f5bba8d9c3501bcdc59
+  root 81b66272340d25c28506202c0cb3afeafa00c61175659ec72118b65cd4e76310
+  root 6f4d70f4e55cccab07f25e3faea1c981dd6423b93e47e97ff50b804b7a9dcebe
+}
+
+claim support HttpOneChunkedBody.retained_line {
+  subject 4666586fb9808dd22598806d48860c78a67747013a697501c93d162221922683
+}
+
+witness affine 81b66272340d25c28506202c0cb3afeafa00c61175659ec72118b65cd4e76310 for 656ceecc132dd7f30693dc85954c86806837cd93fdef358147797ae2a4d1ee16 {
+  premise 3
+  premise 15
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}
+
+witness affine 6f4d70f4e55cccab07f25e3faea1c981dd6423b93e47e97ff50b804b7a9dcebe for 6b2a192e1840135673455c77063343996f6405cd819739f060f8db11920a21f7 {
+  premise 6
+  premise 18
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}

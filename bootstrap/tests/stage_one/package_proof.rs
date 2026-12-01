@@ -2987,7 +2987,7 @@ fn both_compilers_replay_published_http_one_client() {
     ] {
         fs::copy(
             library
-                .join("network/http-client/tests/response-protocol")
+                .join("network/http/client/http-one/tests/response-protocol")
                 .join(name),
             client.join(name),
         )
@@ -2995,13 +2995,13 @@ fn both_compilers_replay_published_http_one_client() {
     }
     for (coordinate, release, source) in [
         (
-            "network/http-client",
-            "network/http-client",
+            "network/http/client/http-one",
+            "network/http/client/http-one",
             "http_client.truss",
         ),
         (
-            "network/http-client/http-one-client",
-            "network/http-client/http-one-client",
+            "network/http/client/http-one/http-one-client",
+            "network/http/client/http-one/http-one-client",
             "http_one_client.truss",
         ),
         ("network/http", "network/http", "http.truss"),
@@ -3035,10 +3035,10 @@ fn both_compilers_replay_published_http_one_client() {
     let stats = String::from_utf8_lossy(&work.stderr).into_owned();
     succeed(work);
     assert!(stats.contains(
-        "package-proof truss/network/http-client/http-one-client@1.0.0:HttpClient replayed"
+        "package-proof truss/network/http/client/http-one/http-one-client@1.0.0:HttpClient replayed"
     ));
     assert!(stats.contains(
-        "provider truss/network/http-client/http-one-client@1.0.0:HttpClient replayed=0 searched=0"
+        "provider truss/network/http/client/http-one/http-one-client@1.0.0:HttpClient replayed=0 searched=0"
     ));
     for compiler in compilers {
         succeed(run(compiler, &["build"]));
@@ -3046,8 +3046,8 @@ fn both_compilers_replay_published_http_one_client() {
             "build/aarch64-apple-darwin/http-client-response-protocol-test",
         ))));
     }
-    let proof =
-        client.join("packages/truss/network/http-client/http-one-client/1.0.0/package.proof");
+    let proof = client
+        .join("packages/truss/network/http/client/http-one/http-one-client/1.0.0/package.proof");
     let approved = fs::read(&proof).unwrap();
     let mut corrupt = approved.clone();
     *corrupt.last_mut().unwrap() ^= 1;
@@ -5573,7 +5573,7 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
         }
     }
 
-    let contract = include_str!("../../../library/network/http-client/http_client.truss");
+    let contract = include_str!("../../../library/network/http/client/http-one/http_client.truss");
     let definitions = &contract[..contract.find("record ClientHeadMatch").unwrap()];
     let start = contract.find("contract HttpClient {").unwrap();
     let end = contract.find("    function append_retained_head(").unwrap();
@@ -5581,7 +5581,7 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
         .find("    model lemma completed_head_offer(")
         .unwrap();
     let lemma_end = contract.find("    function parse_response(").unwrap();
-    let interface = packages.join("network/http-client/1.0.0");
+    let interface = packages.join("network/http/client/http-one/1.0.0");
     fs::create_dir_all(&interface).unwrap();
     fs::write(
         interface.join("http_client.truss"),
@@ -5594,11 +5594,12 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
     .unwrap();
     fs::write(
         interface.join("package.truss"),
-        "package \"truss/network/http-client\" {}\n",
+        "package \"truss/network/http/client/http-one\" {}\n",
     )
     .unwrap();
-    let full_provider =
-        include_str!("../../../library/network/http-client/http-one-client/http_one_client.truss");
+    let full_provider = include_str!(
+        "../../../library/network/http/client/http-one/http-one-client/http_one_client.truss"
+    );
     let first = full_provider
         .find("    private function bounded_head_count(")
         .unwrap();
@@ -5613,12 +5614,12 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
     fs::write(&source, &body).unwrap();
     fs::write(
         author.join("package.truss"),
-        r#"package "truss/network/http-client/http-one-client" {
+        r#"package "truss/network/http/client/http-one/http-one-client" {
     requires Bytes from "truss/memory/bytes" version "1.0.0"
     bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
     requires Http from "truss/network/http" version "1.0.0"
     bind Http to provider "truss/network/http/http-one" version "1.0.0"
-    requires HttpClient from "truss/network/http-client" version "1.0.0"
+    requires HttpClient from "truss/network/http/client/http-one" version "1.0.0"
 }
 "#,
     )
@@ -5644,7 +5645,7 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
     let client = fixture.0.join("head-status");
     fs::create_dir(&client).unwrap();
     fs::rename(author.join("packages"), client.join("packages")).unwrap();
-    let release = client.join("packages/truss/network/http-client/http-one-client/1.0.0");
+    let release = client.join("packages/truss/network/http/client/http-one/http-one-client/1.0.0");
     fs::create_dir_all(&release).unwrap();
     for name in [
         "package.truss",
@@ -5654,10 +5655,22 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
     ] {
         fs::copy(author.join(name), release.join(name)).unwrap();
     }
-    let native_fixture = library.join("network/http-client/tests/head-status");
-    for name in ["package.truss", "main.truss"] {
-        fs::copy(native_fixture.join(name), client.join(name)).unwrap();
-    }
+    let native_fixture = library.join("network/http/client/http-one/tests/head-status");
+    fs::copy(
+        native_fixture.join("package.truss"),
+        client.join("package.truss"),
+    )
+    .unwrap();
+    // The reduced provider implements head assembly. The full Truss fixture also tests classification.
+    let fixture_source = fs::read_to_string(native_fixture.join("main.truss")).unwrap();
+    let (guarded, _) = fixture_source
+        .split_once("\nfunction head_classifier_agrees(")
+        .unwrap();
+    fs::write(
+        client.join("main.truss"),
+        format!("{guarded}\nfunction main() -> UInt8 {{ guarded_offers() }}\n"),
+    )
+    .unwrap();
     succeed(run(bootstrap, &client, &["lock"]));
     let locked = fs::read(client.join("package.lock")).unwrap();
     succeed(run(&stage_one, &client, &["lock"]));
@@ -5666,7 +5679,7 @@ fn both_compilers_replay_guarded_http_client_head_calls() {
     let stats = String::from_utf8_lossy(&cold.stderr).into_owned();
     succeed(cold);
     assert!(stats.contains(
-        "provider truss/network/http-client/http-one-client@1.0.0:HttpClient replayed=0 searched=0"
+        "provider truss/network/http/client/http-one/http-one-client@1.0.0:HttpClient replayed=0 searched=0"
     ));
     for compiler in compilers {
         succeed(run(compiler, &client, &["build"]));
@@ -6754,7 +6767,7 @@ fn both_compilers_replay_published_http_lemmas() {
             "",
         ),
         (
-            "http-client",
+            "http/client/http-one",
             "http_client.truss",
             "first-head",
             "requires same_bytes(storage, used, input, 0, count)",
@@ -6762,8 +6775,8 @@ fn both_compilers_replay_published_http_lemmas() {
         ),
     ] {
         let library = network.join(package);
-        let author = fixture.0.join(package);
-        fs::create_dir(&author).unwrap();
+        let author = fixture.0.join("author").join(package);
+        fs::create_dir_all(&author).unwrap();
         for file in ["package.truss", "package.lock", file_name] {
             fs::copy(library.join(file), author.join(file)).unwrap();
         }

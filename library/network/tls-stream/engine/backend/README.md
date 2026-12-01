@@ -8,6 +8,8 @@ The transfer operations bound accepted or produced counts by the supplied view. 
 
 Authentication, cryptographic operations, randomness, and queue contents rely on the selected engine. The linked check binds the approved native image and its three foreign operations. System trust evaluation may call OS certificate services, so its latency is a premise of the transport's deadline policy. [Contract](tls_backend.truss)
 
+Package locks that select `truss/network/tls-stream/engine/backend/rustls@1.1.0` require an adapter built or requalified for that release. The adapter must support automatic HTTP negotiation through ALPN configuration value 5 and report the selected protocol through operation 14. Use the matching adapter and package lock when staging an image.
+
 ## Configuration
 
 `open` takes a 12-byte header followed by exactly two counted fields. The header contains a role byte, an ALPN byte, two zero bytes, and two big-endian `UInt32` field lengths. The first field is nonempty. The whole configuration may contain at most 262,144 bytes.
@@ -18,9 +20,9 @@ The [Truss configuration provider](../configuration/configuration.truss) transla
 | --- | --- | --- |
 | 1, TLS 1.3 client | DNS or numeric IP reference identity | Explicit PEM roots |
 | 2, TLS 1.3 server | PEM certificate chain | One PEM private key |
-| 3, compatible HTTP/1.1 client | DNS or numeric IP reference identity | Explicit PEM roots or an empty field for macOS system trust |
+| 3, compatible HTTP client | DNS or numeric IP reference identity | Explicit PEM roots or an empty field for macOS system trust |
 
-ALPN values 0, 1, 2, and 3 mean none, `http/1.1`, `h2`, and `postgresql`. The selected protocol must match. Role 3 takes ALPN value 4. It enables TLS 1.2 and 1.3, offers `http/1.1`, and accepts that protocol or an absent selection. Role 3 still requires a verified identity and root chain. Servers request no client certificate. Resumption and early data are disabled for these profiles.
+ALPN values 0, 1, 2, and 3 mean none, `http/1.1`, `h2`, and `postgresql`. The selected protocol must match. Role 3 uses value 4 for `http/1.1` with an optional selection. Value 5 enables automatic HTTP negotiation for all three roles. It offers `h2` first, then `http/1.1`, and permits an absent selection. Role 3 enables TLS 1.2 and 1.3 and requires a verified identity and root chain. Servers request no client certificate. Resumption and early data are disabled for these profiles.
 
 Use `start_server` to prepare an independent session for an accepted stream from the listener's parsed server credentials. A rejected template yields an inert session. Each returned session remains valid after the template closes. Use `abort` to release the engine immediately through a mutable loan. The owner becomes inert and still requires `close`.
 
@@ -44,6 +46,7 @@ Every call returns a status and a value. Operations with nonempty views require 
 | 10, remember a plaintext offer up to 4,096 bytes | Zero |
 | 11, compare a retry with the remembered plaintext | Zero |
 | 12, clear a remembered offer with an empty view | Zero |
+| 14, query authenticated ALPN with an empty view | 0 absent, 1 `http/1.1`, 2 `h2`, 3 `postgresql` |
 
 The state bits are 1 for engine wants ciphertext, 2 for pending output ciphertext, 4 for accepted handshake, 8 for pending plaintext, 16 for peer `close_notify`, and 32 for transport EOF. The first bit guides socket reads. The engine can still consume already staged ciphertext while handshake output is pending. Drain pending plaintext before feeding additional ciphertext. Before publishing an authenticated stream, drain and send pending handshake output. Deliver pending plaintext before reporting the terminal state. Drain and send any queued `close_notify` before closing a healthy transport.
 
@@ -70,9 +73,23 @@ Pass the approved adapter and its `package.native.lock` together to `truss stage
 
 Run [the macOS engine fixture](tests/loopback/check-macos.sh) with the two compiler executables. It uses committed local credentials and checks a fragmented handshake, wrong identity, required and optional ALPN, rejection of early plaintext, exact transfer, and the difference between `close_notify` and truncation. The macOS system trust case rejects the fixture’s private root. The fixture drives the same Truss package through both managed link paths without a network peer.
 
+### Qualify a prebuilt macOS adapter
+
+From the checkout root, point the fixture at the directory containing the candidate `libtruss-tls-engine.dylib`.
+
+```sh
+TRUSS_RUSTLS_NATIVE_DIR=/path/to/approved/rustls-1.1.0 \
+    sh library/network/tls-stream/engine/backend/tests/loopback/check-macos.sh \
+    truss-bootstrap /path/to/truss-compiler
+```
+
+The fixture checks operation 14 before and after authentication and verifies the selected protocol for `h2`, `http/1.1`, and absent ALPN. This qualifies the supplied artifact before you stage an application. [ALPN cases](tests/loopback/main.truss)
+
 ## Build the Linux adapter
 
 Build the same pinned Cargo package on the target architecture using `cargo rustc --locked --offline --release -- -C link-arg=-Wl,-soname,libtruss_tls_engine.so.1`. Supply the resulting library under its SONAME with the target's `libgcc_s.so.1`, `libc.so.6`, and dynamic loader. ARM64 uses `ld-linux-aarch64.so.1` and amd64 uses `ld-linux-x86-64.so.2`. The managed linker checks architecture, artifact digests, and the loader dependency graph.
+
+Use the 1.1.0 adapter in the [Linux interop fixture](../../tests/openssl/README.md) to qualify the image and its loaders against the target lock.
 
 For an approved ARM64 bundle, `package.linux-native.lock` starts with `truss-linux-rustls-engine-lock-v1`, the `target` record, and the SHA-256 `package-lock` record for the tracked target lock. The four `artifact NAME SHA256` records follow in the order engine, GCC runtime, libc, and loader. Use the bundle's loader and library path when running the fixture on Linux.
 

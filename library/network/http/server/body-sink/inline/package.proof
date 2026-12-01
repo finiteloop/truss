@@ -1,0 +1,54 @@
+truss-proof-v1
+
+claim operation InlineHttpBodySink.commit {
+  subject 882b2999995dbb93bd4fbdc133a4e84038a2c71c087f0c1c13e601058eabbf5d
+  root 8a053c73d04da95faab5011fe96e41bffbc907ad3dcdc212eec1509c780b71e2
+  root fc634b13c53672b80bdc74bb1a9e5f7fae42070d84fa8c8c939f33e94c8615bc
+  root b42d7ccfa9a6abe155053573abc32790321fdd5dd28f40716019cdc9b3afae97
+  root d8a190023adfef36f1043fac964cd9f9ceef46125246db82cf106fa4448b7654
+  root 3970932e35ed6c5793aaba3881c9fd78cdc613c89ebcec8eb8fc71d698146f78
+}
+
+claim operation InlineHttpBodySink.stage {
+  subject 23f7b66cf502d456785b517cc3985624a1467e4dc670c8f98401727c1f93427a
+}
+
+witness affine 8a053c73d04da95faab5011fe96e41bffbc907ad3dcdc212eec1509c780b71e2 for 15add3c2b2ce996b20f1599c250f5133bc53f1d7affbfaf8f0471a6bf7fae673 {
+  premise 1
+  premise 6
+  premise 18
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine fc634b13c53672b80bdc74bb1a9e5f7fae42070d84fa8c8c939f33e94c8615bc for 8fad48eeba0804a0f283f5a01b5e6c61672391ec459e11d1e00ce9d1778c95e9 {
+  premise 1
+  premise 5
+  premise 19
+  combine 1 * @0 + 1 * @1
+  combine 1 * @2 + 1 * @3
+}
+
+witness affine b42d7ccfa9a6abe155053573abc32790321fdd5dd28f40716019cdc9b3afae97 for 9732897d6d960de95906ec8e28a81f44836a1768667ea2c87023272a9a890df5 {
+  premise 1
+  premise 9
+  premise 11
+  combine 1 * @2 + 1 * @1
+  combine 1 * @0 + 1 * @3
+}
+
+witness affine d8a190023adfef36f1043fac964cd9f9ceef46125246db82cf106fa4448b7654 for bdfa5f2ababa1683657a5f0fef9850003f23eedc547eea3957fcbacde90d5772 {
+  premise 1
+  premise 8
+  premise 10
+  combine 1 * @1 + 1 * @0
+  combine 1 * @3 + 1 * @2
+}
+
+witness affine 3970932e35ed6c5793aaba3881c9fd78cdc613c89ebcec8eb8fc71d698146f78 for ee04f301637181b4f00c54f6b9bf2bb714f5ccaab27667b4ca42c7f8f284c961 {
+  premise 1
+  premise 6
+  premise 14
+  combine 1 * @1 + 1 * @2
+  combine 1 * @3 + 1 * @0
+}

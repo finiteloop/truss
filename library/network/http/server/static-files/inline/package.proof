@@ -1,0 +1,13 @@
+truss-proof-v1
+
+claim operation InlineHttpStaticPath.component {
+  subject 91c93b9a4118e610b0a0e1760000712992d9a6f2aab6d0ff78a80c0593c84af5
+}
+
+claim operation InlineHttpStaticPath.select {
+  subject 3fc5c9d43a7360babfbadc2fee0c851a4190f24f0e6b594845babee5dbfa9f34
+}
+
+claim support InlineHttpStaticPath.decode {
+  subject e8435d9546d2de3f9e1800749b86e9e6fe141252809623dd1c96999c14d5301a
+}

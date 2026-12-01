@@ -1,0 +1,80 @@
+implementation TcpHttpsClient of HttpsClient {
+    representation Connection { channel: Tls.Stream, metadata: UInt64 }
+    representation Stream { channel: Tls.Stream }
+
+    private function connection_code(channel: &T.Stream) -> UInt64
+        imports T = Tls effects { read(channel) } terminates
+    {
+        match T.connect_status(channel) {
+            TlsEstablished => 0,
+            TlsInvalidEndpoint => 1,
+            TlsPeerRejected => 2,
+            TlsConnectTimedOut => 3,
+            TlsConnectFailed(error) => UInt64(error) + 4,
+        }
+    }
+
+    private function protocol_code(channel: &T.Stream) -> UInt64
+        imports T = Tls effects { read(channel) } ensures result <= 2 terminates
+    {
+        match T.application_protocol(channel) {
+            TlsHttpOne => 1,
+            TlsHttpTwo => 2,
+            TlsHttpNoAlpn => 1,
+            TlsHttpUnavailable => 0,
+        }
+    }
+
+    function connect(peer: &Slice<UInt8>, port: UInt16, trust_path: &Slice<UInt8>, timeout_ms: UInt32)
+        -> Connection imports T = Tls
+    {
+        let channel = T.connect_http(peer, port, trust_path, timeout_ms)
+        let code = connection_code(&channel)
+        let protocol = protocol_code(&channel)
+        Connection { channel: channel, metadata: 4 * (code modulo 4294967300) + protocol }
+    }
+
+    function connect_status(connection: &Connection) -> HttpsConnect {
+        let code = connection.metadata / 4
+        if code == 0 { return HttpsEstablished }
+        if code == 1 { return HttpsInvalidPeer }
+        if code == 2 { return HttpsPeerRejected }
+        if code == 3 { return HttpsConnectTimedOut }
+        HttpsConnectFailed(UInt32((code - 4) modulo 4294967296))
+    }
+
+    function protocol(connection: &Connection) -> HttpsProtocol {
+        let code = connection.metadata modulo 4
+        if code == 1 { return HttpsHttpOne }
+        if code == 2 { return HttpsHttpTwo }
+        HttpsUnavailable
+    }
+
+    function finish(connection: Connection) -> Stream { Stream { channel: connection.channel } }
+
+    private function transfer(source_status: T.TlsTransferStatus, count: UnsignedWord, error: UInt32) -> HttpsTransfer
+        imports T = Tls ensures result.count == count terminates
+    {
+        let status = match source_status {
+            TlsProgress => HttpsProgress,
+            TlsPeerClosed => HttpsPeerClosed,
+            TlsTransferTimedOut => HttpsTransferTimedOut,
+            TlsTransferFailed => HttpsTransferFailed,
+        }
+        HttpsTransfer { status: status, count: count, error: error }
+    }
+
+    function send_until(stream: &mutable Stream, input: &Slice<UInt8>, deadline: UInt64) -> HttpsTransfer imports T = Tls {
+        let result = T.send_until(&mutable stream.channel, input, deadline)
+        transfer(result.status, result.count, result.error)
+    }
+
+    function receive_until(stream: &mutable Stream, output: &mutable Slice<UInt8>, deadline: UInt64) -> HttpsTransfer
+        imports T = Tls
+    {
+        let result = T.receive_until(&mutable stream.channel, output, deadline)
+        transfer(result.status, result.count, result.error)
+    }
+
+    function close(stream: Stream) -> () imports T = Tls { T.close(stream.channel) }
+}

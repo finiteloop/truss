@@ -1,0 +1,111 @@
+function numbers() -> Bool imports R = HpackRepresentation {
+    match R.read(&[130, 0], 0) {
+        IndexedHeader(item) => { if item.value != 2 or item.consumed != 1 { return false } },
+        HeaderTableSize(_) => { return false },
+        LiteralHeader(_) => { return false },
+        RepresentationTruncated => { return false },
+        RepresentationMalformed => { return false },
+        RepresentationStringLimit => { return false },
+    }
+    match R.read(&[63, 225, 31, 0], 0) {
+        HeaderTableSize(item) => item.value == 4096 and item.consumed == 3,
+        IndexedHeader(_) => false,
+        LiteralHeader(_) => false,
+        RepresentationTruncated => false,
+        RepresentationMalformed => false,
+        RepresentationStringLimit => false,
+    }
+}
+
+function new_name_matches(item: R.HpackLiteralSpan) -> Bool imports R = HpackRepresentation {
+    item.policy == WithIndexing and item.name_index == 0 and item.name_first == 2 and item.name_end == 3
+        and item.name_huffman and item.value_prefix == 3 and item.value_first == 4 and item.value_end == 5
+        and item.value_huffman == false
+}
+
+function new_name(input: &Slice<UInt8>) -> Bool imports R = HpackRepresentation effects { read(input) } {
+    match R.read(input, 3) {
+        LiteralHeader(item) => {
+            proof { assert item.value_end <= input.len and item.value_end - item.value_first <= 3 };
+            new_name_matches(item)
+        },
+        IndexedHeader(_) => false,
+        HeaderTableSize(_) => false,
+        RepresentationTruncated => false,
+        RepresentationMalformed => false,
+        RepresentationStringLimit => false,
+    }
+}
+
+function known_names() -> Bool imports R = HpackRepresentation {
+    match R.read(&[5, 0, 255], 0) {
+        LiteralHeader(item) => {
+            if item.policy != WithoutIndexing or item.name_index != 5 or item.name_first != 0 or item.name_end != 0
+                or item.name_huffman or item.value_prefix != 1 or item.value_first != 2 or item.value_end != 2 { return false }
+        },
+        IndexedHeader(_) => { return false },
+        HeaderTableSize(_) => { return false },
+        RepresentationTruncated => { return false },
+        RepresentationMalformed => { return false },
+        RepresentationStringLimit => { return false },
+    }
+    match R.read(&[31, 1, 129, 31, 255], 1) {
+        LiteralHeader(item) => item.policy == NeverIndexed and item.name_index == 16
+            and item.value_prefix == 2 and item.value_first == 3 and item.value_end == 4 and item.value_huffman,
+        IndexedHeader(_) => false,
+        HeaderTableSize(_) => false,
+        RepresentationTruncated => false,
+        RepresentationMalformed => false,
+        RepresentationStringLimit => false,
+    }
+}
+
+enum ExpectedRejection { NeedBytes, InvalidWire, TooLong, Parsed }
+
+function rejection(result: R.HpackRepresentationResult) -> ExpectedRejection imports R = HpackRepresentation {
+    match result {
+        RepresentationTruncated => NeedBytes,
+        RepresentationMalformed => InvalidWire,
+        RepresentationStringLimit => TooLong,
+        IndexedHeader(_) => Parsed,
+        HeaderTableSize(_) => Parsed,
+        LiteralHeader(_) => Parsed,
+    }
+}
+
+function rejections() -> Bool imports R = HpackRepresentation {
+    rejection(R.read(&[128], 3)) == InvalidWire and rejection(R.read(&[255], 3)) == NeedBytes
+        and rejection(R.read(&[64, 129, 31, 1], 3)) == NeedBytes
+        and rejection(R.read(&[64, 4], 3)) == TooLong and rejection(R.read(&[64, 0, 4], 3)) == TooLong
+        and rejection(R.read(&[255; 11], 3)) == InvalidWire
+}
+
+function length_widths() -> Bool imports R = HpackRepresentation {
+    let mutable wire: [UInt8; 136] = [0; 136]
+    wire[2] = 127
+    if value_span_matches(&wire, 4) == false { return false }
+    wire[3] = 128
+    if value_span_matches(&wire, 5) == false { return false }
+    wire[4] = 128
+    value_span_matches(&wire, 6)
+}
+
+function value_span_matches(wire: &Slice<UInt8>, start: UnsignedWord) -> Bool imports R = HpackRepresentation
+    effects { read(wire) }
+{
+    match R.read(wire, 127) {
+        LiteralHeader(item) => item.value_prefix == 2 and item.value_first == start and item.value_end - item.value_first == 127,
+        IndexedHeader(_) => false,
+        HeaderTableSize(_) => false,
+        RepresentationTruncated => false,
+        RepresentationMalformed => false,
+        RepresentationStringLimit => false,
+    }
+}
+
+function main() -> UInt8 {
+    if numbers() == false { return 1 }
+    if new_name(&[64, 129, 31, 1, 'b', 255]) == false or known_names() == false { return 2 }
+    if rejections() == false { return 3 }
+    if length_widths() { 0 } else { 4 }
+}

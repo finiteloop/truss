@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/two/hpack/dynamic-table 6f1a163b24f3f1ccc3f98072fa847e6994796974730bbf5cad5d682325b9575c

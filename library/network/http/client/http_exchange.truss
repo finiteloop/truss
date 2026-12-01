@@ -1,0 +1,38 @@
+enum HttpVersion { Http1, Http2 }
+enum ExchangeMethod { ExchangeGet, ExchangeHead }
+enum ExchangeHeadRead { ExchangeHeadReady, ExchangeHeadMalformed, ExchangeHeadLimit }
+record Http2HeaderTable { limit: UInt32, used: UnsignedWord }
+record ExchangeResponseHead {
+    result: ExchangeHeadRead, status: UInt16, has_length: Bool, length: UnsignedWord, written: UnsignedWord,
+}
+
+contract HttpExchange {
+    // Write the initial request bytes for the already selected protocol.
+    // HTTP/2 returns one HEADERS frame on stream 1. Send its connection preface first.
+    function write_request(output: &mutable Slice<UInt8>, protocol: HttpVersion, method: ExchangeMethod,
+        target: &Slice<UInt8>, authority: &Slice<UInt8>) -> UnsignedWord
+        effects { write(output), read(target), read(authority) }
+        ensures result <= output.len
+        terminates
+
+    // Write the HTTP/2 client connection preface and disable server push.
+    function write_http2_preface(output: &mutable Slice<UInt8>) -> UnsignedWord
+        effects { write(output) }
+        ensures if output.len >= 39 { result == 39 } else { result == 0 and unchanged(output) }
+        terminates
+
+    // Pair this state with 4096 bytes of retained HPACK storage for a connection direction.
+    function begin_http2_response() -> Http2HeaderTable
+        ensures result.limit == 4096 and result.used == 0
+        terminates
+
+    // Decode a complete HEADERS/CONTINUATION block. On success, a non-trailer
+    // block supplies its status and an ordered text rendering of regular fields.
+    // After any failed block, retire the connection instead of reusing its table.
+    function read_http2_head(state: &mutable Http2HeaderTable, table: &mutable Slice<UInt8>, block: &Slice<UInt8>,
+        output: &mutable Slice<UInt8>, trailers: Bool) -> ExchangeResponseHead
+        effects { read(state), write(state), read(table), write(table), read(block), write(output) }
+        ensures result.written <= output.len
+            and (result.status == 0 or (result.status >= 100 and result.status <= 599))
+        terminates
+}

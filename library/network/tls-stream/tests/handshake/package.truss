@@ -1,4 +1,4 @@
 package "tls-stream-tests" {
-    requires TlsStream from "truss/network/tls-stream" version "1.0.0"
-    bind TlsStream to provider "truss/network/tls-stream/scripted" version "1.0.0"
+    requires TlsStream from "truss/network/tls-stream" version "1.1.0"
+    bind TlsStream to provider "truss/network/tls-stream/scripted" version "1.1.0"
 }

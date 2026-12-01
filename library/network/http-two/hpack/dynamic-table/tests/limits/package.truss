@@ -1,4 +1,0 @@
-package "hpack-dynamic-limits" {
-    requires HpackDynamicTable from "truss/network/http-two/hpack/dynamic-table" version "1.0.0"
-    bind HpackDynamicTable to provider "truss/network/http-two/hpack/dynamic-table/inline" version "1.0.0"
-}

@@ -1,0 +1,4 @@
+package "http-two-response-source-counted" {
+    requires HttpTwoResponseSource from "truss/network/http/two/server/response/source" version "1.0.0"
+    bind HttpTwoResponseSource to provider "truss/network/http/two/server/response/source/inline" version "1.0.0"
+}

@@ -1,8 +1,8 @@
 package "tls-backend-loopback" {
-    requires TlsBackend from "truss/network/tls-stream/engine/backend" version "1.0.0"
-    bind TlsBackend to provider "truss/network/tls-stream/engine/backend/rustls" version "1.0.0"
-    requires TlsEngineConfiguration from "truss/network/tls-stream/engine/configuration" version "1.0.0"
-    bind TlsEngineConfiguration to provider "truss/network/tls-stream/engine/configuration/inline" version "1.0.0"
+    requires TlsBackend from "truss/network/tls-stream/engine/backend" version "1.1.0"
+    bind TlsBackend to provider "truss/network/tls-stream/engine/backend/rustls" version "1.1.0"
+    requires TlsEngineConfiguration from "truss/network/tls-stream/engine/configuration" version "1.1.0"
+    bind TlsEngineConfiguration to provider "truss/network/tls-stream/engine/configuration/inline" version "1.1.0"
     requires Process from "truss/system/process" version "1.0.0"
     bind Process to provider "truss/system/process/system" version "1.0.0"
 }

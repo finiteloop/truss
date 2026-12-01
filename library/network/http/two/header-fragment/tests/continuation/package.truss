@@ -1,0 +1,4 @@
+package "http-two-header-fragment-continuation" {
+    requires HttpTwoHeaderFragment from "truss/network/http/two/header-fragment" version "1.0.0"
+    bind HttpTwoHeaderFragment to provider "truss/network/http/two/header-fragment/inline" version "1.0.0"
+}

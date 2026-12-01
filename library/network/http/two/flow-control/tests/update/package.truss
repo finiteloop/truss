@@ -1,0 +1,6 @@
+package "http-two-flow-control-tests" {
+    requires HttpTwo from "truss/network/http/two" version "1.0.0"
+    bind HttpTwo to provider "truss/network/http/two/inline" version "1.0.0"
+    requires HttpTwoFlowControl from "truss/network/http/two/flow-control" version "1.0.0"
+    bind HttpTwoFlowControl to provider "truss/network/http/two/flow-control/inline" version "1.0.0"
+}

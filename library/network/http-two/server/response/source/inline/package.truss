@@ -1,5 +1,0 @@
-package "truss/network/http-two/server/response/source/inline" {
-    requires HttpTwoResponseSource from "truss/network/http-two/server/response/source" version "1.0.0"
-    requires Stream from "truss/io/stream" version "1.0.0"
-    bind Stream to provider "truss/io/stream/inline" version "1.0.0"
-}

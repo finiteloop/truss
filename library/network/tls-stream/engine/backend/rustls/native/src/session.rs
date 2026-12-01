@@ -138,7 +138,25 @@ impl Session {
             10 if !bytes.is_empty() && bytes.len() <= OFFER_LIMIT => self.remember(bytes),
             11 if !bytes.is_empty() && bytes.len() <= OFFER_LIMIT => self.check_offer(bytes),
             12 if bytes.is_empty() => self.clear_offer(),
+            14 if bytes.is_empty() => self.negotiated_protocol(),
             _ => Report::status(Status::InvalidArgument),
+        }
+    }
+
+    fn negotiated_protocol(&self) -> Report {
+        if self.connection.is_handshaking() {
+            return Report::status(Status::HandshakePending);
+        }
+        let selected = self.connection.alpn_protocol();
+        if !self.alpn.accepts(selected) {
+            return Report::status(Status::AlpnRejected);
+        }
+        match selected {
+            None => Report::ok(0),
+            Some(b"http/1.1") => Report::ok(1),
+            Some(b"h2") => Report::ok(2),
+            Some(b"postgresql") => Report::ok(3),
+            _ => Report::status(Status::AlpnRejected),
         }
     }
 

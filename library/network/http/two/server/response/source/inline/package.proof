@@ -1,0 +1,22 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoResponseSource.refill {
+  subject 88142b2d7e609790d1d61bf5e838465849be9193feef76841a3919c16a64df65
+}
+
+claim operation InlineHttpTwoResponseSource.select {
+  subject 4d83d99ccb511a731564f078e9e7e0a64acc6a81392d5e6516757c83f120c8ad
+  root 8a8789cb093ec7745f3595283981ed202e3067815ff2ef524b675e1ed4c0890f
+}
+
+claim operation InlineHttpTwoResponseSource.select_stream {
+  subject 6351b7b76340f1031f0c76660ea99af3cb1529f2caca1c19204f418ad1a4f412
+}
+
+witness affine 8a8789cb093ec7745f3595283981ed202e3067815ff2ef524b675e1ed4c0890f for 4d3d807400a286c4cdc0525f10f1ffc57b64e28b67a6fa50e08e4816e46a44ee {
+  premise 2
+  premise 6
+  premise 9
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}

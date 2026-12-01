@@ -1,0 +1,5 @@
+package "truss/network/http/client/https/tcp" {
+    requires HttpsClient from "truss/network/http/client/https" version "1.0.0"
+    requires Tls from "truss/network/tls" version "1.1.0"
+    bind Tls to provider "truss/network/tls/tcp" version "1.1.0"
+}

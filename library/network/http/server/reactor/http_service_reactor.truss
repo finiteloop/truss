@@ -1,0 +1,2252 @@
+implementation ReactorHttpService of HttpService {
+    const PEER_CONTINUE: UInt8 = 0
+    const PEER_RETIRE: UInt8 = 1
+    const SERVICE_BODY_BYTES: UnsignedWord = 32768
+    const SERVICE_FIELD_BYTES: UnsignedWord = 8192
+    const INPUT_BYTES: UnsignedWord = 16417
+    const OUTPUT_BYTES: UnsignedWord = 41472
+    const TABLE_BYTES: UnsignedWord = 4096
+    const BLOCK_BYTES: UnsignedWord = 16384
+    const CHUNK_LINE_BYTES: UnsignedWord = 2048
+    const CHUNK_FRAMING_BYTES: UnsignedWord = 16384
+    const PEER_BYTES: UnsignedWord = INPUT_BYTES + OUTPUT_BYTES + TABLE_BYTES + BLOCK_BYTES + CHUNK_LINE_BYTES
+    const METHOD_BYTES: UnsignedWord = 32
+    const TARGET_BYTES: UnsignedWord = 4096
+    const AUTHORITY_BYTES: UnsignedWord = 480
+    const REQUEST_FIELDS_AT: UnsignedWord = METHOD_BYTES + TARGET_BYTES + AUTHORITY_BYTES
+    const REQUEST_BODY_AT: UnsignedWord = REQUEST_FIELDS_AT + SERVICE_FIELD_BYTES
+    const RESPONSE_HEAD_AT: UnsignedWord = REQUEST_BODY_AT + SERVICE_BODY_BYTES
+    const RESPONSE_HEAD_BYTES: UnsignedWord = 8448
+    const RESPONSE_BODY_AT: UnsignedWord = RESPONSE_HEAD_AT + RESPONSE_HEAD_BYTES
+    const EXCHANGE_BYTES: UnsignedWord = RESPONSE_BODY_AT + SERVICE_BODY_BYTES
+    const PEERS_END: UnsignedWord = 2 * PEER_BYTES
+    const STATE_START: UnsignedWord = PEERS_END + 4 * EXCHANGE_BYTES
+    const STATE_ROW_BYTES: UnsignedWord = 64
+    const DEADLINES_AT: UnsignedWord = STATE_START + 12 * STATE_ROW_BYTES
+    const WORK_BYTES: UnsignedWord = DEADLINES_AT + 16
+    const WINDOW_RADIX: UInt64 = 4294967296
+
+    const WIRE_HANDSHAKE: UInt8 = 0
+    const WIRE_HTTP1: UInt8 = 1
+    const WIRE_PREFACE: UInt8 = 2
+    const WIRE_HTTP2: UInt8 = 3
+    const EXCHANGE_FREE: UInt8 = 0
+    const EXCHANGE_RECEIVING: UInt8 = 1
+    const EXCHANGE_READY: UInt8 = 2
+    const EXCHANGE_DELIVERED: UInt8 = 3
+    const EXCHANGE_REPLY: UInt8 = 4
+    const EXCHANGE_CANCELLED: UInt8 = 5
+    const HTTP10: UInt8 = 1
+    const KEEP_ALIVE: UInt8 = 2
+    const SUPPRESS_BODY: UInt8 = 4
+    const CHUNKED: UInt8 = 8
+    const TX_PEER_GOAWAY: UInt8 = 4
+    const TX_BLOCKED: UInt8 = 8
+    const TX_CLOSING: UInt8 = 16
+    const TX_ODD_FIRST: UInt8 = 32
+    const TX_DRAIN: UInt8 = 64
+    const TX_RETIRED: UInt8 = 128
+
+    private record Peer {
+        generation: UInt64, wire: UInt8, input: UnsignedWord,
+        output: UnsignedWord, sent: UnsignedWord, serial: UInt64, tx: UInt8, flow: UInt64,
+    }
+    private record Codec {
+        table_limit: UInt32, table_used: UnsignedWord, fields_started: Bool, size_updates: UInt8,
+        block_stream: UInt32, block_count: UnsignedWord, block_end: Bool, block_priority: Bool,
+    }
+    private record Exchange {
+        id: UInt64, stage: UInt8, flags: UInt8, method: UnsignedWord, target: UnsignedWord,
+        authority: UnsignedWord, fields: UnsignedWord, body: UnsignedWord,
+    }
+    private record Stream {
+        recv_pending: UInt32, recv_remaining: UInt64, recv_phase: UInt8,
+        send_credit: Int64, send_count: UnsignedWord, send_phase: UInt8,
+        response_head: UnsignedWord, response_body: UnsignedWord,
+    }
+    private record RequestLengths {
+        method: UnsignedWord, target: UnsignedWord, authority: UnsignedWord, fields: UnsignedWord,
+    }
+
+    representation Server { reactor: TlsReactor.Reactor }
+
+    private function fresh_peer(generation: UInt64) -> Peer {
+        Peer { generation: generation, wire: WIRE_HANDSHAKE, input: 0, output: 0, sent: 0, serial: 0,
+            tx: 0, flow: 65535 * WINDOW_RADIX + 65535 }
+    }
+
+    private function fresh_codec() -> Codec imports D = HpackBlock, F = HttpTwoServerFieldBlock terminates {
+        make_codec(D.init(4096), F.begin())
+    }
+
+    private function fresh_exchange() -> Exchange {
+        Exchange { id: 0, stage: EXCHANGE_FREE, flags: 0, method: 0, target: 0, authority: 0, fields: 0, body: 0 }
+    }
+
+    private function fresh_stream() -> Stream imports R = HttpTwoServerReceive, S = HttpTwoServerSend terminates {
+        make_stream(R.empty_stream(), S.begin(65535), 0, 0)
+    }
+
+    private function listen_transport(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
+        private_key: &Slice<UInt8>) -> T.Reactor imports T = TlsReactor
+        effects { host_io, read(endpoint), read(certificate), read(private_key) }
+    {
+        T.listen(endpoint, port, certificate, private_key, TlsHttpAuto)
+    }
+
+    function listen(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
+        private_key: &Slice<UInt8>) -> Server
+    {
+        Server { reactor: listen_transport(endpoint, port, certificate, private_key) }
+    }
+
+    function local_port(server: &Server) -> UInt16 imports T = TlsReactor {
+        T.local_port(&server.reactor)
+    }
+
+    function workspace(work: &mutable Slice<UInt8>) -> Bool {
+        if valid_workspace(&work) == false { return false }
+        reset_peer(work, 0, 0)
+        reset_peer(work, 1, 0)
+        write_word(work, DEADLINES_AT, 0)
+        write_word(work, DEADLINES_AT + 8, 0)
+        true
+    }
+
+    function drain(work: &mutable Slice<UInt8>) -> () {
+        if valid_workspace(&work) == false { return }
+        let mutable first = read_peer(&work, 0)
+        let mutable second = read_peer(&work, 1)
+        first.tx = bitwise_or(first.tx, TX_DRAIN)
+        second.tx = bitwise_or(second.tx, TX_DRAIN)
+        set_peer(work, 0, first)
+        set_peer(work, 1, second)
+    }
+
+    function close(server: Server) -> () imports T = TlsReactor {
+        T.close(server.reactor)
+    }
+
+    private function request_base(index: UnsignedWord) -> UnsignedWord
+        requires index < 4
+        ensures result == PEERS_END + index * EXCHANGE_BYTES
+        terminates
+    {
+        PEERS_END + index * EXCHANGE_BYTES
+    }
+
+    private function valid_workspace(work: &Slice<UInt8>) -> Bool effects { read(work) }
+        ensures result == (work.len == WORK_BYTES)
+        terminates
+    {
+        work.len == WORK_BYTES
+    }
+
+    private function clock() -> Option<UInt64> imports C = Clock effects { host_io } {
+        match C.monotonic_nanoseconds() { Reading(at) => Some(UInt64(at)), ClockUnavailable => None }
+    }
+
+    private record Copied { ok: Bool, next: UnsignedWord }
+
+    private function copy_bytes(destination: &mutable Slice<UInt8>, at: UnsignedWord,
+        source: &Slice<UInt8>, offset: UnsignedWord, count: UnsignedWord) -> Copied
+        effects { write(destination), read(source) }
+        ensures result.next <= destination.len and (if result.ok {
+            to_natural(result.next) == to_natural(at) + to_natural(count)
+        } else { result.next == 0 })
+        terminates
+    {
+        if at > destination.len or count > destination.len - at or offset > source.len or count > source.len - offset {
+            return Copied { ok: false, next: 0 }
+        }
+        let mutable index: UnsignedWord = 0
+        while index < count invariant index <= count decreases count - index {
+            destination[at + index] = source[offset + index]
+            index = index + 1
+        }
+        Copied { ok: true, next: at + count }
+    }
+
+    private function ascii_lower(byte: UInt8) -> UInt8 {
+        if byte >= 'A' and byte <= 'Z' { byte + 32 } else { byte }
+    }
+
+    private function equal_folded(input: &Slice<UInt8>, pattern: &Slice<UInt8>) -> Bool
+        effects { read(input), read(pattern) }
+    {
+        if input.len != pattern.len { return false }
+        let mutable index: UnsignedWord = 0
+        while index < input.len invariant index <= input.len {
+            if ascii_lower(input[index]) != pattern[index] { return false }
+            index = index + 1
+        }
+        true
+    }
+
+    private function method_kind(input: &Slice<UInt8>) -> ServiceMethod
+        imports B = Bytes effects { read(input) }
+    {
+        if input.len == 3 and B.starts_with(input, 0, &"GET") { return ServiceGet }
+        if input.len == 4 and B.starts_with(input, 0, &"POST") { return ServicePost }
+        if input.len == 4 and B.starts_with(input, 0, &"HEAD") { return ServiceHead }
+        if input.len == 3 and B.starts_with(input, 0, &"PUT") { return ServicePut }
+        if input.len == 6 and B.starts_with(input, 0, &"DELETE") { return ServiceDelete }
+        if input.len == 7 and B.starts_with(input, 0, &"OPTIONS") { return ServiceOptions }
+        ServiceOther
+    }
+
+    // Fields preserve wire order and duplicate names. The two 16-bit lengths
+    // precede the original value and a lowercase copy of the field name.
+    private function append_field(output: &mutable Slice<UInt8>, at: UnsignedWord,
+        name: &Slice<UInt8>, value: &Slice<UInt8>) -> Option<UnsignedWord>
+        imports B = Bytes effects { write(output), read(name), read(value) }
+    {
+        if name.len == 0 or name.len > 65535 or value.len > 65535 or at > output.len
+            or output.len - at < 4 or name.len > output.len - at - 4
+            or value.len > output.len - at - 4 - name.len { return None }
+        output[at] = UInt8(name.len / 256)
+        output[at + 1] = UInt8(name.len modulo 256)
+        output[at + 2] = UInt8(value.len / 256)
+        output[at + 3] = UInt8(value.len modulo 256)
+        let mutable index: UnsignedWord = 0
+        while index < name.len invariant index <= name.len {
+            output[at + 4 + index] = ascii_lower(name[index])
+            index = index + 1
+        }
+        let copied = copy_bytes(output, at + 4 + name.len, value, 0, value.len)
+        if copied.ok { Some(copied.next) } else { None }
+    }
+
+    function next_field(input: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord) -> ServiceFieldTurn {
+        if end > input.len or start > end { return ServiceFieldInvalid }
+        if start == end { return ServiceFieldEnd }
+        if end - start < 4 { return ServiceFieldInvalid }
+        let name_start = start + 4
+        let name = UnsignedWord(input[start]) * 256 + UnsignedWord(input[start + 1])
+        let value = UnsignedWord(input[start + 2]) * 256 + UnsignedWord(input[start + 3])
+        if name == 0 or name > end - name_start { return ServiceFieldInvalid }
+        let name_end = name_start + name
+        if value > end - name_end { return ServiceFieldInvalid }
+        let value_end = name_end + value
+        ServiceFieldReady(ServiceFieldItem { field: ServiceField { name_start: name_start, name_end: name_end,
+            value_start: name_end, value_end: value_end }, next: value_end })
+    }
+
+    private function framing_field(name: &Slice<UInt8>) -> Bool effects { read(name) } {
+        (name.len == 10 and equal_folded(name, &"connection"))
+            or (name.len == 17 and equal_folded(name, &"transfer-encoding"))
+            or (name.len == 14 and equal_folded(name, &"content-length"))
+            or (name.len == 10 and equal_folded(name, &"keep-alive"))
+            or (name.len == 16 and equal_folded(name, &"proxy-connection"))
+            or (name.len == 7 and equal_folded(name, &"upgrade"))
+            or (name.len == 7 and equal_folded(name, &"trailer"))
+            or (name.len == 2 and equal_folded(name, &"te"))
+    }
+
+    private function valid_field(name: &Slice<UInt8>, value: &Slice<UInt8>) -> Bool
+        effects { read(name), read(value) }
+    {
+        if name.len == 0 or framing_field(name) { return false }
+        let mutable index: UnsignedWord = 0
+        while index < name.len invariant index <= name.len {
+            let b = name[index]
+            if ((b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9')
+                    or b == '!' or b == '#' or b == '$' or b == '%' or b == '&' or b == 39 or b == '*'
+                    or b == '+' or b == '-' or b == '.' or b == '^' or b == '_' or b == 96 or b == '|' or b == '~') == false {
+                return false
+            }
+            index = index + 1
+        }
+        index = 0
+        while index < value.len invariant index <= value.len {
+            let b = value[index]
+            if (b < 32 and b != 9) or b == 127 { return false }
+            index = index + 1
+        }
+        true
+    }
+
+    private function token_field(input: &Slice<UInt8>, candidate: &Slice<UInt8>) -> Bool
+        effects { read(input), read(candidate) }
+    {
+        let mutable start: UnsignedWord = 0
+        let mutable end: UnsignedWord = 0
+        while end < input.len invariant start <= end and end <= input.len {
+            if input[end] == ',' {
+                if trimmed_equal(&input[start..end], candidate) { return true }
+                start = end + 1
+            }
+            end = end + 1
+        }
+        trimmed_equal(&input[start..end], candidate)
+    }
+
+    private function trimmed_equal(input: &Slice<UInt8>, candidate: &Slice<UInt8>) -> Bool
+        effects { read(input), read(candidate) }
+    {
+        let mutable start: UnsignedWord = 0
+        let mutable end = input.len
+        while start < end and (input[start] == ' ' or input[start] == 9)
+            invariant start <= end and end <= input.len
+        {
+            start = start + 1
+        }
+        while start < end and (input[end - 1] == ' ' or input[end - 1] == 9)
+            invariant start <= end and end <= input.len
+        {
+            end = end - 1
+        }
+        equal_folded(&input[start..end], candidate)
+    }
+
+    private function nominated(input: &Slice<UInt8>, candidate: &Slice<UInt8>) -> Bool
+        imports H = Http effects { read(input), read(candidate) }
+    {
+        let mutable offset: UnsignedWord = 0
+        while offset < input.len invariant offset <= input.len {
+            let field = H.next_header(input, offset)
+            if field.kind != HeaderField or field.next <= offset { return false }
+            if equal_folded(&input[field.name_start..field.name_end], &"connection")
+                and token_field(&input[field.value_start..field.value_end], candidate) { return true }
+            offset = field.next
+        }
+        false
+    }
+
+    private function lower_name(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Bool
+        effects { read(input), write(output) }
+    {
+        if input.len > output.len { return false }
+        let mutable index: UnsignedWord = 0
+        while index < input.len invariant index <= input.len {
+            output[index] = ascii_lower(input[index])
+            index = index + 1
+        }
+        true
+    }
+
+    private function consume_input(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        count: UnsignedWord) -> Bool effects { read(work), write(work) }
+    {
+        if slot >= 2 or work.len != WORK_BYTES { return false }
+        let mut_used = read_peer(&work, slot).input
+        if count > mut_used or mut_used > INPUT_BYTES { return false }
+        let start = slot * PEER_BYTES
+        let suffix = mut_used - count
+        let mutable at: UnsignedWord = 0
+        while at < suffix invariant at <= suffix {
+            work[start + at] = work[start + count + at]
+            at = at + 1
+        }
+        let mutable peer = read_peer(&work, slot)
+        peer.input = suffix
+        set_peer(work, slot, peer)
+        true
+    }
+
+    private function mark_close(peer: &mutable Peer) -> () effects { read(peer), write(peer) } {
+        peer.tx = bitwise_or(peer.tx, TX_CLOSING)
+    }
+
+    private function http_one_rejection(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        status: UInt16, minor: UInt8) -> UInt8
+        imports H = Http effects { read(work), write(work) }
+    {
+        if slot >= 2 or work.len != WORK_BYTES { return PEER_RETIRE }
+        let begin = slot * PEER_BYTES + INPUT_BYTES
+        let head = H.response_head(minor, status, ResponseFixedLength, 0, false)
+        let written = H.write_response_head(&mutable work[begin..begin + OUTPUT_BYTES], &head, &"")
+        if written == 0 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        peer.output = written
+        peer.sent = 0
+        mark_close(&mutable peer)
+        set_peer(work, slot, peer)
+        PEER_CONTINUE
+    }
+
+    private function stage_http_one_target(input: &Slice<UInt8>, storage: &mutable Slice<UInt8>,
+        request: &P.RequestPlan) -> Option<RequestLengths>
+        imports H = Http, P = HttpServer effects { read(input), write(storage), read(request) }
+    {
+        if request.target_start <= 1 or request.target_start > request.target_end or request.target_end > input.len
+            or storage.len < REQUEST_BODY_AT { return None }
+        let method = request.target_start - 1
+        let target = request.target_end - request.target_start
+        if method > METHOD_BYTES or target > TARGET_BYTES { return None }
+        if copy_bytes(storage, 0, input, 0, method).ok == false
+            or copy_bytes(storage, METHOD_BYTES, input, request.target_start, target).ok == false { return None }
+        let parsed = H.parse_request_target(input, request.target_start, request.target_end)
+        let authority = parsed.authority_end - parsed.authority_start
+        if authority > AUTHORITY_BYTES { return None }
+        if authority != 0 and copy_bytes(storage, METHOD_BYTES + TARGET_BYTES, input,
+            parsed.authority_start, authority).ok == false { return None }
+        Some(RequestLengths { method: method, target: target, authority: authority, fields: 0 })
+    }
+
+    private function retain_http_one_field(input: &Slice<UInt8>, storage: &mutable Slice<UInt8>,
+        field: H.HttpHeader, prior: RequestLengths) -> Option<RequestLengths>
+        imports H = Http effects { read(input), write(storage) }
+    {
+        if storage.len < REQUEST_BODY_AT or prior.fields > SERVICE_FIELD_BYTES or field.name_start > field.name_end
+            or field.name_end > input.len or field.value_start > field.value_end or field.value_end > input.len {
+            return None
+        }
+        let mutable next = prior
+        if equal_folded(&input[field.name_start..field.name_end], &"host") {
+            if next.authority == 0 {
+                let count = field.value_end - field.value_start
+                if count > AUTHORITY_BYTES
+                    or copy_bytes(storage, METHOD_BYTES + TARGET_BYTES, input, field.value_start, count).ok == false {
+                    return None
+                }
+                next.authority = count
+            }
+        } else if framing_field(&input[field.name_start..field.name_end]) == false {
+            let mutable lower: [UInt8; SERVICE_FIELD_BYTES] = [0; SERVICE_FIELD_BYTES]
+            let count = field.name_end - field.name_start
+            if count > SERVICE_FIELD_BYTES
+                or lower_name(&input[field.name_start..field.name_end], &mutable lower) == false { return None }
+            if nominated(input, &lower[0..count]) == false {
+                let encoded = append_field(&mutable storage[0..REQUEST_BODY_AT], REQUEST_FIELDS_AT + next.fields,
+                    &input[field.name_start..field.name_end], &input[field.value_start..field.value_end])
+                match encoded {
+                    Some(size) => {
+                        if size < REQUEST_FIELDS_AT or size > REQUEST_BODY_AT { return None }
+                        next.fields = size - REQUEST_FIELDS_AT
+                    },
+                    None => { return None },
+                }
+            }
+        }
+        Some(next)
+    }
+
+    private function stage_http_one_head(input: &Slice<UInt8>, storage: &mutable Slice<UInt8>,
+        request: &P.RequestPlan) -> Option<RequestLengths>
+        imports H = Http, P = HttpServer effects { read(input), write(storage), read(request) }
+    {
+        let mutable retained = match stage_http_one_target(input, storage, request) {
+            Some(got) => got, None => { return None },
+        }
+        let mutable offset: UnsignedWord = 0
+        while offset < input.len invariant offset <= input.len {
+            let field = H.next_header(input, offset)
+            if field.kind == HeaderEnd { return Some(retained) }
+            if field.kind != HeaderField or field.next <= offset { return None }
+            match retain_http_one_field(input, storage, field, retained) {
+                Some(next) => { retained = next },
+                None => { return None },
+            }
+            offset = field.next
+        }
+        None
+    }
+
+    // HTTP/1 uses the same per-peer metadata row as the HTTP/2 codec.
+    private function save_chunk(work: &mutable Slice<UInt8>, slot: UnsignedWord, cursor: C.ChunkRequestCursor)
+        -> () imports C = HttpChunkedBody effects { read(work), write(work) }
+    {
+        if slot >= 2 { return }
+        let at = STATE_START + (2 + slot) * STATE_ROW_BYTES
+        write_word(work, at, UnsignedWord(cursor.phase))
+        write_word(work, at + 8, cursor.in_chunk)
+        write_word(work, at + 16, cursor.body_left)
+        write_word(work, at + 24, cursor.framing_left)
+        write_word(work, at + 32, cursor.line_used)
+        write_word(work, at + 40, UnsignedWord(cursor.line_match))
+    }
+
+    private function load_chunk(work: &Slice<UInt8>, slot: UnsignedWord) -> C.ChunkRequestCursor
+        imports C = HttpChunkedBody effects { read(work) }
+    {
+        if slot >= 2 { return C.begin(0, 0) }
+        let at = STATE_START + (2 + slot) * STATE_ROW_BYTES
+        C.ChunkRequestCursor { phase: UInt8(read_word(&work, at) modulo 256), in_chunk: read_word(&work, at + 8),
+            body_left: read_word(&work, at + 16), framing_left: read_word(&work, at + 24),
+            line_used: read_word(&work, at + 32), line_match: UInt8(read_word(&work, at + 40) modulo 4) }
+    }
+
+    private function http_one_fixed(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        imports B = Bytes effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let index = slot * 2
+        let mutable request = read_exchange(&work, index)
+        let used = read_peer(&work, slot).input
+        let expected = read_stream(&work, index).response_body
+        if used > INPUT_BYTES or expected > SERVICE_BODY_BYTES or request.body > expected { return PEER_RETIRE }
+        let remaining = expected - request.body
+        let count = if used < remaining { used } else { remaining }
+        let base = slot * PEER_BYTES
+        let body = request_base(index) + REQUEST_BODY_AT
+        let mutable scratch: [UInt8; INPUT_BYTES] = [0; INPUT_BYTES]
+        if copy_bytes(&mutable scratch, 0, &work[base..base + used], 0, count).ok == false { return PEER_RETIRE }
+        if copy_bytes(&mutable work[body..body + SERVICE_BODY_BYTES], request.body,
+            &scratch[0..count], 0, count).ok == false { return PEER_RETIRE }
+        if consume_input(work, slot, count) == false { return PEER_RETIRE }
+        request.body = request.body + count
+        if request.body == expected {
+            request.stage = EXCHANGE_READY
+            let mutable stream = read_stream(&work, index)
+            stream.response_body = 0
+            set_stream(work, index, stream)
+        }
+        set_exchange(work, index, request)
+        PEER_CONTINUE
+    }
+
+    private function decode_chunk(work: &mutable Slice<UInt8>, slot: UnsignedWord, input: &Slice<UInt8>)
+        -> C.ChunkRequestStep imports C = HttpChunkedBody effects { read(work), write(work), read(input) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false {
+            return C.ChunkRequestStep { status: ChunkMalformed, consumed: 0, payload: 0 }
+        }
+        let mutable cursor = load_chunk(&work, slot)
+        let line = slot * PEER_BYTES + PEER_BYTES - CHUNK_LINE_BYTES
+        let step = C.step(&mutable cursor, &mutable work[line..line + CHUNK_LINE_BYTES], input, false)
+        save_chunk(work, slot, cursor)
+        step
+    }
+
+    private function apply_http_one_chunk(work: &mutable Slice<UInt8>, slot: UnsignedWord, step: C.ChunkRequestStep,
+        input: &Slice<UInt8>) -> UInt8 imports C = HttpChunkedBody effects { read(work), write(work), read(input) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let index = slot * 2
+        let mutable request = read_exchange(&work, index)
+        let minor: UInt8 = if bitwise_and(request.flags, HTTP10) == 0 { 1 } else { 0 }
+        if step.status == ChunkLimit {
+            set_exchange(work, index, fresh_exchange())
+            return http_one_rejection(work, slot, 413, minor)
+        }
+        if step.status == ChunkMalformed or step.status == ChunkTruncated {
+            set_exchange(work, index, fresh_exchange())
+            return http_one_rejection(work, slot, 400, minor)
+        }
+        if request.body > SERVICE_BODY_BYTES or step.payload > SERVICE_BODY_BYTES - request.body { return PEER_RETIRE }
+        let body = request_base(index) + REQUEST_BODY_AT
+        if copy_bytes(&mutable work[body..body + SERVICE_BODY_BYTES], request.body,
+            input, 0, step.payload).ok == false { return PEER_RETIRE }
+        if consume_input(work, slot, step.consumed) == false { return PEER_RETIRE }
+        request.body = request.body + step.payload
+        if step.status == ChunkComplete { request.stage = EXCHANGE_READY }
+        set_exchange(work, index, request)
+        PEER_CONTINUE
+    }
+
+    private function http_one_chunk(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let used = read_peer(&work, slot).input
+        if used > INPUT_BYTES { return PEER_RETIRE }
+        let base = slot * PEER_BYTES
+        let mutable scratch: [UInt8; INPUT_BYTES] = [0; INPUT_BYTES]
+        if copy_bytes(&mutable scratch, 0, &work[base..base + used], 0, used).ok == false { return PEER_RETIRE }
+        let step = decode_chunk(work, slot, &scratch[0..used])
+        apply_http_one_chunk(work, slot, step, &scratch[0..used])
+    }
+
+    private function http_one_body(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let request = read_exchange(&work, slot * 2)
+        if request.stage != EXCHANGE_RECEIVING { return PEER_CONTINUE }
+        if bitwise_and(request.flags, CHUNKED) == 0 { http_one_fixed(work, slot) } else { http_one_chunk(work, slot) }
+    }
+
+    private function start_http_one(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        head: UnsignedWord, plan: &P.RequestPlan, lengths: RequestLengths) -> UInt8
+        imports P = HttpServer, C = HttpChunkedBody effects { read(work), write(work), read(plan) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let index = slot * 2
+        let serial = read_peer(&work, slot).serial
+        if serial == 18446744073709551615 or consume_input(work, slot, head) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        peer.serial = serial + 1
+        set_peer(work, slot, peer)
+        let first: UInt8 = if plan.minor == 0 { HTTP10 } else { 0 }
+        let second: UInt8 = if plan.keep_alive { KEEP_ALIVE } else { 0 }
+        let third: UInt8 = if plan.method == 3 { SUPPRESS_BODY } else { 0 }
+        let fourth: UInt8 = if plan.chunked { CHUNKED } else { 0 }
+        set_exchange(work, index, Exchange { id: serial + 1, stage: EXCHANGE_RECEIVING,
+            flags: first + second + third + fourth, method: lengths.method, target: lengths.target,
+            authority: lengths.authority, fields: lengths.fields, body: 0 })
+        if plan.chunked {
+            let cursor = C.begin(SERVICE_BODY_BYTES, CHUNK_FRAMING_BYTES)
+            save_chunk(work, slot, cursor)
+        } else {
+            let mutable stream = read_stream(&work, index)
+            stream.response_body = plan.body_remaining
+            set_stream(work, index, stream)
+        }
+        if plan.expect_continue and (plan.chunked or plan.body_remaining > 0) {
+            let out = slot * PEER_BYTES + INPUT_BYTES
+            let interim = copy_bytes(&mutable work[out..out + OUTPUT_BYTES], 0, &"HTTP/1.1 100 Continue\r\n\r\n", 0, 25)
+            if interim.ok == false { return PEER_RETIRE }
+            peer.output = interim.next
+            set_peer(work, slot, peer)
+            return PEER_CONTINUE
+        }
+        http_one_body(work, slot)
+    }
+
+    private function admit_http_one(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        input: &Slice<UInt8>) -> UInt8
+        imports P = HttpServer effects { read(work), write(work), read(input) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let plan = P.inspect_head(input, SERVICE_FIELD_BYTES, SERVICE_BODY_BYTES)
+        if plan.status != 0 { return http_one_rejection(work, slot, plan.status, plan.minor) }
+        let storage = request_base(slot * 2)
+        match stage_http_one_head(input, &mutable work[storage..storage + REQUEST_BODY_AT], &plan) {
+            Some(lengths) => start_http_one(work, slot, input.len, &plan, lengths),
+            None => http_one_rejection(work, slot, 431, plan.minor),
+        }
+    }
+
+    private function http_one_input(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        imports H = Http effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let stage = read_exchange(&work, slot * 2).stage
+        if stage == EXCHANGE_RECEIVING { return http_one_body(work, slot) }
+        if stage != EXCHANGE_FREE { return PEER_CONTINUE }
+        let peer = read_peer(&work, slot)
+        if bitwise_and(peer.tx, TX_DRAIN) != 0 or peer.input > INPUT_BYTES { return PEER_RETIRE }
+        let base = slot * PEER_BYTES
+        let scan = if peer.input < SERVICE_FIELD_BYTES { peer.input } else { SERVICE_FIELD_BYTES }
+        let head = H.request_head_end(&work[base..base + scan], 0)
+        if head == 0 {
+            if scan == SERVICE_FIELD_BYTES { return http_one_rejection(work, slot, 431, 1) }
+            return PEER_CONTINUE
+        }
+        if head > scan { return PEER_RETIRE }
+        let mutable raw: [UInt8; SERVICE_FIELD_BYTES] = [0; SERVICE_FIELD_BYTES]
+        if copy_bytes(&mutable raw, 0, &work[base..base + head], 0, head).ok == false { return PEER_RETIRE }
+        admit_http_one(work, slot, &raw[0..head])
+    }
+
+    // Metadata lives in private fixed-width rows because the TLS owner already
+    // occupies the largest aggregate the current toolchain permits.
+    private function read_word(work: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord
+        imports B = ByteOrder effects { read(work) }
+    {
+        if at > work.len or work.len - at < 8 { return 0 }
+        B.read_little_64(&work[at..at + 8])
+    }
+
+    private function write_word(work: &mutable Slice<UInt8>, at: UnsignedWord, value: UnsignedWord) -> ()
+        imports B = ByteOrder effects { read(work), write(work) }
+    {
+        if at <= work.len and work.len - at >= 8 {
+            B.write_little_64(&mutable work[at..at + 8], value)
+        }
+    }
+
+    private function read_peer(work: &Slice<UInt8>, index: UnsignedWord) -> Peer effects { read(work) } {
+        if index >= 2 { return fresh_peer(0) }
+        let at = STATE_START + index * STATE_ROW_BYTES
+        Peer { generation: UInt64(read_word(&work, at)), wire: UInt8(read_word(&work, at + 8) modulo 256),
+            input: read_word(&work, at + 16), output: read_word(&work, at + 24),
+            sent: read_word(&work, at + 32), serial: UInt64(read_word(&work, at + 40)),
+            tx: UInt8(read_word(&work, at + 48) modulo 256), flow: UInt64(read_word(&work, at + 56)) }
+    }
+
+    private function set_peer(work: &mutable Slice<UInt8>, index: UnsignedWord, peer: Peer) -> ()
+        effects { read(work), write(work) }
+    {
+        if index >= 2 { return }
+        let at = STATE_START + index * STATE_ROW_BYTES
+        write_word(work, at, UnsignedWord(peer.generation))
+        write_word(work, at + 8, UnsignedWord(peer.wire))
+        write_word(work, at + 16, peer.input)
+        write_word(work, at + 24, peer.output)
+        write_word(work, at + 32, peer.sent)
+        write_word(work, at + 40, UnsignedWord(peer.serial))
+        write_word(work, at + 48, UnsignedWord(peer.tx))
+        write_word(work, at + 56, UnsignedWord(peer.flow))
+    }
+
+    private function make_codec(decoder: D.HpackDecoderState, block: F.ServerFieldBlock) -> Codec
+        imports D = HpackBlock, F = HttpTwoServerFieldBlock terminates {
+        Codec { table_limit: decoder.table_limit, table_used: decoder.table_used, fields_started: decoder.fields_started,
+            size_updates: decoder.size_updates, block_stream: block.stream, block_count: block.count,
+            block_end: block.end_stream, block_priority: block.priority_error }
+    }
+
+    private function decoder_state(codec: Codec) -> D.HpackDecoderState imports D = HpackBlock terminates {
+        D.HpackDecoderState { table_limit: codec.table_limit, table_used: codec.table_used,
+            fields_started: codec.fields_started, size_updates: codec.size_updates }
+    }
+
+    private function field_block(codec: Codec) -> F.ServerFieldBlock imports F = HttpTwoServerFieldBlock terminates {
+        F.ServerFieldBlock { stream: codec.block_stream, count: codec.block_count,
+            end_stream: codec.block_end, priority_error: codec.block_priority }
+    }
+
+    private function read_codec(work: &Slice<UInt8>, index: UnsignedWord) -> Codec effects { read(work) } {
+        if index >= 2 { return fresh_codec() }
+        let at = STATE_START + (2 + index) * STATE_ROW_BYTES
+        Codec { table_limit: UInt32(read_word(&work, at) modulo 4294967296), table_used: read_word(&work, at + 8),
+            fields_started: read_word(&work, at + 16) != 0, size_updates: UInt8(read_word(&work, at + 24) modulo 256),
+            block_stream: UInt32(read_word(&work, at + 32) modulo 4294967296), block_count: read_word(&work, at + 40),
+            block_end: read_word(&work, at + 48) != 0, block_priority: read_word(&work, at + 56) != 0 }
+    }
+
+    private function set_codec(work: &mutable Slice<UInt8>, index: UnsignedWord, codec: Codec) -> ()
+        effects { read(work), write(work) }
+    {
+        if index >= 2 { return }
+        let at = STATE_START + (2 + index) * STATE_ROW_BYTES
+        write_word(work, at, UnsignedWord(codec.table_limit))
+        write_word(work, at + 8, codec.table_used)
+        write_word(work, at + 16, if codec.fields_started { 1 } else { 0 })
+        write_word(work, at + 24, UnsignedWord(codec.size_updates))
+        write_word(work, at + 32, UnsignedWord(codec.block_stream))
+        write_word(work, at + 40, codec.block_count)
+        write_word(work, at + 48, if codec.block_end { 1 } else { 0 })
+        write_word(work, at + 56, if codec.block_priority { 1 } else { 0 })
+    }
+
+    private function read_exchange(work: &Slice<UInt8>, index: UnsignedWord) -> Exchange effects { read(work) } {
+        if index >= 4 { return fresh_exchange() }
+        let at = STATE_START + (4 + index) * STATE_ROW_BYTES
+        Exchange { id: UInt64(read_word(&work, at)), stage: UInt8(read_word(&work, at + 8) modulo 256),
+            flags: UInt8(read_word(&work, at + 16) modulo 256), method: read_word(&work, at + 24),
+            target: read_word(&work, at + 32), authority: read_word(&work, at + 40),
+            fields: read_word(&work, at + 48), body: read_word(&work, at + 56) }
+    }
+
+    private function set_exchange(work: &mutable Slice<UInt8>, index: UnsignedWord, exchange: Exchange) -> ()
+        effects { read(work), write(work) }
+    {
+        if index >= 4 { return }
+        let at = STATE_START + (4 + index) * STATE_ROW_BYTES
+        write_word(work, at, UnsignedWord(exchange.id))
+        write_word(work, at + 8, UnsignedWord(exchange.stage))
+        write_word(work, at + 16, UnsignedWord(exchange.flags))
+        write_word(work, at + 24, exchange.method)
+        write_word(work, at + 32, exchange.target)
+        write_word(work, at + 40, exchange.authority)
+        write_word(work, at + 48, exchange.fields)
+        write_word(work, at + 56, exchange.body)
+    }
+
+    private function make_stream(recv: R.ServerReceiveStream, send: S.ServerSendState,
+        head: UnsignedWord, body: UnsignedWord) -> Stream imports R = HttpTwoServerReceive, S = HttpTwoServerSend terminates {
+        Stream { recv_pending: recv.pending, recv_remaining: recv.remaining, recv_phase: recv.phase,
+            send_credit: send.credit, send_count: send.sent, send_phase: send.phase,
+            response_head: head, response_body: body }
+    }
+
+    private function receive_state(stream: Stream) -> R.ServerReceiveStream imports R = HttpTwoServerReceive terminates {
+        R.ServerReceiveStream { pending: stream.recv_pending, remaining: stream.recv_remaining, phase: stream.recv_phase }
+    }
+
+    private function send_state(stream: Stream) -> S.ServerSendState imports S = HttpTwoServerSend terminates {
+        S.ServerSendState { credit: stream.send_credit, sent: stream.send_count, phase: stream.send_phase }
+    }
+
+    private function read_stream(work: &Slice<UInt8>, index: UnsignedWord) -> Stream
+        imports B = ByteOrder effects { read(work) }
+    {
+        if index >= 4 or valid_workspace(&work) == false { return fresh_stream() }
+        let at = STATE_START + (8 + index) * STATE_ROW_BYTES
+        Stream { recv_pending: UInt32(read_word(&work, at) modulo 4294967296), recv_remaining: UInt64(read_word(&work, at + 8)),
+            recv_phase: UInt8(read_word(&work, at + 16) modulo 256),
+            send_credit: B.read_little_int64(&work[at + 24..at + 32]),
+            send_count: read_word(&work, at + 32), send_phase: UInt8(read_word(&work, at + 40) modulo 256),
+            response_head: read_word(&work, at + 48), response_body: read_word(&work, at + 56) }
+    }
+
+    private function set_stream(work: &mutable Slice<UInt8>, index: UnsignedWord, stream: Stream) -> ()
+        imports B = ByteOrder effects { read(work), write(work) }
+    {
+        if index >= 4 or valid_workspace(&work) == false { return }
+        let at = STATE_START + (8 + index) * STATE_ROW_BYTES
+        write_word(work, at, UnsignedWord(stream.recv_pending))
+        write_word(work, at + 8, UnsignedWord(stream.recv_remaining))
+        write_word(work, at + 16, UnsignedWord(stream.recv_phase))
+        B.write_little_int64(&mutable work[at + 24..at + 32], stream.send_credit)
+        write_word(work, at + 32, stream.send_count)
+        write_word(work, at + 40, UnsignedWord(stream.send_phase))
+        write_word(work, at + 48, stream.response_head)
+        write_word(work, at + 56, stream.response_body)
+    }
+
+    private function reset_peer(work: &mutable Slice<UInt8>, slot: UnsignedWord, generation: UInt64) -> ()
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 { return }
+        set_peer(work, slot, fresh_peer(generation))
+        set_codec(work, slot, fresh_codec())
+        let first = slot * 2
+        set_exchange(work, first, fresh_exchange())
+        set_exchange(work, first + 1, fresh_exchange())
+        set_stream(work, first, fresh_stream())
+        set_stream(work, first + 1, fresh_stream())
+    }
+
+    private function http_two_control(work: &mutable Slice<UInt8>, slot: UnsignedWord, kind: UInt8,
+        flags: UInt8, stream: UInt32, payload: &Slice<UInt8>) -> UInt8
+        imports H = HttpTwo, B = Bytes effects { read(work), write(work), read(payload) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false or payload.len > 16384 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        if peer.sent != 0 or bitwise_and(peer.tx, 3 + TX_BLOCKED) != 0 or peer.output > OUTPUT_BYTES
+            or OUTPUT_BYTES - peer.output < 9 or payload.len > OUTPUT_BYTES - peer.output - 9 { return PEER_RETIRE }
+        let base = slot * PEER_BYTES + INPUT_BYTES + peer.output
+        let header = H.FrameHeader { payload_length: UInt32(payload.len), kind: kind, flags: flags, stream_id: stream }
+        if H.write_header(&mutable work[base..base + 9], &header) == false
+            or copy_bytes(&mutable work[base + 9..base + 9 + payload.len], 0, payload, 0, payload.len).ok == false {
+            return PEER_RETIRE
+        }
+        peer.output = peer.output + 9 + payload.len
+        set_peer(work, slot, peer)
+        PEER_CONTINUE
+    }
+
+    private function http_two_end(work: &mutable Slice<UInt8>, slot: UnsignedWord, error: UInt32,
+        close: Bool) -> UInt8 imports O = ByteOrder effects { read(work), write(work) }
+    {
+        let mutable peer = read_peer(&work, slot)
+        let mutable data: [UInt8; 8] = [0; 8]
+        O.write_big_32(&mutable data[0..4], UInt32(peer.serial modulo WINDOW_RADIX))
+        O.write_big_32(&mutable data[4..8], error)
+        if http_two_control(work, slot, 7, 0, 0, &data) == PEER_RETIRE { return PEER_RETIRE }
+        if close {
+            peer = read_peer(&work, slot)
+            mark_close(&mutable peer)
+            set_peer(work, slot, peer)
+        }
+        PEER_CONTINUE
+    }
+
+    private function http_two_word(work: &mutable Slice<UInt8>, slot: UnsignedWord, kind: UInt8,
+        id: UInt32, value: UInt32) -> UInt8
+        imports O = ByteOrder effects { read(work), write(work) }
+    {
+        let mutable data: [UInt8; 4] = [0; 4]
+        O.write_big_32(&mutable data, value)
+        http_two_control(work, slot, kind, 0, id, &data)
+    }
+
+    private function lookup_exchange(work: &Slice<UInt8>, slot: UnsignedWord, id: UInt64) -> UnsignedWord
+        effects { read(work) }
+    {
+        if slot >= 2 or id == 0 { return 4 }
+        let first = slot * 2
+        let a = read_exchange(&work, first)
+        if a.id == id and a.stage != EXCHANGE_FREE and a.stage != EXCHANGE_CANCELLED { return first }
+        let b = read_exchange(&work, first + 1)
+        if b.id == id and b.stage != EXCHANGE_FREE and b.stage != EXCHANGE_CANCELLED { return first + 1 }
+        4
+    }
+
+    private function cancel_exchange(work: &mutable Slice<UInt8>, index: UnsignedWord) -> ()
+        effects { read(work), write(work) }
+    {
+        let mutable exchange = read_exchange(&work, index)
+        if exchange.stage == EXCHANGE_DELIVERED or exchange.stage == EXCHANGE_REPLY {
+            exchange.stage = EXCHANGE_CANCELLED
+        } else if exchange.stage != EXCHANGE_CANCELLED {
+            exchange = fresh_exchange()
+        }
+        set_exchange(work, index, exchange)
+    }
+
+    private function adjust_one(work: &mutable Slice<UInt8>, index: UnsignedWord, before: UInt32,
+        after: UInt32) -> Bool imports S = HttpTwoServerSend effects { read(work), write(work) }
+    {
+        let request = read_exchange(&work, index)
+        if request.stage == EXCHANGE_FREE or request.stage == EXCHANGE_CANCELLED { return true }
+        let mutable stream = read_stream(&work, index)
+        let previous = send_state(stream)
+        match S.adjust(&previous, before, after) {
+            SendWindowChanged(next) => {
+                set_stream(work, index, make_stream(receive_state(stream), next, stream.response_head, stream.response_body))
+                true
+            },
+            SendWindowInvalid => false,
+            SendWindowOverflow => false,
+        }
+    }
+
+    private function http_two_settings(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        head: &H.FrameHeader, payload: &Slice<UInt8>) -> UInt8
+        imports H = HttpTwo, S = HttpTwoSettings effects { read(work), write(work), read(head), read(payload) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        let before = UInt32(peer.flow / WINDOW_RADIX)
+        if before > 2147483647 { return PEER_RETIRE }
+        let mutable settings = S.initial(false)
+        settings.initial_window_size = before
+        match S.apply_frame(&mutable settings, head.kind, head.flags, head.stream_id, head.payload_length, payload, false) {
+            SettingsApplied(_) => {
+                if adjust_one(work, slot * 2, before, settings.initial_window_size) == false
+                    or adjust_one(work, slot * 2 + 1, before, settings.initial_window_size) == false {
+                    return http_two_end(work, slot, 3, true)
+                }
+                peer.flow = UInt64(settings.initial_window_size) * WINDOW_RADIX + peer.flow modulo WINDOW_RADIX
+                set_peer(work, slot, peer)
+                http_two_control(work, slot, 4, 1, 0, &"")
+            },
+            SettingsAck => PEER_CONTINUE,
+            WrongFrameType => http_two_end(work, slot, 1, true),
+            InvalidSettingsStream => http_two_end(work, slot, 1, true),
+            InvalidSettingsSize => http_two_end(work, slot, 6, true),
+            SettingsProtocolError => http_two_end(work, slot, 1, true),
+            SettingsFlowControlError => http_two_end(work, slot, 3, true),
+        }
+    }
+
+    private function update_connection_credit(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        increment: UInt32) -> UInt8
+        imports F = HttpTwoFlowControl effects { read(work), write(work) }
+    {
+        let mutable peer = read_peer(&work, slot)
+        match F.apply_increment(Int64(peer.flow modulo WINDOW_RADIX), increment) {
+            WindowChanged(next) => {
+                if next < 0 or next > 2147483647 { return http_two_end(work, slot, 3, true) }
+                peer.flow = peer.flow / WINDOW_RADIX * WINDOW_RADIX + UInt64(next)
+                set_peer(work, slot, peer)
+                PEER_CONTINUE
+            },
+            WindowInvalid => http_two_end(work, slot, 3, true),
+            WindowOverflow => http_two_end(work, slot, 3, true),
+        }
+    }
+
+    private function update_stream_credit(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        id: UInt32, increment: UInt32) -> UInt8
+        imports S = HttpTwoServerSend effects { read(work), write(work) }
+    {
+        let found = lookup_exchange(&work, slot, UInt64(id))
+        if found == 4 { return PEER_CONTINUE }
+        let stream = read_stream(&work, found)
+        let previous = send_state(stream)
+        match S.increase(&previous, increment) {
+            SendWindowChanged(next) => {
+                set_stream(work, found, make_stream(receive_state(stream), next, stream.response_head, stream.response_body))
+                PEER_CONTINUE
+            },
+            SendWindowInvalid => http_two_end(work, slot, 3, true),
+            SendWindowOverflow => {
+                cancel_exchange(work, found)
+                http_two_word(work, slot, 3, id, 3)
+            },
+        }
+    }
+
+    private function http_two_window(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        head: &H.FrameHeader, payload: &Slice<UInt8>) -> UInt8
+        imports H = HttpTwo, F = HttpTwoFlowControl effects { read(work), write(work), read(head), read(payload) }
+    {
+        let peer = read_peer(&work, slot)
+        let last = UInt32(peer.serial modulo WINDOW_RADIX)
+        if head.stream_id != 0 and (head.stream_id > last or head.stream_id modulo 2 == 0) {
+            return http_two_end(work, slot, 1, true)
+        }
+        let update = match F.read_update(head.kind, head.payload_length, head.stream_id, payload) {
+            UpdateReady(window) => window,
+            UpdateFrameSizeError => { return http_two_end(work, slot, 6, true) },
+            UpdateConnectionProtocolError => { return http_two_end(work, slot, 1, true) },
+            UpdateStreamProtocolError => {
+                let found = lookup_exchange(&work, slot, UInt64(head.stream_id))
+                if found < 4 {
+                    cancel_exchange(work, found)
+                    return http_two_word(work, slot, 3, head.stream_id, 1)
+                }
+                return PEER_CONTINUE
+            },
+            UpdateWrongKind => { return http_two_end(work, slot, 1, true) },
+            UpdateInvalidStream => { return http_two_end(work, slot, 1, true) },
+        }
+        if update.stream == 0 { update_connection_credit(work, slot, update.increment) }
+        else { update_stream_credit(work, slot, update.stream, update.increment) }
+    }
+
+    private record RequestFields {
+        exchange: Exchange, host: UnsignedWord, declared: Bool, length: UInt64,
+    }
+
+    private function validate_request_field(state: &V.RequestHeaderState, name: &Slice<UInt8>,
+        value: &Slice<UInt8>, trailers: Bool) -> Option<V.RequestHeaderState>
+        imports V = HttpTwoRequestHeaders effects { read(state), read(name), read(value) }
+    {
+        let limits = V.RequestHeaderLimits { max_fields: 128, max_bytes: SERVICE_FIELD_BYTES }
+        if name.len == 0 or state.fields > limits.max_fields or state.bytes > limits.max_bytes
+            or state.method > 3 or state.path > 2 or state.authority > 2 { return None }
+        if trailers and (name[0] == ':' or framing_field(name) or equal_folded(name, &"host")) { return None }
+        match V.add(state, name, value, &limits) {
+            RequestHeaderAdded(next) => Some(next),
+            RequestHeaderBudget => None,
+            RequestFieldNameInvalid => None,
+            RequestFieldValueInvalid => None,
+            RequestPseudoUnknown => None,
+            RequestPseudoDuplicate => None,
+            RequestPseudoAfterRegular => None,
+            RequestPseudoValueInvalid => None,
+            RequestConnectionField => None,
+            RequestInvalidTE => None,
+            RequestExtendedConnectUnsupported => None,
+        }
+    }
+
+    private function retain_request_field(storage: &mutable Slice<UInt8>, prior: RequestFields, name: &Slice<UInt8>,
+        value: &Slice<UInt8>) -> Option<RequestFields>
+        imports B = Bytes, N = Numbers effects { read(storage), write(storage), read(name), read(value) }
+    {
+        if storage.len < REQUEST_BODY_AT or name.len == 0 { return None }
+        let mutable exchange = prior.exchange
+        let mutable host = prior.host
+        let mutable declared = prior.declared
+        let mutable length = prior.length
+        if equal_folded(name, &":method") {
+            if value.len == 0 or value.len > METHOD_BYTES
+                or copy_bytes(&mutable storage[0..METHOD_BYTES], 0, value, 0, value.len).ok == false { return None }
+            exchange.method = value.len
+            if method_kind(value) == ServiceHead { exchange.flags = SUPPRESS_BODY }
+        } else if equal_folded(name, &":path") {
+            if value.len > TARGET_BYTES or copy_bytes(&mutable storage[METHOD_BYTES..METHOD_BYTES + TARGET_BYTES],
+                0, value, 0, value.len).ok == false { return None }
+            exchange.target = value.len
+        } else if equal_folded(name, &":authority") {
+            if value.len > AUTHORITY_BYTES or copy_bytes(&mutable storage[METHOD_BYTES + TARGET_BYTES..REQUEST_FIELDS_AT],
+                0, value, 0, value.len).ok == false { return None }
+            exchange.authority = value.len
+        } else if equal_folded(name, &"host") {
+            if prior.host > 0 or value.len == 0 or value.len > AUTHORITY_BYTES { return None }
+            if exchange.authority == 0 {
+                if copy_bytes(&mutable storage[METHOD_BYTES + TARGET_BYTES..REQUEST_FIELDS_AT],
+                    0, value, 0, value.len).ok == false { return None }
+            } else if value.len != exchange.authority
+                or B.starts_with(&storage[METHOD_BYTES + TARGET_BYTES..REQUEST_FIELDS_AT], 0, value) == false {
+                return None
+            }
+            host = value.len
+        } else if equal_folded(name, &"content-length") {
+            match N.parse_decimal(value) {
+                NumberParsed(count) => {
+                    if count > SERVICE_BODY_BYTES or (prior.declared and count != prior.length) { return None }
+                    declared = true
+                    length = count
+                },
+                NumberEmpty => { return None },
+                NumberInvalidByte(_) => { return None },
+                NumberOverflow(_) => { return None },
+            }
+        } else if name[0] != ':' and framing_field(name) == false {
+            match append_field(&mutable storage[REQUEST_FIELDS_AT..REQUEST_BODY_AT], exchange.fields, name, value) {
+                Some(count) => { exchange.fields = count },
+                None => { return None },
+            }
+        }
+        Some(RequestFields { exchange: exchange, host: host, declared: declared, length: length })
+    }
+
+    private function finish_request_trailers(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        found: UnsignedWord, block: &F.ServerFieldBlock, valid: Bool) -> UInt8
+        imports F = HttpTwoServerFieldBlock, R = HttpTwoServerReceive effects { read(work), write(work), read(block) }
+    {
+        if found == 4 { return PEER_CONTINUE }
+        let mutable stream = read_stream(&work, found)
+        let received = receive_state(stream)
+        return match R.trailers(&received, valid, block.end_stream) {
+            ReceiveBodyReady(next) => {
+                set_stream(work, found, make_stream(next, send_state(stream), stream.response_head, stream.response_body))
+                let mutable request = read_exchange(&work, found)
+                request.stage = EXCHANGE_READY
+                set_exchange(work, found, request)
+                PEER_CONTINUE
+            },
+            ReceiveBodyError(error) => {
+                cancel_exchange(work, found)
+                http_two_word(work, slot, 3, block.stream, UInt32(error))
+            },
+        }
+    }
+
+    const EXPECT_NONE: UInt8 = 0
+    const EXPECT_CONTINUE: UInt8 = 1
+    const EXPECT_UNSUPPORTED: UInt8 = 2
+
+    private function http_two_expectation_reply(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        stream: UInt32, flags: UInt8, status: &Slice<UInt8>) -> UInt8
+        imports E = HpackEncode effects { read(work), write(work), read(status) }
+    {
+        let mutable payload: [UInt8; 16] = [0; 16]
+        let count = E.write_field(&mutable payload, &":status", status)
+        if count == 0 or count > payload.len { return PEER_RETIRE }
+        http_two_control(work, slot, 1, flags, stream, &payload[0..count])
+    }
+
+    private function finish_request_head(work: &mutable Slice<UInt8>, slot: UnsignedWord, free: UnsignedWord,
+        block: &F.ServerFieldBlock, fields: RequestFields, flow: UInt64, expectation: UInt8) -> UInt8
+        imports F = HttpTwoServerFieldBlock, R = HttpTwoServerReceive, S = HttpTwoServerSend
+        effects { read(work), write(work), read(block) }
+    {
+        let mutable exchange = fields.exchange
+        let initial = UInt32(flow / WINDOW_RADIX)
+        if initial > 2147483647 { return PEER_RETIRE }
+        match R.open_body(fields.declared, fields.length, block.end_stream) {
+            ReceiveBodyReady(body) => {
+                if expectation == EXPECT_UNSUPPORTED {
+                    return http_two_expectation_reply(work, slot, block.stream, 5, &"417")
+                }
+                exchange.id = UInt64(block.stream)
+                exchange.stage = if block.end_stream { EXCHANGE_READY } else { EXCHANGE_RECEIVING }
+                if exchange.authority == 0 { exchange.authority = fields.host }
+                set_exchange(work, free, exchange)
+                set_stream(work, free, make_stream(body, S.begin(initial), 0, 0))
+                if expectation == EXPECT_CONTINUE and block.end_stream == false
+                    and (fields.declared == false or fields.length > 0) {
+                    return http_two_expectation_reply(work, slot, block.stream, 4, &"100")
+                }
+                PEER_CONTINUE
+            },
+            ReceiveBodyError(error) => http_two_word(work, slot, 3, block.stream, UInt32(error)),
+        }
+    }
+
+    const HEADER_FIELD: UInt8 = 1
+    const HEADER_RESIZED: UInt8 = 2
+    const HEADER_COMPRESSION_ERROR: UInt8 = 3
+
+    private record HeaderInstruction { kind: UInt8, consumed: UnsignedWord, name_end: UnsignedWord, end: UnsignedWord }
+
+    private function next_header_instruction(decoder: &mutable D.HpackDecoderState, table: &mutable Slice<UInt8>,
+        compressed: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> HeaderInstruction
+        imports D = HpackBlock effects { read(decoder), write(decoder), read(table), write(table),
+            read(compressed), read(output), write(output) }
+    {
+        let invalid = HeaderInstruction { kind: HEADER_COMPRESSION_ERROR, consumed: 0, name_end: 0, end: 0 }
+        if decoder.table_used > UnsignedWord(decoder.table_limit) or decoder.table_limit > 4096
+            or UnsignedWord(decoder.table_limit) > table.len or decoder.size_updates > 2 { return invalid }
+        match D.advance(decoder, table, compressed, output, 4096, SERVICE_FIELD_BYTES) {
+            DecodedHeader(field) => HeaderInstruction { kind: HEADER_FIELD, consumed: field.consumed,
+                name_end: field.name_end, end: field.end },
+            DecoderTableResized(count) => HeaderInstruction { kind: HEADER_RESIZED, consumed: count, name_end: 0, end: 0 },
+            DecoderTruncated => invalid,
+            DecoderMalformed => invalid,
+            DecoderLimit => invalid,
+        }
+    }
+
+    const HEADER_BLOCK_VALID: UInt8 = 0
+    const HEADER_BLOCK_INVALID: UInt8 = 1
+    const HEADER_BLOCK_COMPRESSION_ERROR: UInt8 = 2
+
+    private record PackedFieldBlock { status: UInt8, used: UnsignedWord }
+
+    private function pack_header_field(output: &mutable Slice<UInt8>, at: UnsignedWord,
+        name: &Slice<UInt8>, value: &Slice<UInt8>) -> UnsignedWord
+        effects { write(output), read(name), read(value) }
+        ensures result <= output.len
+    {
+        if name.len == 0 or name.len > 65535 or value.len > 65535 or at > output.len
+            or output.len - at < 4 or name.len > output.len - at - 4
+            or value.len > output.len - at - 4 - name.len { return 0 }
+        output[at] = UInt8(name.len / 256)
+        output[at + 1] = UInt8(name.len modulo 256)
+        output[at + 2] = UInt8(value.len / 256)
+        output[at + 3] = UInt8(value.len modulo 256)
+        copy_bytes(output, at + 4, name, 0, name.len);
+        copy_bytes(output, at + 4 + name.len, value, 0, value.len).next
+    }
+
+    private function pack_header_block(decoder: &mutable D.HpackDecoderState, table: &mutable Slice<UInt8>,
+        compressed: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> PackedFieldBlock
+        imports D = HpackBlock effects { read(decoder), write(decoder), read(table), write(table), read(compressed), write(output) }
+        ensures result.used <= output.len
+    {
+        let mutable consumed: UnsignedWord = 0
+        let mutable used: UnsignedWord = 0
+        let mutable status: UInt8 = HEADER_BLOCK_VALID
+        let mutable field_bytes: [UInt8; SERVICE_FIELD_BYTES] = [0; SERVICE_FIELD_BYTES]
+        while consumed < compressed.len
+            invariant consumed <= compressed.len and used <= output.len
+            decreases compressed.len - consumed
+        {
+            let field = next_header_instruction(decoder, table, &compressed[consumed..compressed.len], &mutable field_bytes)
+            if field.kind == HEADER_COMPRESSION_ERROR or field.consumed == 0 or field.consumed > compressed.len - consumed {
+                return PackedFieldBlock { status: HEADER_BLOCK_COMPRESSION_ERROR, used: 0 }
+            }
+            consumed = consumed + field.consumed
+            if field.kind == HEADER_FIELD and status == HEADER_BLOCK_VALID {
+                if field.name_end == 0 or field.name_end > field.end or field.end > field_bytes.len {
+                    status = HEADER_BLOCK_INVALID
+                } else {
+                    let next = pack_header_field(output, used, &field_bytes[0..field.name_end], &field_bytes[field.name_end..field.end])
+                    if next == 0 { status = HEADER_BLOCK_INVALID } else { used = next }
+                }
+            }
+        }
+        PackedFieldBlock { status: status, used: used }
+    }
+
+    private record FieldWindow {
+        next: UnsignedWord, name_start: UnsignedWord, name_end: UnsignedWord,
+        value_start: UnsignedWord, value_end: UnsignedWord,
+    }
+
+    private function field_window(block: &Slice<UInt8>, offset: UnsignedWord) -> FieldWindow
+        effects { read(block) }
+        ensures if result.next != 0 {
+            result.next > offset and result.next <= block.len
+                and result.name_start <= result.name_end and result.name_end <= result.value_start
+                and result.value_start <= result.value_end and result.value_end == result.next
+        } else { true }
+    {
+        let none = FieldWindow { next: 0, name_start: 0, name_end: 0, value_start: 0, value_end: 0 }
+        match next_field(block, offset, block.len) {
+            ServiceFieldReady(item) => FieldWindow { next: item.next,
+                name_start: item.field.name_start, name_end: item.field.name_end,
+                value_start: item.field.value_start, value_end: item.field.value_end },
+            ServiceFieldEnd => none,
+            ServiceFieldInvalid => none,
+        }
+    }
+
+    private function request_fields_valid(block: &Slice<UInt8>, trailers: Bool, request: Bool) -> Bool
+        imports V = HttpTwoRequestHeaders effects { read(block) }
+    {
+        let mutable validation = V.begin()
+        let mutable offset: UnsignedWord = 0
+        while offset < block.len invariant offset <= block.len decreases block.len - offset {
+            let field = field_window(block, offset)
+            if field.next == 0 { return false }
+            match validate_request_field(&validation, &block[field.name_start..field.name_end],
+                &block[field.value_start..field.value_end], trailers) {
+                Some(next) => { validation = next },
+                None => { return false },
+            }
+            offset = field.next
+        }
+        if request {
+            if validation.method > 3 or validation.path > 2 or validation.authority > 2 { return false }
+            return V.finish(&validation) == RequestOrdinary
+        }
+        true
+    }
+
+    private function accept_request_fields(storage: &mutable Slice<UInt8>, block: &Slice<UInt8>)
+        -> Option<RequestFields> effects { read(storage), write(storage), read(block) }
+    {
+        let mutable fields = RequestFields { exchange: fresh_exchange(), host: 0, declared: false, length: SERVICE_BODY_BYTES }
+        let mutable offset: UnsignedWord = 0
+        while offset < block.len invariant offset <= block.len decreases block.len - offset {
+            let field = field_window(block, offset)
+            if field.next == 0 { return None }
+            match retain_request_field(storage, fields, &block[field.name_start..field.name_end],
+                &block[field.value_start..field.value_end]) {
+                Some(next) => { fields = next },
+                None => { return None },
+            }
+            offset = field.next
+        }
+        if fields.exchange.method == 0 or fields.exchange.target == 0 { return None }
+        Some(fields)
+    }
+
+    private function expectation_value(value: &Slice<UInt8>) -> UInt8 effects { read(value) }
+    {
+        let mutable found = EXPECT_NONE
+        let mutable start: UnsignedWord = 0
+        let mutable end: UnsignedWord = 0
+        while end < value.len invariant start <= end and end <= value.len decreases value.len - end {
+            if value[end] == ',' {
+                if trimmed_equal(&value[start..end], &"100-continue") { found = EXPECT_CONTINUE }
+                else if trimmed_equal(&value[start..end], &"") == false { return EXPECT_UNSUPPORTED }
+                start = end + 1
+            }
+            end = end + 1
+        }
+        if trimmed_equal(&value[start..end], &"100-continue") { return EXPECT_CONTINUE }
+        if trimmed_equal(&value[start..end], &"") == false { return EXPECT_UNSUPPORTED }
+        found
+    }
+
+    private function request_expectation(block: &Slice<UInt8>) -> UInt8 effects { read(block) }
+    {
+        let mutable found = EXPECT_NONE
+        let mutable offset: UnsignedWord = 0
+        while offset < block.len invariant offset <= block.len decreases block.len - offset {
+            let field = field_window(block, offset)
+            if field.next == 0 { return EXPECT_UNSUPPORTED }
+            if equal_folded(&block[field.name_start..field.name_end], &"expect") {
+                let value = expectation_value(&block[field.value_start..field.value_end])
+                if value == EXPECT_UNSUPPORTED { return EXPECT_UNSUPPORTED }
+                if value == EXPECT_CONTINUE { found = EXPECT_CONTINUE }
+            }
+            offset = field.next
+        }
+        found
+    }
+
+    private record HeaderAdmission {
+        accepted: Bool, fresh: Bool, free: UnsignedWord, found: UnsignedWord, flow: UInt64,
+    }
+
+    private function start_headers(work: &mutable Slice<UInt8>, slot: UnsignedWord, stream: UInt32)
+        -> HeaderAdmission imports R = HttpTwoServerReceive effects { read(work), write(work) }
+        requires slot < 2
+    {
+        let mutable peer = read_peer(&work, slot)
+        let mutable receive = R.ServerReceiveConnection { last_stream: UInt32(peer.serial modulo WINDOW_RADIX),
+            pending: UInt32(peer.serial / WINDOW_RADIX) }
+        let fresh = match R.admit_fields(&mutable receive, stream) {
+            ReceiveFieldFresh => true, ReceiveFieldKnown => false,
+            ReceiveFieldInvalid => { return HeaderAdmission { accepted: false, fresh: false, free: 4, found: 4, flow: 0 } },
+        }
+        peer.serial = UInt64(receive.pending) * WINDOW_RADIX + UInt64(receive.last_stream)
+        set_peer(work, slot, peer)
+        let first = slot * 2
+        let free = if read_exchange(&work, first).stage == EXCHANGE_FREE { first } else {
+            if read_exchange(&work, first + 1).stage == EXCHANGE_FREE { first + 1 } else { 4 }
+        }
+        let admissible = fresh and free < 4 and bitwise_and(peer.tx, TX_DRAIN + TX_PEER_GOAWAY) == 0
+        let found = lookup_exchange(&work, slot, UInt64(stream))
+        HeaderAdmission { accepted: true, fresh: fresh, free: if admissible { free } else { 4 }, found: found, flow: peer.flow }
+    }
+
+    private function decode_header_stream(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        compressed: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> PackedFieldBlock
+        imports D = HpackBlock, F = HttpTwoServerFieldBlock
+        effects { read(work), write(work), read(compressed), write(output) }
+        ensures result.used <= output.len
+    {
+        if slot >= 2 or valid_workspace(&work) == false {
+            return PackedFieldBlock { status: HEADER_BLOCK_COMPRESSION_ERROR, used: 0 }
+        }
+        let table = slot * PEER_BYTES + INPUT_BYTES + OUTPUT_BYTES
+        let mut_codec = read_codec(&work, slot)
+        let mutable decoder = decoder_state(mut_codec)
+        D.begin_block(&mutable decoder)
+        let packed = pack_header_block(&mutable decoder, &mutable work[table..table + TABLE_BYTES], compressed, output)
+        if packed.status != HEADER_BLOCK_COMPRESSION_ERROR { set_codec(work, slot, make_codec(decoder, F.begin())) }
+        packed
+    }
+
+    private function admit_decoded_headers(work: &mutable Slice<UInt8>, slot: UnsignedWord, block: &F.ServerFieldBlock,
+        raw: &Slice<UInt8>, admission: HeaderAdmission, valid: Bool) -> UInt8
+        imports F = HttpTwoServerFieldBlock effects { read(work), write(work), read(block), read(raw) }
+    {
+        if admission.fresh == false {
+            let trailers = valid and request_fields_valid(raw, true, false)
+            return finish_request_trailers(work, slot, admission.found, block, trailers)
+        }
+        if admission.free >= 4 { return http_two_word(work, slot, 3, block.stream, 7) }
+        if valid == false or request_fields_valid(raw, false, true) == false {
+            return http_two_word(work, slot, 3, block.stream, 1)
+        }
+        let at = request_base(admission.free)
+        if at > work.len or REQUEST_BODY_AT > work.len - at { return PEER_RETIRE }
+        match accept_request_fields(&mutable work[at..at + REQUEST_BODY_AT], raw) {
+            Some(fields) => finish_request_head(work, slot, admission.free, block, fields, admission.flow,
+                request_expectation(raw)),
+            None => http_two_word(work, slot, 3, block.stream, 1),
+        }
+    }
+
+    private function http_two_headers(work: &mutable Slice<UInt8>, slot: UnsignedWord, block: &F.ServerFieldBlock,
+        compressed: &Slice<UInt8>) -> UInt8
+        imports F = HttpTwoServerFieldBlock effects { read(work), write(work), read(block), read(compressed) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let admission = start_headers(work, slot, block.stream)
+        if admission.accepted == false { return http_two_end(work, slot, 1, true) }
+        let mutable raw_fields: [UInt8; SERVICE_FIELD_BYTES] = [0; SERVICE_FIELD_BYTES]
+        let packed = decode_header_stream(work, slot, compressed, &mutable raw_fields)
+        if packed.status == HEADER_BLOCK_COMPRESSION_ERROR { return http_two_end(work, slot, 9, true) }
+        let valid = packed.status == HEADER_BLOCK_VALID and block.priority_error == false
+        admit_decoded_headers(work, slot, block, &raw_fields[0..packed.used], admission, valid)
+    }
+
+    private function return_credit(work: &mutable Slice<UInt8>, slot: UnsignedWord, id: UInt32,
+        count: UInt32) -> UInt8 effects { read(work), write(work) }
+    {
+        if count == 0 { PEER_CONTINUE } else { http_two_word(work, slot, 8, id, count) }
+    }
+
+    private function receive_two_data(work: &mutable Slice<UInt8>, slot: UnsignedWord, found: UnsignedWord,
+        head: &H.FrameHeader, payload: &Slice<UInt8>) -> R.ServerDataTurn
+        imports H = HttpTwo, R = HttpTwoServerReceive effects { read(work), write(work), read(head), read(payload) }
+    {
+        if slot >= 2 { return ReceiveBadState }
+        let mutable peer = read_peer(&work, slot)
+        let mutable receive = R.ServerReceiveConnection { last_stream: UInt32(peer.serial modulo WINDOW_RADIX),
+            pending: UInt32(peer.serial / WINDOW_RADIX) }
+        let prior: Option<R.ServerReceiveStream> = if found < 4 {
+            Some(receive_state(read_stream(&work, found)))
+        } else { None }
+        let state = R.data(&mutable receive, prior, head.stream_id, head.payload_length,
+            bitwise_and(head.flags, 8) != 0, bitwise_and(head.flags, 1) != 0, payload)
+        peer.serial = UInt64(receive.pending) * WINDOW_RADIX + UInt64(receive.last_stream)
+        set_peer(work, slot, peer)
+        state
+    }
+
+    private function apply_two_data(work: &mutable Slice<UInt8>, slot: UnsignedWord, found: UnsignedWord,
+        id: UInt32, ended: Bool, data: R.ServerDataContent, payload: &Slice<UInt8>) -> UInt8
+        imports R = HttpTwoServerReceive effects { read(work), write(work), read(payload) }
+    {
+        if slot >= 2 or found >= 4 or valid_workspace(&work) == false
+            or data.start > data.end or UnsignedWord(data.end) > payload.len { return PEER_RETIRE }
+        let at = request_base(found) + REQUEST_BODY_AT
+        let count = UnsignedWord(data.end - data.start)
+        let mutable request = read_exchange(&work, found)
+        if request.stage != EXCHANGE_RECEIVING or request.body > SERVICE_BODY_BYTES
+            or count > SERVICE_BODY_BYTES - request.body { return PEER_RETIRE }
+        if copy_bytes(&mutable work[at..at + SERVICE_BODY_BYTES], request.body, payload,
+            UnsignedWord(data.start), count).ok == false { return PEER_RETIRE }
+        request.body = request.body + count
+        if ended { request.stage = EXCHANGE_READY }
+        set_exchange(work, found, request)
+        let stream = read_stream(&work, found)
+        set_stream(work, found, make_stream(data.stream, send_state(stream), stream.response_head, stream.response_body))
+        if return_credit(work, slot, 0, data.connection_update) == PEER_RETIRE { return PEER_RETIRE }
+        return_credit(work, slot, id, data.stream_update)
+    }
+
+    private function http_two_data(work: &mutable Slice<UInt8>, slot: UnsignedWord, head: &H.FrameHeader,
+        payload: &Slice<UInt8>) -> UInt8
+        imports H = HttpTwo effects { read(work), write(work), read(head), read(payload) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let found = lookup_exchange(&work, slot, UInt64(head.stream_id))
+        match receive_two_data(work, slot, found, head, payload) {
+            ReceiveDataReady(data) => apply_two_data(work, slot, found, head.stream_id,
+                bitwise_and(head.flags, 1) != 0, data, payload),
+            ReceiveDataDiscarded(count) => return_credit(work, slot, 0, count),
+            ReceiveDataReset(reset) => {
+                if return_credit(work, slot, 0, reset.connection_update) == PEER_RETIRE { return PEER_RETIRE }
+                if found < 4 { cancel_exchange(work, found) }
+                http_two_word(work, slot, 3, head.stream_id, UInt32(reset.error))
+            },
+            ReceiveDataError(error) => http_two_end(work, slot, UInt32(error), true),
+            ReceiveBadState => PEER_RETIRE,
+        }
+    }
+
+    private function complete_http_two_block(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        block: &F.ServerFieldBlock) -> UInt8
+        imports F = HttpTwoServerFieldBlock effects { read(work), write(work), read(block) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let at = slot * PEER_BYTES + INPUT_BYTES + OUTPUT_BYTES + TABLE_BYTES
+        let count = block.count
+        if count > BLOCK_BYTES { return PEER_RETIRE }
+        let mutable compressed: [UInt8; BLOCK_BYTES] = [0; BLOCK_BYTES]
+        let copied = copy_bytes(&mutable compressed, 0, &work[at..at + BLOCK_BYTES], 0, count)
+        if copied.ok == false { return PEER_RETIRE }
+        http_two_headers(work, slot, block, &compressed[0..count])
+    }
+
+    private function http_two_peer_goaway(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        payload: &Slice<UInt8>) -> UInt8 imports O = ByteOrder effects { read(work), write(work), read(payload) }
+    {
+        if slot >= 2 or payload.len < 8 or O.read_big_32(&payload[4..8]) != 0 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        peer.tx = bitwise_or(peer.tx, TX_PEER_GOAWAY)
+        set_peer(work, slot, peer)
+        PEER_CONTINUE
+    }
+
+    private function dispatch_http_two_frame(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        head: &H.FrameHeader, payload: &Slice<UInt8>) -> UInt8 imports H = HttpTwo
+        effects { read(work), write(work), read(head), read(payload) }
+    {
+        if head.kind == 0 { return http_two_data(work, slot, head, payload) }
+        if head.kind == 8 { return http_two_window(work, slot, head, payload) }
+        let shape = H.control_shape(head)
+        if shape.stream_valid == false { return http_two_end(work, slot, 1, true) }
+        if shape.length_valid == false { return http_two_end(work, slot, 6, true) }
+        if head.kind == 4 { return http_two_settings(work, slot, head, payload) }
+        if head.kind == 6 and bitwise_and(head.flags, 1) == 0 {
+            return http_two_control(work, slot, 6, 1, 0, payload)
+        }
+        if head.kind == 3 {
+            let peer = read_peer(&work, slot)
+            if head.stream_id > UInt32(peer.serial modulo WINDOW_RADIX) or head.stream_id modulo 2 == 0 {
+                return http_two_end(work, slot, 1, true)
+            }
+            let found = lookup_exchange(&work, slot, UInt64(head.stream_id))
+            if found < 4 { cancel_exchange(work, found) }
+        }
+        if head.kind == 7 { return http_two_peer_goaway(work, slot, payload) }
+        PEER_CONTINUE
+    }
+
+    private record InspectedFragment { status: UInt8, start: UnsignedWord, end: UnsignedWord, priority_error: Bool }
+
+    private function inspect_fragment(head: &H.FrameHeader, payload: &Slice<UInt8>) -> InspectedFragment
+        imports H = HttpTwo, F = HttpTwoHeaderFragment effects { read(head), read(payload) }
+        ensures result.start <= result.end and result.end <= payload.len
+        terminates
+    {
+        let bad = InspectedFragment { status: 2, start: 0, end: 0, priority_error: false }
+        match F.inspect(head.kind, head.flags, head.stream_id, head.payload_length, payload) {
+            HeaderFragmentReady(span) => InspectedFragment { status: 0, start: span.start, end: span.end, priority_error: false },
+            HeaderFragmentStreamProtocolError(span) =>
+            InspectedFragment { status: 0, start: span.start, end: span.end, priority_error: true },
+            HeaderFragmentFrameSizeError => InspectedFragment { status: 1, start: 0, end: 0, priority_error: false },
+            HeaderFragmentConnectionProtocolError => bad,
+            WrongHeaderFragmentKind => bad,
+        }
+    }
+
+    private function header_sequence(pending: UInt32, kind: UInt8, stream: UInt32, complete: Bool)
+        -> Bool imports S = HttpTwoStreamState
+        requires pending <= 2147483647 and stream <= 2147483647
+        terminates
+    {
+        match S.header_sequence(pending, kind, stream, complete) {
+            HeaderSequenceProtocolError => false,
+            HeaderUnrelated => true,
+            HeaderBlockSingle => true,
+            HeaderBlockStarted(_) => true,
+            HeaderBlockContinued(_) => true,
+            HeaderBlockFinished => true,
+        }
+    }
+
+    private function append_http_two_fragment(storage: &mutable Slice<UInt8>, prior: &F.ServerFieldBlock,
+        head: &H.FrameHeader, payload: &Slice<UInt8>, complete: Bool) -> F.ServerFieldStep
+        imports H = HttpTwo, F = HttpTwoServerFieldBlock effects { write(storage), read(prior), read(head), read(payload) }
+    {
+        let part = inspect_fragment(head, payload)
+        if part.status == 1 { return ServerFieldSizeError }
+        if part.status != 0 { return ServerFieldProtocolError }
+        let copied = copy_bytes(storage, prior.count, payload, part.start, part.end - part.start)
+        if copied.ok == false { return ServerFieldLimit }
+        let block = F.ServerFieldBlock { stream: head.stream_id, count: copied.next,
+            end_stream: if head.kind == 1 { bitwise_and(head.flags, 1) != 0 } else { prior.end_stream },
+            priority_error: prior.priority_error or part.priority_error }
+        ServerFieldFragment(F.ServerFieldProgress { block: block, start: part.start, end: part.end, complete: complete })
+    }
+
+    private function offer_http_two_fields(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        prior: &F.ServerFieldBlock, head: &H.FrameHeader, payload: &Slice<UInt8>) -> F.ServerFieldStep
+        imports H = HttpTwo, F = HttpTwoServerFieldBlock effects { read(work), write(work), read(prior), read(head), read(payload) }
+        requires slot < 2 and work.len >= WORK_BYTES
+    {
+        if head.stream_id > 2147483647 or prior.stream > 2147483647 or head.kind == 5 { return ServerFieldProtocolError }
+        if prior.stream == 0 and (prior.count != 0 or prior.end_stream or prior.priority_error) { return ServerFieldProtocolError }
+        let complete = bitwise_and(head.flags, 4) != 0
+        if header_sequence(prior.stream, head.kind, head.stream_id, complete) == false { return ServerFieldProtocolError }
+        if head.kind != 1 and head.kind != 9 { return ServerFieldOther }
+        let at = slot * PEER_BYTES + INPUT_BYTES + OUTPUT_BYTES + TABLE_BYTES
+        append_http_two_fragment(&mutable work[at..at + BLOCK_BYTES], prior, head, payload, complete)
+    }
+
+    private function http_two_frame(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        head: &H.FrameHeader, payload: &Slice<UInt8>) -> UInt8
+        imports H = HttpTwo
+        effects { read(work), write(work), read(head), read(payload) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let codec = read_codec(&work, slot)
+        let prior = field_block(codec)
+        match offer_http_two_fields(work, slot, &prior, head, payload)
+        {
+            ServerFieldProtocolError => { return http_two_end(work, slot, 1, true) },
+            ServerFieldSizeError => { return http_two_end(work, slot, 6, true) },
+            ServerFieldLimit => { return http_two_end(work, slot, 11, true) },
+            ServerFieldFragment(fragment) => {
+                set_codec(work, slot, make_codec(decoder_state(codec), fragment.block))
+                if fragment.complete {
+                    let block = fragment.block
+                    return complete_http_two_block(work, slot, &block)
+                }
+                return PEER_CONTINUE
+            },
+            ServerFieldOther => {},
+        }
+        dispatch_http_two_frame(work, slot, head, payload)
+    }
+
+    private function http_two_input(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        imports H = HttpTwo, P = HttpTwoPreface, B = Bytes effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        if peer.input > INPUT_BYTES { return PEER_RETIRE }
+        let base = slot * PEER_BYTES
+        let mutable frame: [UInt8; INPUT_BYTES] = [0; INPUT_BYTES]
+        if peer.wire == WIRE_PREFACE {
+            let span = match P.read(&work[base..base + peer.input], false, 16384) {
+                PeerPrefaceReady(found) => found,
+                PeerPrefacePending => { return PEER_CONTINUE },
+                BadConnectionPreface => { return PEER_RETIRE },
+                PrefaceFrameSizeError => { return http_two_end(work, slot, 6, true) },
+            }
+            if span.end > peer.input or span.end < 33 or copy_bytes(&mutable frame, 0,
+                &work[base..base + peer.input], 0, span.end).ok == false { return PEER_RETIRE }
+            let header = H.read_header(&frame[24..33])
+            peer.wire = WIRE_HTTP2
+            set_peer(work, slot, peer)
+            if consume_input(work, slot, span.end) == false { return PEER_RETIRE }
+            return http_two_settings(work, slot, &header, &frame[33..span.end])
+        }
+        let span = match H.inspect_frame(&work[base..base + peer.input], 16384) {
+            NeedFrameHeader => { return PEER_CONTINUE },
+            NeedFramePayload(_) => { return PEER_CONTINUE },
+            FrameLimit(_) => { return http_two_end(work, slot, 6, true) },
+            FrameReady(found) => found,
+        }
+        if span.payload_end < 9 or span.payload_end > peer.input or copy_bytes(&mutable frame, 0,
+            &work[base..base + peer.input], 0, span.payload_end).ok == false
+            or consume_input(work, slot, span.payload_end) == false { return PEER_RETIRE }
+        let header = span.header
+        http_two_frame(work, slot, &header, &frame[9..span.payload_end])
+    }
+
+    private function append_http_one_field(output: &mutable Slice<UInt8>, at: UnsignedWord,
+        name: &Slice<UInt8>, value: &Slice<UInt8>) -> UnsignedWord
+        imports B = Bytes effects { write(output), read(name), read(value) }
+    {
+        if at > output.len or name.len > output.len - at or output.len - at - name.len < 4
+            or value.len > output.len - at - name.len - 4 { return 0 }
+        let middle = at + name.len
+        if lower_name(name, &mutable output[at..middle]) == false { return 0 }
+        output[middle] = ':'
+        output[middle + 1] = ' '
+        let copied = copy_bytes(output, middle + 2, value, 0, value.len)
+        if copied.ok == false or copied.next > output.len or output.len - copied.next < 2 { return 0 }
+        output[copied.next] = '\r'
+        output[copied.next + 1] = '\n'
+        copied.next + 2
+    }
+
+    private function append_http_two_field(output: &mutable Slice<UInt8>, at: UnsignedWord,
+        name: &Slice<UInt8>, value: &Slice<UInt8>) -> UnsignedWord
+        imports E = HpackEncode effects { write(output), read(name), read(value) }
+    {
+        if at > output.len or name.len > SERVICE_FIELD_BYTES { return 0 }
+        let mutable lower: [UInt8; SERVICE_FIELD_BYTES] = [0; SERVICE_FIELD_BYTES]
+        if lower_name(name, &mutable lower) == false { return 0 }
+        let count = E.write_field(&mutable output[at..output.len], &lower[0..name.len], value)
+        if count == 0 or count > output.len - at { 0 } else { at + count }
+    }
+
+    private function http_two_reply_start(output: &mutable Slice<UInt8>, status: UInt16,
+        length: UnsignedWord) -> UnsignedWord imports E = HpackEncode, N = Numbers
+        effects { write(output) }
+        ensures result <= output.len
+    {
+        let mutable decimal: [UInt8; 20] = [0; 20]
+        let digits = N.format_decimal(UInt64(status), &mutable decimal)
+        if digits != 3 { return 0 }
+        let prefix = E.write_field(output, &":status", &decimal[0..3])
+        if prefix == 0 or prefix > output.len { return 0 }
+        if status == 204 or status == 304 { return prefix }
+        let size = N.format_decimal(UInt64(length), &mutable decimal)
+        if size == 0 or size > 20 { return 0 }
+        let count = E.write_field(&mutable output[prefix..output.len], &"content-length", &decimal[0..UnsignedWord(size)])
+        if count == 0 or count > output.len - prefix { 0 } else { prefix + count }
+    }
+
+    private function http_one_reply_start(output: &mutable Slice<UInt8>, status: UInt16,
+        length: UnsignedWord, flags: UInt8) -> UnsignedWord imports H = Http
+        effects { write(output) }
+        ensures result <= output.len
+    {
+        let minor: UInt8 = if bitwise_and(flags, HTTP10) != 0 { 0 } else { 1 }
+        let keep = bitwise_and(flags, KEEP_ALIVE) != 0
+        let framing: H.HttpResponseFraming = if status == 204 or status == 304 { ResponseNoBody } else { ResponseFixedLength }
+        let head = H.response_head(minor, status, framing, length, keep)
+        let written = H.write_response_head(output, &head, &"")
+        if written <= 2 or written > output.len { 0 } else { written - 2 }
+    }
+
+    private function select_reply(work: &Slice<UInt8>, token: ExchangeId) -> UnsignedWord
+        effects { read(work) }
+        ensures result <= 4
+    {
+        if token.peer >= 2 or valid_workspace(&work) == false { return 4 }
+        let slot = UnsignedWord(token.peer)
+        let peer = read_peer(&work, slot)
+        if peer.generation == 0 or peer.generation != token.generation or bitwise_and(peer.tx, TX_RETIRED) != 0 { return 4 }
+        let index = lookup_exchange(&work, slot, token.request)
+        if index >= 4 or read_exchange(&work, index).stage != EXCHANGE_DELIVERED { return 4 }
+        index
+    }
+
+    private function append_reply_field(output: &mutable Slice<UInt8>, at: UnsignedWord, h2: Bool,
+        field: ServiceField, bytes: &Slice<UInt8>) -> UnsignedWord
+        effects { write(output), read(bytes) }
+        ensures result <= output.len
+    {
+        if field.name_start >= field.name_end or field.name_end > bytes.len
+            or field.value_start > field.value_end or field.value_end > bytes.len { return 0 }
+        if valid_field(&bytes[field.name_start..field.name_end], &bytes[field.value_start..field.value_end]) == false { return 0 }
+        let written = if h2 {
+            append_http_two_field(output, at, &bytes[field.name_start..field.name_end], &bytes[field.value_start..field.value_end])
+        } else {
+            append_http_one_field(output, at, &bytes[field.name_start..field.name_end], &bytes[field.value_start..field.value_end])
+        }
+        if written <= output.len { written } else { 0 }
+    }
+
+    private function no_response_content(status: UInt16) -> Bool {
+        status == 204 or status == 205 or status == 304
+    }
+
+    private function stage_reply(work: &mutable Slice<UInt8>, index: UnsignedWord, flags: UInt8,
+        head: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+        effects { read(work), write(work), read(head), read(body) }
+    {
+        if index >= 4 or valid_workspace(&work) == false { return ServiceUnknownExchange }
+        let at = request_base(index)
+        if head.len > RESPONSE_HEAD_BYTES or body.len > SERVICE_BODY_BYTES { return ServiceReplyTooLarge }
+        let written_head = copy_bytes(&mutable work[at + RESPONSE_HEAD_AT..at + RESPONSE_BODY_AT], 0, head, 0, head.len)
+        let written_body = copy_bytes(&mutable work[at + RESPONSE_BODY_AT..at + EXCHANGE_BYTES], 0, body, 0, body.len)
+        if written_head.ok == false or written_body.ok == false { return ServiceReplyTooLarge }
+        let mutable stream = read_stream(&work, index)
+        stream.response_head = written_head.next
+        stream.response_body = written_body.next
+        set_stream(work, index, stream)
+        let mutable request = read_exchange(&work, index)
+        request.flags = flags
+        request.stage = EXCHANGE_REPLY
+        set_exchange(work, index, request)
+        ServiceAccepted
+    }
+
+    function respond(work: &mutable Slice<UInt8>, exchange: ExchangeId, status: UInt16,
+        fields: &Slice<ServiceField>, field_bytes: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+    {
+        let index = select_reply(&work, exchange)
+        if index >= 4 { return ServiceUnknownExchange }
+        let no_content = no_response_content(status)
+        if status < 200 or status > 599 or (no_content and body.len != 0) { return ServiceInvalidReply }
+        if body.len > SERVICE_BODY_BYTES or fields.len > 128 or field_bytes.len > SERVICE_FIELD_BYTES {
+            return ServiceReplyTooLarge
+        }
+        let peer = read_peer(&work, index / 2)
+        let request = read_exchange(&work, index)
+        let mutable flags = request.flags
+        if no_content { flags = bitwise_or(flags, SUPPRESS_BODY) }
+        if bitwise_and(peer.tx, TX_DRAIN) != 0 { flags = bitwise_and(flags, 253) }
+        let h2 = peer.wire == WIRE_HTTP2
+        let mutable encoded: [UInt8; RESPONSE_HEAD_BYTES] = [0; RESPONSE_HEAD_BYTES]
+        let budget = if h2 { RESPONSE_HEAD_BYTES } else { RESPONSE_HEAD_BYTES - 2 }
+        let mutable head_bytes = if h2 {
+            http_two_reply_start(&mutable encoded[0..budget], status, body.len)
+        } else {
+            http_one_reply_start(&mutable encoded[0..budget], status, body.len, flags)
+        }
+        if head_bytes == 0 or head_bytes > budget { return ServiceReplyTooLarge }
+        let mutable field_index: UnsignedWord = 0
+        while field_index < fields.len invariant field_index <= fields.len and head_bytes <= budget {
+            let field = fields[field_index]
+            let count = append_reply_field(&mutable encoded[0..budget], head_bytes, h2, field, field_bytes)
+            if count == 0 or count > budget { return ServiceInvalidReply }
+            head_bytes = count
+            field_index = field_index + 1
+        }
+        if h2 == false {
+            if head_bytes > RESPONSE_HEAD_BYTES - 2 { return ServiceReplyTooLarge }
+            encoded[head_bytes] = '\r'
+            encoded[head_bytes + 1] = '\n'
+            head_bytes = head_bytes + 2
+        }
+        if head_bytes > RESPONSE_HEAD_BYTES { return ServiceReplyTooLarge }
+        let content = if bitwise_and(flags, SUPPRESS_BODY) == 0 { body.len } else { 0 }
+        stage_reply(work, index, flags, &encoded[0..head_bytes], &body[0..content])
+    }
+
+    private function schedule_one(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        imports B = Bytes effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        let index = slot * 2
+        let request = read_exchange(&work, index)
+        if peer.output != 0 or request.stage != EXCHANGE_REPLY { return PEER_CONTINUE }
+        let stream = read_stream(&work, index)
+        if stream.response_head == 0 or stream.response_head > RESPONSE_HEAD_BYTES
+            or stream.response_body > SERVICE_BODY_BYTES or stream.response_head + stream.response_body > OUTPUT_BYTES {
+            return PEER_RETIRE
+        }
+        let at = request_base(index)
+        let mut_out = slot * PEER_BYTES + INPUT_BYTES
+        let mutable copy: [UInt8; SERVICE_BODY_BYTES] = [0; SERVICE_BODY_BYTES]
+        if copy_bytes(&mutable copy, 0, &work[at + RESPONSE_HEAD_AT..at + RESPONSE_BODY_AT],
+            0, stream.response_head).ok == false
+            or copy_bytes(&mutable work[mut_out..mut_out + OUTPUT_BYTES], 0, &copy[0..stream.response_head],
+                0, stream.response_head).ok == false
+            or copy_bytes(&mutable copy, 0, &work[at + RESPONSE_BODY_AT..at + EXCHANGE_BYTES],
+                0, stream.response_body).ok == false
+            or copy_bytes(&mutable work[mut_out..mut_out + OUTPUT_BYTES], stream.response_head,
+                &copy[0..stream.response_body], 0, stream.response_body).ok == false { return PEER_RETIRE }
+        peer.output = stream.response_head + stream.response_body
+        peer.tx = bitwise_or(peer.tx, 1)
+        if bitwise_and(request.flags, KEEP_ALIVE) == 0 or bitwise_and(peer.tx, TX_DRAIN) != 0 {
+            mark_close(&mutable peer)
+        }
+        set_peer(work, slot, peer)
+        PEER_CONTINUE
+    }
+
+    private function offer_http_two(work: &mutable Slice<UInt8>, slot: UnsignedWord, index: UnsignedWord)
+        -> UInt8 imports S = HttpTwoServerSend effects { read(work), write(work) }
+    {
+        if slot >= 2 or index >= 4 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let request = read_exchange(&work, index)
+        if request.stage != EXCHANGE_REPLY { return PEER_CONTINUE }
+        if request.id == 0 or request.id > 2147483647 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        if peer.output != 0 { return PEER_CONTINUE }
+        let stream = read_stream(&work, index)
+        if stream.response_head > RESPONSE_HEAD_BYTES or stream.response_body > SERVICE_BODY_BYTES { return PEER_RETIRE }
+        let source = S.ServerSendSource { fields: stream.response_head, body: stream.response_body,
+            suppress_body: bitwise_and(request.flags, SUPPRESS_BODY) != 0 }
+        let previous = send_state(stream)
+        let proposed = S.offer(&previous, &source, UInt32(peer.flow modulo WINDOW_RADIX), 16384, true)
+        match proposed {
+            SendWaitRequest => PEER_RETIRE,
+            SendWaitCredit => PEER_CONTINUE,
+            SendFinished => PEER_RETIRE,
+            SendInvalid => PEER_RETIRE,
+            SendFrame(frame) => stage_http_two_frame(work, slot, index, UInt32(request.id), frame),
+        }
+    }
+
+    private function stage_http_two_frame(work: &mutable Slice<UInt8>, slot: UnsignedWord, index: UnsignedWord,
+        id: UInt32, frame: S.ServerSendFrame) -> UInt8
+        imports S = HttpTwoServerSend, H = HttpTwo effects { read(work), write(work) }
+    {
+        if slot >= 2 or index >= 4 or valid_workspace(&work) == false { return PEER_RETIRE }
+        if frame.end <= frame.start or frame.end - frame.start > 16384 { return PEER_RETIRE }
+        let maximum = if frame.data { SERVICE_BODY_BYTES } else { RESPONSE_HEAD_BYTES }
+        if frame.end > maximum { return PEER_RETIRE }
+        let count = frame.end - frame.start
+        let at = request_base(index) + (if frame.data { RESPONSE_BODY_AT } else { RESPONSE_HEAD_AT })
+        let out = slot * PEER_BYTES + INPUT_BYTES
+        let kind: UInt8 = if frame.data { 0 } else { 1 }
+        let base_flags: UInt8 = if frame.data { 0 } else { 4 }
+        let flags = if frame.end_stream { base_flags + 1 } else { base_flags }
+        let header = H.FrameHeader { payload_length: UInt32(count), kind: kind, flags: flags, stream_id: id }
+        let mutable copy: [UInt8; 16384] = [0; 16384]
+        if H.write_header(&mutable work[out..out + 9], &header) == false
+            or copy_bytes(&mutable copy, 0, &work[at + frame.start..at + frame.end], 0, count).ok == false
+            or copy_bytes(&mutable work[out + 9..out + OUTPUT_BYTES],
+                0, &copy[0..count], 0, count).ok == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        peer.output = 9 + count
+        peer.sent = 0
+        if index modulo 2 == 0 {
+            peer.tx = bitwise_or(peer.tx, TX_ODD_FIRST + 1)
+        } else {
+            peer.tx = bitwise_or(bitwise_and(peer.tx, 223), 2)
+        }
+        set_peer(work, slot, peer)
+        PEER_CONTINUE
+    }
+
+    private function schedule_two(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let first = slot * 2
+        let order = if bitwise_and(read_peer(&work, slot).tx, TX_ODD_FIRST) != 0 { first + 1 } else { first }
+        if offer_http_two(work, slot, order) == PEER_RETIRE { return PEER_RETIRE }
+        if read_peer(&work, slot).output != 0 { return PEER_CONTINUE }
+        offer_http_two(work, slot, first + first + 1 - order)
+    }
+
+    private function commit_http_two(work: &mutable Slice<UInt8>, index: UnsignedWord,
+        header: H.FrameHeader, accepted: UnsignedWord, credit: UInt32) -> Option<UInt32>
+        imports H = HttpTwo, S = HttpTwoServerSend effects { read(work), write(work) }
+    {
+        if index >= 4 { return None }
+        let exchange = read_exchange(&work, index)
+        if exchange.id != UInt64(header.stream_id) or (header.kind != 0 and header.kind != 1) { return None }
+        let stream = read_stream(&work, index)
+        let start = if header.kind == 0 { stream.send_count } else { 0 }
+        if start > SERVICE_BODY_BYTES or UnsignedWord(header.payload_length) > SERVICE_BODY_BYTES { return None }
+        let frame = S.ServerSendFrame { data: header.kind == 0, end_stream: bitwise_and(header.flags, 1) != 0,
+            start: start, end: start + UnsignedWord(header.payload_length) }
+        let previous = send_state(stream)
+        match S.commit(&previous, credit, &frame, accepted) {
+            SendCommitted(next) => {
+                set_stream(work, index, make_stream(receive_state(stream), next.stream, stream.response_head, stream.response_body))
+                if frame.end_stream { set_exchange(work, index, fresh_exchange()) }
+                Some(next.connection)
+            },
+            SendCommitRejected => None,
+        }
+    }
+
+    private function finish_http_two_output(work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        peer: Peer, tag: UInt8) -> Option<UInt32>
+        imports H = HttpTwo effects { read(work), write(work) }
+    {
+        if slot >= 2 or tag == 0 or tag > 2 or peer.output < 9 or peer.output > OUTPUT_BYTES
+            or valid_workspace(&work) == false { return None }
+        let index = slot * 2 + UnsignedWord(tag - 1)
+        let at = slot * PEER_BYTES + INPUT_BYTES
+        let head = H.read_header(&work[at..at + 9])
+        if UnsignedWord(head.payload_length) != peer.output - 9 { return None }
+        commit_http_two(work, index, head, peer.sent, UInt32(peer.flow modulo WINDOW_RADIX))
+    }
+
+    private function finish_output(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        let tag = bitwise_and(peer.tx, 3)
+        if tag != 0 and peer.wire == WIRE_HTTP1 {
+            set_exchange(work, slot * 2, fresh_exchange())
+        } else if tag != 0 and peer.wire == WIRE_HTTP2 {
+            match finish_http_two_output(work, slot, peer, tag) {
+                Some(remaining) => { peer.flow = peer.flow / WINDOW_RADIX * WINDOW_RADIX + UInt64(remaining) },
+                None => { return PEER_RETIRE },
+            }
+        }
+        let close = bitwise_and(peer.tx, TX_CLOSING) != 0
+        peer.tx = bitwise_and(peer.tx, 244)
+        peer.output = 0
+        peer.sent = 0
+        set_peer(work, slot, peer)
+        if close { PEER_RETIRE } else { PEER_CONTINUE }
+    }
+
+    private function send_ready(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        now: UInt64) -> UInt8 imports T = TlsReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        if peer.output == 0 { return PEER_CONTINUE }
+        if peer.output > OUTPUT_BYTES or peer.sent >= peer.output { return PEER_RETIRE }
+        let at = slot * PEER_BYTES + INPUT_BYTES
+        match T.send(&mutable server.reactor, UInt8(slot), peer.generation,
+            &work[at + peer.sent..at + peer.output], now)
+        {
+            TlsProgress(count) => {
+                if count == 0 or count > peer.output - peer.sent { return PEER_RETIRE }
+                peer.sent = peer.sent + count
+                peer.tx = bitwise_and(peer.tx, 247)
+                set_peer(work, slot, peer)
+                if peer.sent == peer.output { finish_output(work, slot) } else { PEER_CONTINUE }
+            },
+            TlsWouldBlock(_) => {
+                peer.tx = bitwise_or(peer.tx, TX_BLOCKED)
+                set_peer(work, slot, peer)
+                PEER_CONTINUE
+            },
+            TlsIdle => PEER_RETIRE,
+            TlsTransferTimedOut => PEER_RETIRE,
+            TlsClosed => PEER_RETIRE,
+            TlsTruncated => PEER_RETIRE,
+            TlsTransferIo => PEER_RETIRE,
+        }
+    }
+
+    private function peer_active(peer: &Peer) -> Bool effects { read(peer) } {
+        peer.generation != 0 and bitwise_and(peer.tx, TX_RETIRED) == 0
+    }
+
+    private function retire(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord) -> ()
+        imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 { return }
+        let mutable peer = read_peer(&work, slot)
+        if peer_active(&peer) == false { return }
+        T.retire(&mutable server.reactor, UInt8(slot), peer.generation);
+        peer.tx = bitwise_or(bitwise_and(peer.tx, TX_DRAIN), TX_RETIRED)
+        peer.input = 0
+        peer.output = 0
+        peer.sent = 0
+        set_peer(work, slot, peer)
+        cancel_exchange(work, slot * 2)
+        cancel_exchange(work, slot * 2 + 1)
+        reclaim_peer(work, slot)
+    }
+
+    private function reclaim_peer(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> ()
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 { return }
+        let mutable peer = read_peer(&work, slot)
+        if bitwise_and(peer.tx, TX_RETIRED) != 0 and read_exchange(&work, slot * 2).stage == EXCHANGE_FREE
+            and read_exchange(&work, slot * 2 + 1).stage == EXCHANGE_FREE
+        {
+            peer.generation = 0
+            set_peer(work, slot, peer)
+        }
+    }
+
+    private function handshake_ready(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        now: UInt64) -> UInt8 imports T = TlsReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        match T.advance(&mutable server.reactor, UInt8(slot), peer.generation, now) {
+            TlsPending(_) => PEER_CONTINUE,
+            TlsAuthenticated => {
+                match T.negotiated_protocol(&server.reactor, UInt8(slot), peer.generation) {
+                    Some(alpn) => {
+                        if alpn == TlsHttpTwo {
+                            peer.wire = WIRE_PREFACE
+                            set_peer(work, slot, peer)
+                            // Advertise two application exchanges and an 8 KiB header list.
+                            return http_two_control(work, slot, 4, 0, 0,
+                                &[0, 3, 0, 0, 0, 2, 0, 6, 0, 0, 32, 0])
+                        }
+                        if alpn != TlsHttpOne and alpn != TlsNoAlpn { return PEER_RETIRE }
+                        peer.wire = WIRE_HTTP1
+                        set_peer(work, slot, peer)
+                        PEER_CONTINUE
+                    },
+                    None => PEER_RETIRE,
+                }
+            },
+            TlsVersionRejected => PEER_RETIRE,
+            TlsIdentityRejected => PEER_RETIRE,
+            TlsTrustRejected => PEER_RETIRE,
+            TlsAlpnRejected => PEER_RETIRE,
+            TlsInvalidConfiguration => PEER_RETIRE,
+            TlsHandshakeFailed => PEER_RETIRE,
+            TlsHandshakeTimedOut => PEER_RETIRE,
+            TlsHandshakeClosed => PEER_RETIRE,
+        }
+    }
+
+    private function receive_ready(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        now: UInt64) -> UInt8 imports T = TlsReactor
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 or valid_workspace(&work) == false { return PEER_RETIRE }
+        let mutable peer = read_peer(&work, slot)
+        if peer.input > INPUT_BYTES { return PEER_RETIRE }
+        if peer.input == INPUT_BYTES { return PEER_CONTINUE }
+        let at = slot * PEER_BYTES
+        match T.receive(&mutable server.reactor, UInt8(slot), peer.generation,
+            &mutable work[at + peer.input..at + INPUT_BYTES], now)
+        {
+            TlsProgress(count) => {
+                if count == 0 or count > INPUT_BYTES - peer.input { return PEER_RETIRE }
+                peer.input = peer.input + count
+                set_peer(work, slot, peer)
+                PEER_CONTINUE
+            },
+            TlsWouldBlock(_) => PEER_CONTINUE,
+            TlsIdle => PEER_RETIRE,
+            TlsTransferTimedOut => PEER_RETIRE,
+            TlsClosed => PEER_RETIRE,
+            TlsTruncated => PEER_RETIRE,
+            TlsTransferIo => PEER_RETIRE,
+        }
+    }
+
+    private function drive_buffered(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8
+        effects { read(work), write(work) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let mutable remaining: UInt8 = 16
+        while remaining > 0 invariant remaining <= 16 {
+            let prior = read_peer(&work, slot)
+            if prior.output != 0 { return PEER_CONTINUE }
+            let progress = if prior.wire == WIRE_HTTP1 { http_one_input(work, slot) } else { http_two_input(work, slot) }
+            if progress == PEER_RETIRE { return PEER_RETIRE }
+            let peer = read_peer(&work, slot)
+            if peer.input >= prior.input { return PEER_CONTINUE }
+            remaining = remaining - 1
+        }
+        PEER_CONTINUE
+    }
+
+    private function drive_peer(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        now: UInt64) -> UInt8 effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 { return PEER_RETIRE }
+        let mut_peer = read_peer(&work, slot)
+        if peer_active(&mut_peer) == false { return PEER_CONTINUE }
+        if now >= UInt64(read_word(&work, DEADLINES_AT + slot * 8)) { return PEER_RETIRE }
+        if mut_peer.wire == WIRE_HANDSHAKE {
+            if bitwise_and(mut_peer.tx, TX_DRAIN) != 0 { return PEER_RETIRE }
+            return PEER_CONTINUE
+        }
+        if mut_peer.output != 0 {
+            if bitwise_and(mut_peer.tx, TX_BLOCKED) != 0 { return PEER_CONTINUE }
+            if send_ready(server, work, slot, now) == PEER_RETIRE { return PEER_RETIRE }
+            if read_peer(&work, slot).output != 0 { return PEER_CONTINUE }
+        }
+        if drive_buffered(work, slot) == PEER_RETIRE { return PEER_RETIRE }
+        let peer = read_peer(&work, slot)
+        if peer.output != 0 { return PEER_CONTINUE }
+        if peer.wire == WIRE_HTTP1 { return schedule_one(work, slot) }
+        if bitwise_and(peer.tx, TX_DRAIN + TX_PEER_GOAWAY) != 0 and read_exchange(&work, slot * 2).stage == EXCHANGE_FREE
+            and read_exchange(&work, slot * 2 + 1).stage == EXCHANGE_FREE {
+            return http_two_end(work, slot, 0, true)
+        }
+        if peer.wire == WIRE_HTTP2 { schedule_two(work, slot) } else { PEER_CONTINUE }
+    }
+
+    private function emit_exchange(work: &mutable Slice<UInt8>, index: UnsignedWord, output: &mutable Slice<UInt8>)
+        -> ServiceEvent imports B = Bytes effects { read(work), write(work), write(output) }
+    {
+        if index >= 4 or valid_workspace(&work) == false { return ServiceFailed }
+        let slot = index / 2
+        let peer = read_peer(&work, slot)
+        let mutable request = read_exchange(&work, index)
+        if peer.generation == 0 or request.id == 0 { return ServiceWaiting }
+        let token = ExchangeId { peer: UInt8(slot), generation: peer.generation, request: request.id }
+        if request.stage == EXCHANGE_CANCELLED {
+            set_exchange(work, index, fresh_exchange())
+            reclaim_peer(work, slot)
+            return ServiceCancelled(token)
+        }
+        if request.stage != EXCHANGE_READY { return ServiceWaiting }
+        if request.method > METHOD_BYTES or request.target > TARGET_BYTES or request.authority > AUTHORITY_BYTES
+            or request.fields > SERVICE_FIELD_BYTES or request.body > SERVICE_BODY_BYTES { return ServiceFailed }
+        let target_end = request.method + request.target
+        let authority_end = target_end + request.authority
+        let fields_end = authority_end + request.fields
+        let body_end = fields_end + request.body
+        if body_end > output.len { return ServiceStorageShort(body_end) }
+        let at = request_base(index)
+        if copy_bytes(output, 0, &work[at..at + METHOD_BYTES], 0, request.method).ok == false
+            or copy_bytes(output, request.method, &work[at + METHOD_BYTES..at + METHOD_BYTES + TARGET_BYTES],
+                0, request.target).ok == false
+            or copy_bytes(output, target_end, &work[at + METHOD_BYTES + TARGET_BYTES..at + REQUEST_FIELDS_AT],
+                0, request.authority).ok == false
+            or copy_bytes(output, authority_end, &work[at + REQUEST_FIELDS_AT..at + REQUEST_BODY_AT],
+                0, request.fields).ok == false
+            or copy_bytes(output, fields_end, &work[at + REQUEST_BODY_AT..at + RESPONSE_HEAD_AT],
+                0, request.body).ok == false { return ServiceFailed }
+        request.stage = EXCHANGE_DELIVERED
+        set_exchange(work, index, request)
+        let protocol = if peer.wire == WIRE_HTTP2 { ServiceHttp2 } else {
+            if bitwise_and(request.flags, HTTP10) != 0 { ServiceHttp10 } else { ServiceHttp11 }
+        }
+        let method = method_kind(&work[at..at + request.method])
+        ServiceRequestReady(ServiceRequest { exchange: token, protocol: protocol, method: method,
+            target_start: request.method, target_end: target_end, authority_end: authority_end,
+            fields_end: fields_end, body_end: body_end })
+    }
+
+    private function emit(work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>) -> ServiceEvent
+        effects { read(work), write(work), write(output) }
+    {
+        let mutable index: UnsignedWord = 0
+        while index < 4 invariant index <= 4 {
+            let event = emit_exchange(work, index, output)
+            match event {
+                ServiceWaiting => {},
+                ServiceRequestReady(_) => { return event },
+                ServiceCancelled(_) => { return event },
+                ServiceStorageShort(_) => { return event },
+                ServiceDrained => { return event },
+                ServiceFailed => { return event },
+            }
+            index = index + 1
+        }
+        ServiceWaiting
+    }
+
+    private function network_turn(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        batch: T.TlsBatch, now: UInt64) -> ()
+        imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 { return }
+        let peer = read_peer(&work, slot)
+        if peer_active(&peer) == false or T.ready(&mutable server.reactor, batch, UInt8(slot), now) == false { return }
+        let result = if peer.wire == WIRE_HANDSHAKE { handshake_ready(server, work, slot, now) } else {
+            if peer.output != 0 { send_ready(server, work, slot, now) } else { receive_ready(server, work, slot, now) }
+        }
+        if result == PEER_RETIRE { retire(server, work, slot) }
+    }
+
+    private function accept_peer(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
+        now: UInt64, lifetime: UInt64) -> ()
+        imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if slot >= 2 or lifetime == 0 { return }
+        let deadline = if lifetime <= 18446744073709551615 - now { now + lifetime } else { 18446744073709551615 }
+        let generation = T.accept(&mutable server.reactor, UInt8(slot), deadline)
+        if generation != 0 {
+            reset_peer(work, slot, generation)
+            write_word(work, DEADLINES_AT + slot * 8, UnsignedWord(deadline))
+        }
+    }
+
+    private function poll_next(server: &mutable Server, work: &mutable Slice<UInt8>, at: UInt64,
+        deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent
+        imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        let first = read_peer(&work, 0)
+        let second = read_peer(&work, 1)
+        let draining = bitwise_and(first.tx, TX_DRAIN) != 0
+        if draining and first.generation == 0 and second.generation == 0 { return ServiceDrained }
+        if at >= deadline { return ServiceWaiting }
+        let space = first.generation == 0 or second.generation == 0
+        let immediate = (first.output != 0 and bitwise_and(first.tx, TX_BLOCKED) == 0)
+            or (second.output != 0 and bitwise_and(second.tx, TX_BLOCKED) == 0)
+        let until = if immediate { at } else { deadline }
+        let batch = T.wait(&mutable server.reactor, at, until, draining == false and space)
+        if batch.status == 2 or batch.status >= 4 { return ServiceFailed }
+        let resumed = match clock() { Some(now) => now, None => { return ServiceFailed } }
+        if batch.listener_ready and draining == false {
+            if first.generation == 0 { accept_peer(server, work, 0, resumed, peer_lifetime) }
+            else if second.generation == 0 { accept_peer(server, work, 1, resumed, peer_lifetime) }
+        }
+        network_turn(server, work, 0, batch, resumed)
+        network_turn(server, work, 1, batch, resumed)
+        ServiceWaiting
+    }
+
+    private function drive_next(server: &mutable Server, work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>,
+        deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent imports T = TlsReactor
+        effects { host_io, read(server), write(server), read(work), write(work), write(output) }
+    {
+        if valid_workspace(&work) == false or peer_lifetime == 0 or T.local_port(&server.reactor) == 0 {
+            return ServiceFailed
+        }
+        let at = match clock() { Some(now) => now, None => { return ServiceFailed } }
+        if drive_peer(server, work, 0, at) == PEER_RETIRE { retire(server, work, 0) }
+        if drive_peer(server, work, 1, at) == PEER_RETIRE { retire(server, work, 1) }
+        let event = emit(work, output)
+        match event {
+            ServiceWaiting => poll_next(server, work, at, deadline, peer_lifetime),
+            ServiceRequestReady(_) => event,
+            ServiceCancelled(_) => event,
+            ServiceStorageShort(_) => event,
+            ServiceDrained => event,
+            ServiceFailed => event,
+        }
+    }
+
+    function next(server: &mutable Server, work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>,
+        deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent
+    {
+        let event = drive_next(server, work, output, deadline, peer_lifetime)
+        match event {
+            ServiceRequestReady(request) => {
+                if request.exchange.peer >= 2 or request.exchange.generation == 0 or request.exchange.request == 0
+                    or request.target_start > request.target_end or request.target_end > request.authority_end
+                    or request.authority_end > request.fields_end or request.fields_end > request.body_end
+                    or request.body_end > output.len { ServiceFailed } else { ServiceRequestReady(request) }
+            },
+            ServiceStorageShort(required) => {
+                if required <= output.len or required > HTTP_SERVICE_REQUEST_BYTES { ServiceFailed }
+                else { ServiceStorageShort(required) }
+            },
+            ServiceCancelled(exchange) => ServiceCancelled(exchange),
+            ServiceWaiting => ServiceWaiting,
+            ServiceDrained => ServiceDrained,
+            ServiceFailed => ServiceFailed,
+        }
+    }
+}

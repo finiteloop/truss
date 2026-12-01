@@ -1,7 +1,7 @@
 truss-proof-v1
 
 claim operation InlineHttpTest.read_request {
-  subject 1d8921d25909538ec2d2569a3ddc9f6ead2171ad54ef1c3a33f447366be8bdfd
+  subject 4790f9d913978acd93a6efa47311eb6c83a605437da74a0363ead6ee9c3b2284
   root 2b2de05afce6a8121c3a5e24552bfb9498911490b2785a680ca0ed2b8bd0f9c1
   root dbd3c6e1bc5f539be186879e0d51bc3c55b888e39217a24d1b01717ad4adb294
   root f2cab172d2a87746308ebc8142cbd5eb5853d78f8e94e05bdc9aaac6d648136d
@@ -21,7 +21,7 @@ claim operation InlineHttpTest.read_request {
 }
 
 claim operation InlineHttpTest.write_response {
-  subject d8a75b932a9eb53821e2d5281d5491ac8843486ef3548def5f2f466ab89c7148
+  subject bebd158df9cbd5aa67327bf3b8a11ff4a6c820782f87a166675ddb10b011bd1b
   root 39cb3b753928a073f67b6bd1f0ef9eabe2425e582244273936e82ca75f06a95d
   root 63538351061ff5ebc4f259d58977bf189edd7155b01026ef87b99f0dc011c28b
   root 74e27ec08168220cf03874542bd34033fbf144a456993f330391ca29380847e6
@@ -31,7 +31,7 @@ claim operation InlineHttpTest.write_response {
 }
 
 claim support InlineHttpTest.copy_response {
-  subject 6efb583d4947c305aefbbfb2db7a5b183dddca312dad8e065754b347c5df59a4
+  subject f2e7f63ee8d58a2d7611c32deb44b804f00802a2ddbf43cd9f67689ada1316b6
   root 3a66f4d81231c27564d9d7c87d27b13ac8916ebf8c475d4ea90fba43f6267be3
   root 48eefeb81677dad8cba9c2ef8cf7ae6d90c65b96f2cfcdb7d757afc64c22eaf5
   root 5cb4395cd58e72b37221fa8f06e2446547293b709579392de92cb4d4750bacae
@@ -44,7 +44,7 @@ claim support InlineHttpTest.copy_response {
 }
 
 claim support InlineHttpTest.rejected_response {
-  subject 3732a7da7d3da5e8ed22a11720fbbe644dfbb633fd1585e1d2cba17ed3018572
+  subject 6f445349b6531d846974d279af22a71b9ed6c68b29eb5a4dccd3921ed2f57e91
 }
 
 witness affine 39cb3b753928a073f67b6bd1f0ef9eabe2425e582244273936e82ca75f06a95d for 0c0ed04c7c0ad5b3ccd0f71f462a0382197986a081d19325393fd86cb824d37d {

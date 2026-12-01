@@ -1,4 +1,0 @@
-package "h2-frame-turn-framing" {
-    requires HttpTwoFrameTurn from "truss/network/http-two/frame-turn" version "1.0.0"
-    bind HttpTwoFrameTurn to provider "truss/network/http-two/frame-turn/inline" version "1.0.0"
-}

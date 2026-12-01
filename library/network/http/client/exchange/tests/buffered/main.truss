@@ -1,0 +1,128 @@
+enum Scenario { Get, Head, ShortBody, ShortHead, ShortWorkspace, MissingPage, InvalidScenario }
+
+function argument(index: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
+    imports P = Process effects { host_io, write(output) }
+    ensures result <= output.len
+{
+    match P.copy_argument(index, output) {
+        Present(count) => if count > 1 and count <= output.len { count - 1 } else { 0 },
+        Missing => 0,
+        Truncated => 0,
+    }
+}
+
+function port_number(input: &Slice<UInt8>) -> UInt16 imports N = Numbers effects { read(input) } {
+    match N.parse_decimal(input) {
+        NumberParsed(port) => if port <= 65535 { UInt16(port) } else { 0 },
+        NumberEmpty => 0,
+        NumberInvalidByte(_) => 0,
+        NumberOverflow(_) => 0,
+    }
+}
+
+function equal(input: &Slice<UInt8>, expected: &Slice<UInt8>) -> Bool
+    imports B = Bytes effects { read(input), read(expected) }
+{
+    input.len == expected.len and B.starts_with(input, 0, expected)
+}
+
+function scenario_kind(input: &Slice<UInt8>) -> Scenario effects { read(input) } {
+    if equal(input, &"get") { return Get }
+    if equal(input, &"head") { return Head }
+    if equal(input, &"body-short") { return ShortBody }
+    if equal(input, &"head-short") { return ShortHead }
+    if equal(input, &"work-short") { return ShortWorkspace }
+    if equal(input, &"missing") { return MissingPage }
+    InvalidScenario
+}
+
+function expected_outcome(scenario: Scenario) -> X.ClientExchangeOutcome imports X = HttpClientExchange {
+    if scenario == MissingPage { return ClientExchangeHttpFailure }
+    if scenario == ShortHead or scenario == ShortBody or scenario == ShortWorkspace { return ClientExchangeResponseLimit }
+    ClientExchangeComplete
+}
+
+function expected_head(head: &Slice<UInt8>, wire: X.ClientExchangeWire, status: UInt16) -> Bool
+    imports B = Bytes, X = HttpClientExchange effects { read(head) }
+{
+    if wire == ExchangeWireHttp1 {
+        if status == 404 { return B.starts_with(head, 0, &"HTTP/1.1 404") }
+        return B.starts_with(head, 0, &"HTTP/1.1 200")
+    }
+    if status == 404 { return B.starts_with(head, 0, &"HTTP/2 404\r\n") }
+    B.starts_with(head, 0, &"HTTP/2 200\r\n")
+}
+
+function expected_body(body: &Slice<UInt8>, scenario: Scenario) -> Bool effects { read(body) } {
+    match scenario {
+        Get => equal(body, &"a\0bcd"),
+        Head => body.len == 0,
+        ShortBody => equal(body, &"a\0b"),
+        ShortHead => body.len == 0,
+        ShortWorkspace => body.len == 0,
+        MissingPage => equal(body, &"missing"),
+        InvalidScenario => false,
+    }
+}
+
+function test_exchange(request: X.ClientExchangeRequest, wire: X.ClientExchangeWire, scenario: Scenario,
+    target: &Slice<UInt8>, roots: &Slice<UInt8>) -> UInt8
+    imports X = HttpClientExchange effects { host_io, read(target), read(roots) }
+{
+    let mutable work: [UInt8; 61440] = [0; 61440]
+    let mutable head: [UInt8; 4096] = [0; 4096]
+    let mutable body: [UInt8; 16] = [90; 16]
+    head[0] = 90
+    let head_capacity = if scenario == ShortHead { 1 } else { head.len }
+    let body_capacity = if scenario == ShortBody { 3 } else { body.len }
+    let work_capacity = if scenario == ShortWorkspace { work.len - 1 } else { work.len }
+    let report = X.fetch(request, &"127.0.0.1", &"service.example", target, roots,
+        &mutable work[0..work_capacity], &mutable head[0..head_capacity], &mutable body[0..body_capacity])
+    proof { assert report.head_length <= head_capacity and report.body_length <= body_capacity }
+    if scenario == ShortWorkspace {
+        if report.outcome != ClientExchangeResponseLimit or report.wire != ExchangeWireNone or report.status != 0
+            or report.head_length != 0 or report.body_length != 0 { return 15 }
+        return 0
+    }
+    if report.wire != wire { return 10 }
+    let status: UInt16 = if scenario == MissingPage { 404 } else { 200 }
+    if report.status != status { return 11 }
+    if report.outcome != expected_outcome(scenario) { return 12 }
+    if scenario == ShortHead {
+        if report.head_length != 0 or head[0] != 90 { return 13 }
+        if equal(&body, &"ZZZZZZZZZZZZZZZZ") == false { return 14 }
+    } else if expected_head(&head[0..report.head_length], wire, status) == false { return 13 }
+    if expected_body(&body[0..report.body_length], scenario) == false { return 14 }
+    0
+}
+
+function exercise(port: UInt16, wire: X.ClientExchangeWire, scenario: Scenario, roots: &Slice<UInt8>) -> UInt8
+    imports X = HttpClientExchange effects { host_io, read(roots) }
+{
+    let scheme: X.ClientExchangeScheme = if roots.len == 0 { ExchangeCleartext } else { ExchangeSecure }
+    let method: X.ClientExchangeMethod = if scenario == Head { ExchangeFetchHead } else { ExchangeFetchGet }
+    let request = X.ClientExchangeRequest { scheme: scheme, method: method, port: port, timeout_ms: 3000 }
+    if scenario == MissingPage { return test_exchange(request, wire, scenario, &"/missing", roots) }
+    test_exchange(request, wire, scenario, &"/buffered", roots)
+}
+
+function main() -> UInt8 imports P = Process, X = HttpClientExchange effects { host_io } {
+    if P.argument_count() != 5 { return 2 }
+    let mutable roots: [UInt8; 2048] = [0; 2048]
+    let mutable port_bytes: [UInt8; 6] = [0; 6]
+    let mutable wire_bytes: [UInt8; 2] = [0; 2]
+    let mutable choice: [UInt8; 16] = [0; 16]
+    let roots_length = argument(1, &mutable roots)
+    let port_length = argument(2, &mutable port_bytes)
+    let wire_length = argument(3, &mutable wire_bytes)
+    let choice_length = argument(4, &mutable choice)
+    if roots_length == 0 or wire_length != 1 { return 2 }
+    let wire: X.ClientExchangeWire = if wire_bytes[0] == '1' { ExchangeWireHttp1 } else {
+        if wire_bytes[0] == '2' { ExchangeWireHttp2 } else { ExchangeWireNone }
+    }
+    let scenario = scenario_kind(&choice[0..choice_length])
+    let port = port_number(&port_bytes[0..port_length])
+    if wire == ExchangeWireNone or scenario == InvalidScenario or port == 0 { return 2 }
+    let trust_length = if roots_length == 1 and roots[0] == '-' { 0 } else { roots_length }
+    exercise(port, wire, scenario, &roots[0..trust_length])
+}

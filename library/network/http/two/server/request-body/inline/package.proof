@@ -1,0 +1,13 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoServerRequestBody.data {
+  subject 54a052cbc3ee32e8be1189adf3c534096cf73770973db0c23ecde7d3bf9d828a
+}
+
+claim operation InlineHttpTwoServerRequestBody.declare {
+  subject f2be7cb04639be5c0f66b73f7c148c614f8ab37fb5534d3a7b01126239c9fb8a
+}
+
+claim operation InlineHttpTwoServerRequestBody.undeclared {
+  subject b3bf557524c6f60a9727a1bea67b43cd37a996d3900814d4d966d6e959e1edb1
+}

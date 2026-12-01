@@ -1,0 +1,79 @@
+function decoded(wire: &Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>, never_indexed: Bool)
+    -> Bool imports H = HpackBlock, B = Bytes effects { read(wire), read(name), read(value) }
+{
+    let mutable state = H.init(0)
+    let mutable table: [UInt8; 1] = [0; 1]
+    let mutable output: [UInt8; 32768] = [0; 32768]
+    match H.advance(&mutable state, &mutable table[0..0], wire, &mutable output, 0, 16384) {
+        DecodedHeader(field) => field.consumed == wire.len and field.name_end == name.len
+            and field.end - field.name_end == value.len and field.never_indexed == never_indexed
+            and state.table_used == 0 and B.starts_with(&output, 0, name)
+            and B.starts_with(&output, field.name_end, value),
+        DecoderTableResized(_) => false,
+        DecoderTruncated => false,
+        DecoderMalformed => false,
+        DecoderLimit => false,
+    }
+}
+
+function decoded_literal(wire: &Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>,
+    name_at: UnsignedWord, value_at: UnsignedWord) -> Bool
+    imports H = HpackBlock effects { read(wire), read(name), read(value) }
+    requires name_at > 0 and value_at > 0 and wire.len > 0 and wire[0] == 16
+    requires same_bytes(wire, name_at, name, 0, name.len)
+    requires same_bytes(wire, value_at, value, 0, value.len)
+{
+    let mutable state = H.init(0)
+    let mutable table: [UInt8; 1] = [0; 1]
+    let mutable output: [UInt8; 32768] = [0; 32768]
+    match H.advance_with_sources(&mutable state, &mutable table[0..0], wire, &mutable output, 0, 16384) {
+        DecodedHeader(field) => {
+            if field.consumed != wire.len or field.name_end != name.len or field.end - field.name_end != value.len
+                or field.never_indexed == false or field.name_source_start != name_at or field.raw_value_start != value_at {
+                return false
+            }
+            proof {
+                assert same_bytes(output, 0, wire, name_at, name.len)
+                assert same_bytes(output, field.name_end, wire, value_at, value.len)
+                assert same_bytes(output, 0, name, 0, name.len)
+                assert same_bytes(output, field.name_end, value, 0, value.len)
+            }
+            true
+        },
+        DecoderTableResized(_) => false,
+        DecoderTruncated => false,
+        DecoderMalformed => false,
+        DecoderLimit => false,
+    }
+}
+
+function literal(name: &Slice<UInt8>, value: &Slice<UInt8>, prefix_bytes: UnsignedWord) -> Bool
+    imports E = HpackEncode effects { read(name), read(value) }
+    requires prefix_bytes <= 6
+{
+    let mutable wire: [UInt8; 32776] = [42; 32776]
+    let count = E.write_field_exact(&mutable wire, name, value)
+    if count == 0 or count >= wire.len or count < name.len or count - name.len < value.len { return false }
+    if count - name.len - value.len != 1 + prefix_bytes or wire[count] != 42 { return false }
+    let name_at: UnsignedWord = if name.len < 127 { 2 } else { if name.len < 255 { 3 } else { 4 } }
+    let value_at = count - value.len
+    if value_at == 0 { return false }
+    decoded_literal(&wire[0..count], name, value, name_at, value_at)
+}
+
+function main() -> UInt8 imports E = HpackEncode {
+    let payload: [UInt8; 16385] = [97; 16385]
+    if literal(&"x-test", &payload[0..0], 2) == false or literal(&"x-test", &payload[0..126], 2) == false { return 1 }
+    if literal(&"x-test", &payload[0..127], 3) == false or literal(&"x-test", &payload[0..254], 3) == false { return 2 }
+    if literal(&"x-test", &payload[0..255], 4) == false or literal(&"x-test", &payload[0..16384], 4) == false { return 3 }
+    if literal(&payload[0..127], &"", 3) == false or literal(&payload[0..254], &"", 3) == false { return 10 }
+    if literal(&payload[0..255], &"", 4) == false or literal(&payload[0..16384], &payload[0..16384], 6) == false { return 11 }
+    let mutable output: [UInt8; 9] = [42; 9]
+    if E.write_field(&mutable output[0..8], &"x-test", &"") != 0 { return 4 }
+    if E.write_field(&mutable output, &"", &"a") != 0 { return 5 }
+    if E.write_field(&mutable output, &"x-test", &payload) != 0 { return 6 }
+    if E.write_indexed(&mutable output, 62) != 0 or output[0] != 42 or output[8] != 42 { return 7 }
+    if E.write_indexed(&mutable output, 8) != 1 or output[1] != 42 { return 8 }
+    if decoded(&output[0..1], &":status", &"200", false) == false { return 9 }
+    0
+}

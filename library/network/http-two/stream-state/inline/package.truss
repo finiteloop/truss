@@ -1,3 +1,0 @@
-package "truss/network/http-two/stream-state/inline" {
-    requires HttpTwoStreamState from "truss/network/http-two/stream-state" version "1.0.0"
-}

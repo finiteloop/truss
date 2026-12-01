@@ -1,0 +1,91 @@
+function encoded_field(input: &Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>) -> UnsignedWord
+    imports D = HpackBlock, B = Bytes effects { read(input), read(name), read(value) }
+    ensures result <= input.len
+{
+    let mutable decoder = D.init(0)
+    let mutable table: [UInt8; 1] = [0; 1]
+    let mutable field: [UInt8; 32] = [0; 32]
+    match D.advance(&mutable decoder, &mutable table, input, &mutable field, 0, 128) {
+        DecodedHeader(decoded) => {
+            if decoded.name_end == name.len and decoded.end <= field.len and decoded.end >= decoded.name_end
+                and decoded.end - decoded.name_end == value.len and decoded.never_indexed
+                and B.starts_with(&field[0..decoded.end], 0, name)
+                and B.starts_with(&field[0..decoded.end], decoded.name_end, value) { decoded.consumed } else { 0 }
+        },
+        DecoderTableResized(_) => 0,
+        DecoderTruncated => 0,
+        DecoderMalformed => 0,
+        DecoderLimit => 0,
+    }
+}
+
+function check_requests() -> UInt8 imports X = HttpExchange, H = HttpTwo, B = Bytes {
+    let mutable wire: [UInt8; 128] = [0; 128]
+    let set = X.write_http2_preface(&mutable wire)
+    if set != 39 or B.starts_with(&wire, 0, &"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") == false { return 1 }
+    let settings = H.read_header(&wire[24..39])
+    if settings.kind != 4 or settings.flags != 0 or settings.stream_id != 0 or settings.payload_length != 6
+        or wire[33] != 0 or wire[34] != 2 or wire[35] != 0 or wire[36] != 0 or wire[37] != 0 or wire[38] != 0 { return 2 }
+    let size = X.write_request(&mutable wire, Http2, ExchangeHead, &"/x?q=1", &"test.example")
+    if size < 9 or size > wire.len { return 3 }
+    let frame = H.read_header(&wire[0..size])
+    if UnsignedWord(frame.payload_length) != size - 9 or frame.kind != 1 or frame.flags != 5 or frame.stream_id != 1 {
+        return 4
+    }
+    let method = encoded_field(&wire[9..size], &":method", &"HEAD")
+    if method == 0 { return 5 }
+    let scheme_at = 9 + method
+    let scheme = encoded_field(&wire[scheme_at..size], &":scheme", &"https")
+    if scheme == 0 { return 6 }
+    let path_at = scheme_at + scheme
+    let path = encoded_field(&wire[path_at..size], &":path", &"/x?q=1")
+    if path == 0 { return 7 }
+    let auth_at = path_at + path
+    let auth = encoded_field(&wire[auth_at..size], &":authority", &"test.example")
+    if auth != size - auth_at or auth == 0 { return 8 }
+    if X.write_request(&mutable wire, Http2, ExchangeGet, &"/a b", &"test.example") != 0 { return 9 }
+    let clear = X.write_request(&mutable wire, Http1, ExchangeGet, &"/", &"test.example")
+    let expected = "GET / HTTP/1.1\r\nHost: test.example\r\nConnection: close\r\n\r\n"
+    if clear != expected.len or B.starts_with(&wire, 0, &expected) == false { return 10 }
+    0
+}
+
+function check_response() -> UInt8 imports X = HttpExchange, P = HpackEncode, B = Bytes {
+    let mutable wire: [UInt8; 128] = [0; 128]
+    let first = P.write_indexed(&mutable wire, 8)
+    if first != 1 { return 1 }
+    let length = P.write_field(&mutable wire[first..wire.len], &"content-length", &"3")
+    if length == 0 { return 2 }
+    let header = first + length
+    let copied = P.write_field(&mutable wire[header..wire.len], &"set-cookie", &"first")
+    if copied == 0 { return 3 }
+    let next = header + copied
+    let last = P.write_field(&mutable wire[next..wire.len], &"set-cookie", &"second")
+    if last == 0 { return 4 }
+    let end = next + last
+    let mutable table: [UInt8; 4096] = [0; 4096]
+    let mutable output: [UInt8; 128] = [0; 128]
+    let mutable decoder = X.begin_http2_response()
+    let response = X.read_http2_head(&mutable decoder, &mutable table, &wire[0..end], &mutable output, false)
+    let expected = "HTTP/2 200\r\ncontent-length: 3\r\nset-cookie: first\r\nset-cookie: second\r\n\r\n"
+    if response.result != ExchangeHeadReady or response.status != 200 or response.has_length == false or response.length != 3
+        or response.written != expected.len or B.starts_with(&output, 0, &expected) == false { return 5 }
+    let trailer = X.read_http2_head(&mutable decoder, &mutable table, &wire[header..end], &mutable output, true)
+    if trailer.result != ExchangeHeadReady or trailer.written != 0 { return 6 }
+    let body_size = X.read_http2_head(&mutable decoder, &mutable table, &wire[first..header], &mutable output, true)
+    if body_size.result != ExchangeHeadMalformed { return 7 }
+    let uppercase = P.write_field(&mutable wire[first..wire.len], &"Content-Type", &"text/plain")
+    if uppercase == 0 { return 8 }
+    decoder = X.begin_http2_response()
+    let invalid = X.read_http2_head(&mutable decoder, &mutable table, &wire[0..first + uppercase], &mutable output, false)
+    if invalid.result != ExchangeHeadMalformed { return 9 }
+    0
+}
+
+function main() -> UInt8 {
+    let requests = check_requests()
+    if requests != 0 { return requests }
+    let response = check_response()
+    if response != 0 { return 16 + response }
+    0
+}

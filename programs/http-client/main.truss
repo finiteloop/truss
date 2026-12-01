@@ -29,7 +29,7 @@ function finish_exchange(
 
 function finish_transport(
     connection: Result<Net.Stream, Secure.Stream>, request: &Slice<UInt8>, method: H.ClientMethod, deadline: UInt64,
-) -> FetchStatus imports Net = Tcp, Secure = Tls, H = HttpClient effects { host_io, read(request) } {
+) -> FetchStatus imports Net = Tcp, Secure = HttpsClient, H = HttpClient effects { host_io, read(request) } {
     let mutable outcome = FetchOutcome { status: FetchComplete }
     let mutable stream = send_request(connection, request, deadline, &mutable outcome)
     if outcome.status == FetchComplete { stream = fetch_response(stream, method, deadline, &mutable outcome) };
@@ -39,9 +39,11 @@ function finish_transport(
 }
 
 function exchange_tls(
-    peer: &Slice<UInt8>, port: UInt16, trust_path: &Slice<UInt8>, request: &Slice<UInt8>,
-    method: H.ClientMethod, timeout: UInt64,
-) -> FetchStatus imports Secure = Tls, H = HttpClient effects { host_io, read(peer), read(trust_path), read(request) } {
+    peer: &Slice<UInt8>, port: UInt16, trust_path: &Slice<UInt8>,
+    head_only: Bool, timeout: UInt64, target: &Slice<UInt8>, authority: &Slice<UInt8>,
+) -> FetchStatus imports Client = HttpClientExchange
+    effects { host_io, read(peer), read(trust_path), read(target), read(authority) }
+{
     match tls_reference_identity(peer) {
         TlsInvalidReference => { return InvalidArguments },
         TlsDnsReference => {},
@@ -50,18 +52,23 @@ function exchange_tls(
     }
     let milliseconds = timeout / 1000000
     if milliseconds > MAX_TIMEOUT_MS { return InvalidArguments }
-    let deadline = client_deadline(timeout)
-    if deadline == 0 { return NetworkFailure }
-    let stream = Secure.connect(peer, port, trust_path, UInt32(milliseconds))
-    let status = match Secure.connect_status(&stream) {
-        TlsEstablished => { return finish_transport(Error(stream), request, method, deadline) },
-        TlsInvalidEndpoint => InvalidArguments,
-        TlsPeerRejected => PeerAuthenticationFailure,
-        TlsConnectTimedOut => ExchangeTimedOut,
-        TlsConnectFailed(_) => NetworkFailure,
+    let request = Client.ClientExchangeRequest { scheme: ExchangeSecure,
+        method: if head_only { ExchangeFetchHead } else { ExchangeFetchGet }, port: port, timeout_ms: UInt32(milliseconds) }
+    let mutable work: [UInt8; 61440] = [0; 61440]
+    let report = Client.fetch_output(request, peer, authority, target, trust_path, &mutable work)
+    match report.outcome {
+        ClientExchangeComplete => FetchComplete,
+        ClientExchangeInvalidRequest => InvalidArguments,
+        ClientExchangeNetworkFailure => NetworkFailure,
+        ClientExchangeTimedOut => ExchangeTimedOut,
+        ClientExchangeInvalidResponse => InvalidResponse,
+        ClientExchangeResponseLimit => ResponseLimit,
+        ClientExchangeTruncated => TruncatedResponse,
+        ClientExchangeOutputFailure => OutputFailure,
+        ClientExchangeHttpFailure => HttpFailure,
+        ClientExchangeNameFailure => NameResolutionFailure,
+        ClientExchangePeerFailure => PeerAuthenticationFailure,
     }
-    Secure.close(stream);
-    status
 }
 
 function exchange_hostname(
@@ -95,7 +102,7 @@ function exchange_hostname(
     }
 }
 
-function fetch() -> FetchStatus imports P = Process, H = HttpClient, T = HttpTransport, Ip = IpAddress effects { host_io } {
+function fetch() -> FetchStatus imports P = Process, H = HttpClient, X = HttpExchange, Ip = IpAddress effects { host_io } {
     let count = P.argument_count()
     if count < 6 or count > 10 { return InvalidArguments }
     let mutable word: [UInt8; 64] = [0; 64]
@@ -120,7 +127,7 @@ function fetch() -> FetchStatus imports P = Process, H = HttpClient, T = HttpTra
     let selected = target_method(&word[0..method_length])
     if selected == 0 { return InvalidArguments }
     let method: H.ClientMethod = if selected == 1 { ClientGet } else { ClientHead }
-    let request_method: T.RequestMethod = if selected == 1 { RequestGet } else { RequestHead }
+    let request_method: X.ExchangeMethod = if selected == 1 { ExchangeGet } else { ExchangeHead }
     let mutable peer: [UInt8; 254] = [0; 254]
     let address_length = argument(method_at + 1, &mutable peer)
     let port_length = argument(method_at + 2, &mutable word)
@@ -131,14 +138,14 @@ function fetch() -> FetchStatus imports P = Process, H = HttpClient, T = HttpTra
     let target_length = argument(method_at + 3, &mutable target)
     let authority_length = argument(method_at + 4, &mutable authority)
     if target_length == 0 or authority_length == 0 { return InvalidArguments }
-    let mutable request: [UInt8; REQUEST_BYTES] = [0; REQUEST_BYTES]
-    let size = T.write_closing_request(&mutable request, request_method, &target[0..target_length],
-        &authority[0..authority_length], 0)
-    if size == 0 { return InvalidArguments }
     if tls {
         return exchange_tls(&peer[0..address_length], UInt16(port), &trust_path[0..trust_length],
-            &request[0..size], method, timeout)
+            selected == 2, timeout, &target[0..target_length], &authority[0..authority_length])
     }
+    let mutable request: [UInt8; REQUEST_BYTES] = [0; REQUEST_BYTES]
+    let size = X.write_request(&mutable request, Http1, request_method, &target[0..target_length],
+        &authority[0..authority_length])
+    if size == 0 { return InvalidArguments }
     let address = Ip.parse(&peer[0..address_length])
     if address.kind == InvalidIp {
         if hostname_argument(&peer[0..address_length]) == false { return InvalidArguments }

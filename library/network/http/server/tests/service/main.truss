@@ -1,0 +1,32 @@
+function main() -> UInt8 imports H = HttpService {
+    let input = [0, 6, 0, 3, 'x', '-', 'm', 'o', 'd', 'e', 'o', 'n', 'e',
+        0, 6, 0, 3, 'x', '-', 'm', 'o', 'd', 'e', 't', 'w', 'o']
+    let prior = match H.next_field(&input, 0, 26) {
+        ServiceFieldReady(item) => {
+            if item.field.name_start != 4 or item.field.name_end != 10
+                or item.field.value_start != 10 or item.field.value_end != 13 { return 1 }
+            item.next
+        },
+        ServiceFieldEnd => { return 2 },
+        ServiceFieldInvalid => { return 3 },
+    }
+    let end = match H.next_field(&input, prior, 26) {
+        ServiceFieldReady(item) => {
+            if item.field.name_start != 17 or item.field.name_end != 23
+                or item.field.value_start != 23 or item.field.value_end != 26 { return 4 }
+            item.next
+        },
+        ServiceFieldEnd => { return 5 },
+        ServiceFieldInvalid => { return 6 },
+    }
+    match H.next_field(&input, end, 26) {
+        ServiceFieldEnd => {},
+        ServiceFieldReady(_) => { return 7 },
+        ServiceFieldInvalid => { return 8 },
+    }
+    match H.next_field(&input, 13, 25) {
+        ServiceFieldInvalid => 0,
+        ServiceFieldReady(_) => 9,
+        ServiceFieldEnd => 10,
+    }
+}

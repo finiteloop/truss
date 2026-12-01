@@ -126,7 +126,7 @@ If you want to get a sense of what Truss contracts can guarantee, take a look at
 
 1. [**Sort**](library/collections/sort/README.md) — Sort a table by one column and every key keeps its original payload, even when keys repeat.
 2. [**SHA-256**](library/crypto/sha256/README.md) — The streaming contract proves that the digest covers exactly the bytes accepted, in order, however you split them across calls.
-3. [**HTTP response framing**](library/network/http-client/README.md) — The parser finds exactly where the headers end even when the final blank line is split across reads. The bytes that follow are still available to the body reader.
+3. [**HTTP response framing**](library/network/http/client/http-one/README.md) — The parser finds exactly where the headers end even when the final blank line is split across reads. The bytes that follow are still available to the body reader.
 4. [**ZIP extraction**](library/archive/zip/extract/README.md) — If extraction fails halfway through, the reported file and byte counts cover exactly the prefix whose publication was confirmed.
 5. [**JSON strings**](library/encoding/json/README.md) — The contract proves which Unicode character an escape sequence represents and exactly where the next character begins, including when two escapes encode a single character.
 6. [**Socket readiness**](library/network/poll/README.md) — A delayed event for a closed connection cannot be accepted for a new connection that reuses the same slot.

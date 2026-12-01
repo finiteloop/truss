@@ -1,0 +1,34 @@
+truss-proof-v1
+
+claim operation InlineHpackStaticTable.write_field {
+  subject 2bee2b9e42371851f5e78bdcacc3cc0c187a99bc079aea0d94fcb571f6f14710
+}
+
+claim support InlineHpackStaticTable.copy_field {
+  subject 8443748e2bcc4c3d2eaceaa6db622c927f46efc3e7f80dfd5b1c06f738ac2ad1
+  root a60fb0130e35ac75da69c6bcc789892689334efce3f8c6451f54eb27c3727fb5
+}
+
+claim support InlineHpackStaticTable.fields_17_32 {
+  subject 2d05c83823447b8a01b002115e1de62905c2818ab78f8a2a0fef62426095d136
+}
+
+claim support InlineHpackStaticTable.fields_1_16 {
+  subject 99c0a8d682c7fade8779c30fa7c67c4127a9b08e4ae29cee3fba5b81175d9fcb
+}
+
+claim support InlineHpackStaticTable.fields_33_48 {
+  subject 55cbda9ddcda913c799d0333e78567554d64b1bb2e81a6b2ccb77ba675d1d26c
+}
+
+claim support InlineHpackStaticTable.fields_49_61 {
+  subject 0fe62a050c0ab0015cf0d70cd9dcb45721b591d0aa67918ef5bb3a984d357197
+}
+
+witness affine a60fb0130e35ac75da69c6bcc789892689334efce3f8c6451f54eb27c3727fb5 for a4b5d428fa44c0e495173b49a86f97c50e0b417f03008259fc3c049614923c41 {
+  premise 1
+  premise 8
+  negated-goal
+  combine 1 * @0 + 1 * @1
+  combine 1 * @2 + 1 * @3
+}

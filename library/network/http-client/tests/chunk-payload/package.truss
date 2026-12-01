@@ -1,6 +1,0 @@
-package "http-chunk-payload-proof" {
-    requires HttpClient from "truss/network/http-client" version "1.0.0"
-    bind HttpClient to provider "truss/network/http-client/http-one-client" version "1.0.0"
-    requires Http from "truss/network/http" version "1.0.0"
-    bind Http to provider "truss/network/http/http-one" version "1.0.0"
-}

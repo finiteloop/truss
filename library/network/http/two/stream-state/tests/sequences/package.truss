@@ -1,0 +1,4 @@
+package "http-two-stream-sequences" {
+    requires HttpTwoStreamState from "truss/network/http/two/stream-state" version "1.0.0"
+    bind HttpTwoStreamState to provider "truss/network/http/two/stream-state/inline" version "1.0.0"
+}

@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/server/body-sink e6861a73df4a114d1053bc03e54acdb6aa36f02b0feb9d4ca580043892e225f6

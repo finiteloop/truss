@@ -1,5 +1,0 @@
-package "truss/network/http-two/frame-turn/inline" {
-    requires HttpTwoFrameTurn from "truss/network/http-two/frame-turn" version "1.0.0"
-    requires HttpTwo from "truss/network/http-two" version "1.0.0"
-    bind HttpTwo to provider "truss/network/http-two/inline" version "1.0.0"
-}

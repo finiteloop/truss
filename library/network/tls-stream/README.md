@@ -1,6 +1,6 @@
 # TLS stream lifecycle
 
-Open a TLS 1.3 connection, advance its handshake as the socket becomes ready, and exchange application bytes after authentication. The TCP provider dials a numeric address, verifies a separately supplied DNS identity against explicit PEM trust roots, and requires any requested ALPN protocol to be negotiated. Use the scripted provider to exercise the same interface with deterministic outcomes.
+Open a TLS 1.3 connection, advance its handshake as the socket becomes ready, and exchange application bytes after authentication. The TCP provider dials a numeric address and verifies a separately supplied DNS identity against explicit PEM trust roots. An explicitly requested single ALPN protocol must be negotiated. `TlsHttpAuto` offers `h2` and `http/1.1` and permits an absent selection. The authenticated channel exposes the selected protocol via `application_protocol`. Use the scripted provider to exercise the same interface with deterministic outcomes.
 
 ## Contract guarantees
 

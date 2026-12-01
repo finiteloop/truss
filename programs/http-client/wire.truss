@@ -33,7 +33,7 @@ record BodyTransfer {
 function send_request(
     connection: Result<Net.Stream, Secure.Stream>, request: &Slice<UInt8>, deadline: UInt64,
     outcome: &mutable FetchOutcome,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, read(request), write(outcome) }
 {
     let mutable stream = connection
@@ -74,7 +74,7 @@ record Refilled<Stream> { connection: Stream, state: WireState, count: UInt64 }
 function refill(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     deadline: UInt64,
-) -> Refilled<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = Tls, B = BufferedBytes
+) -> Refilled<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes
     effects { host_io, write(input), read(window), write(window) }
     requires window.first == window.last and window.last <= input.len
     ensures window.first <= window.last and window.last <= input.len
@@ -190,7 +190,7 @@ function seal_head_read(outcome: &mutable ReadHead, input: &Slice<UInt8>, window
             } else {
                 byte_pattern_absent(byte_window(head, 0, outcome.committed), 13, 10, 13, 10)
                     and byte_pattern_absent(byte_window(captured_bytes(history), 0, outcome.committed), 13, 10, 13, 10)
-            }))
+    }))
 {
     outcome.result = status
     outcome.length = extent
@@ -213,7 +213,7 @@ function seal_head_read(outcome: &mutable ReadHead, input: &Slice<UInt8>, window
 function continue_head_read(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     head: &mutable Slice<UInt8>, delimiter: &Slice<UInt8>, deadline: UInt64, retained: UnsignedWord, outcome: &mutable ReadHead,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(head), write(head), read(delimiter), write(outcome) }
     requires window.first == window.last and window.last <= input.len and input.len <= READ_BYTES
     requires head.len <= HEAD_BYTES and retained < head.len
@@ -347,7 +347,7 @@ function continue_head_read(
 function read_head(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     head: &mutable Slice<UInt8>, delimiter: &Slice<UInt8>, deadline: UInt64, outcome: &mutable ReadHead,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(head), write(head), read(delimiter), write(outcome) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
     requires 0 < head.len and head.len <= HEAD_BYTES
@@ -381,7 +381,7 @@ function read_head(
             } else {
                 byte_pattern_absent(byte_window(head, 0, outcome.committed), 13, 10, 13, 10)
                     and byte_pattern_absent(byte_window(captured_bytes(history), 0, outcome.committed), 13, 10, 13, 10)
-            }))
+    }))
 {
     let first = window.first
     let initial = window.last - first
@@ -508,7 +508,7 @@ function consume_body(
 function read_body(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     body: &mutable H.ClientBodyCursor, deadline: UInt64, outcome: &mutable FetchOutcome,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(body), write(body), write(outcome) }
     requires window.first <= window.last and window.last <= input.len
     ensures window.first <= window.last and window.last <= input.len
@@ -551,7 +551,7 @@ function finish_response(
     connection: Result<Net.Stream, Secure.Stream>, method: H.ClientMethod, response: H.ClientResponse,
     head: &Slice<UInt8>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow, deadline: UInt64,
     outcome: &mutable FetchOutcome,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient, F = Files
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient, F = Files
     effects { host_io, read(head), read(input), write(input), read(window), write(window), read(outcome), write(outcome) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
 {
@@ -584,7 +584,6 @@ function finish_response(
     stream
 }
 
-
 // Convert a private head-reader outcome to the application's fetch status.
 function head_fetch_status(code: UInt8) -> FetchStatus
     requires code <= HEAD_INVALID
@@ -600,7 +599,7 @@ function head_fetch_status(code: UInt8) -> FetchStatus
 function fetch_response(
     connection: Result<Net.Stream, Secure.Stream>, method: H.ClientMethod, deadline: UInt64,
     outcome: &mutable FetchOutcome,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(outcome), write(outcome) }
 {
     let mutable stream = connection

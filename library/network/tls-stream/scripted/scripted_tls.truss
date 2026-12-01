@@ -131,7 +131,9 @@ implementation ScriptedTlsStream of TlsStream {
         if channel.open { TlsChannelAuthenticated } else { TlsChannelClosed }
     }
 
-    function application_protocol(channel: &ChannelSession) -> TlsAlpn { channel.alpn }
+    function application_protocol(channel: &ChannelSession) -> TlsAlpn {
+        if channel.alpn == TlsHttpAuto { TlsHttpTwo } else { channel.alpn }
+    }
 
     function send(channel: &mutable ChannelSession, input: &Slice<UInt8>, now: UInt64, deadline: UInt64) -> TlsTransfer {
         if now >= deadline { return TlsTransferTimedOut }

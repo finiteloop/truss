@@ -18,7 +18,7 @@ COMPILER_TIMEOUT = HELPERS["COMPILER_TIMEOUT"]
 
 def reject_scanner_mutations(compilers, package):
     store = package / "packages" / "truss"
-    provider = store / "network/http-client/http-one-client/1.0.0"
+    provider = store / "network/http/client/http-one/http-one-client/1.0.0"
     controls = (
         (b"scan_first_head", "if input[end - 4] == '\\r' and",
          "if end > 4 and input[end - 4] == '\\r' and"),

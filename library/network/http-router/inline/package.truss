@@ -1,7 +1,0 @@
-package "truss/network/http-router/inline" {
-    requires HttpRouter from "truss/network/http-router" version "1.0.0"
-    requires Http from "truss/network/http" version "1.0.0"
-    bind Http to provider "truss/network/http/http-one" version "1.0.0"
-    requires Bytes from "truss/memory/bytes" version "1.0.0"
-    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
-}

@@ -4,7 +4,7 @@ package "sql-admission-concurrent" {
     requires SqlPool from "truss/database/sql/pool" version "1.0.0"
     bind SqlPool to provider "truss/database/sql/pool/inline" version "1.0.0"
     requires SqlOwnedPool from "truss/database/sql/pool/owned" version "1.0.0"
-    bind SqlOwnedPool to provider "truss/database/sql/pool/owned/postgres" version "1.0.0"
+    bind SqlOwnedPool to provider "truss/database/sql/pool/owned/postgres" version "1.1.0"
     requires Pipe from "truss/system/pipe" version "1.0.0"
     bind Pipe to provider "truss/system/pipe/system" version "1.0.0"
     requires ProcessWorkers from "truss/system/process-workers" version "1.0.0"

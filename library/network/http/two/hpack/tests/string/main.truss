@@ -1,0 +1,53 @@
+function contains_bytes(input: &Slice<UInt8>, limit: UnsignedWord, first: UnsignedWord, end: UnsignedWord,
+    huffman: Bool) -> Bool imports P = Hpack effects { read(input) }
+{
+    match P.read_string(input, limit) {
+        StringReady(span) => {
+            proof { assert span.first > 0 and span.first <= span.end and span.end <= input.len }
+            span.first == first and span.end == end and span.huffman == huffman
+        },
+        StringTruncated => false,
+        StringLengthLimit => false,
+        StringIntegerTooLong => false,
+        StringIntegerOverflow => false,
+    }
+}
+
+function result_code(input: &Slice<UInt8>, limit: UnsignedWord) -> UInt8 imports P = Hpack effects { read(input) } {
+    match P.read_string(input, limit) {
+        StringReady(_) => 0,
+        StringTruncated => 1,
+        StringLengthLimit => 2,
+        StringIntegerTooLong => 3,
+        StringIntegerOverflow => 4,
+    }
+}
+
+function main() -> UInt8 {
+    if contains_bytes(&[3, 65, 66, 67, 99], 3, 1, 4, false) == false
+        or contains_bytes(&[129, 255, 99], 1, 1, 2, true) == false
+        or contains_bytes(&[0, 77], 0, 1, 1, false) == false { return 1 }
+    let mutable large: [UInt8; 130] = [42; 130]
+    large[0] = 127
+    large[1] = 0
+    if contains_bytes(&large, 127, 2, 129, false) == false { return 2 }
+    if result_code(&"", 99) != 1 or result_code(&[127, 128], 99) != 1
+        or result_code(&[2, 0], 2) != 1 or result_code(&[2, 0], 1) != 2 { return 3 }
+    let overflow: [UInt8; 11] = [255, 129, 255, 255, 255, 255, 255, 255, 255, 255, 1]
+    let long: [UInt8; 11] = [127, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128]
+    if result_code(&overflow, 100) != 4 or result_code(&long, 100) != 3 { return 4 }
+    if short_length_cases() == false { return 5 }
+    0
+}
+
+function short_length_cases() -> Bool imports P = Hpack {
+    let raw = P.read_short_length(&[126])
+    let huffman = P.read_short_length(&[254])
+    let two = P.read_short_length(&[127, 127, 9])
+    let three = P.read_short_length(&[255, 128, 1, 9])
+    let maximum = P.read_short_length(&[127, 129, 127])
+    let deferred = P.read_short_length(&[127, 128, 128, 0])
+    raw.width == 1 and raw.length == 126 and huffman.width == 1 and huffman.length == 126
+        and two.width == 2 and two.length == 254 and three.width == 3 and three.length == 255
+        and maximum.width == 3 and maximum.length == 16384 and deferred.width == 0 and deferred.length == 0
+}

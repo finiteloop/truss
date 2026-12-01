@@ -12,7 +12,7 @@ Choose a package by task. Its README explains the contract guarantees you can us
 | [Encoding](encoding/) | [Byte order](encoding/byte-order/), [UTF-8](encoding/utf8/), [Streaming UTF-8](encoding/streaming-utf8/), [JSON](encoding/json/), [JSON streams](encoding/json-stream/), [Typed JSON](encoding/json-codec/), [CSV](encoding/csv/), [Numbers](encoding/numbers/), [Decimal](encoding/decimal/), [Base64](encoding/base64/), [Hex](encoding/hex/), [Varint](encoding/varint/), [Journal frames](encoding/journal-frame/) |
 | [Hashing](hash/) | [Adler-32](hash/adler32/), [CRC-32 and CRC-32C](hash/crc32/) |
 | [HTML](html/) | [Templates](html/template/) |
-| HTTP | [HTTP/1](network/http/), [Client](network/http-client/), [Server](network/http-server/), [Routing](network/http-router/), [HTTP/2](network/http-two/), [HPACK](network/http-two/hpack/) |
+| [HTTP](network/http/) | [Client](network/http/client/), [HTTPS service](network/http/server/), [Routing](network/http/router/), [HTTP/1 request admission](network/http/server/request-plan/), [HTTP/2 framing and streams](network/http/two/), [HPACK](network/http/two/hpack/) |
 | [I/O](io/) | [Paths](io/paths/), [Files](io/files/), [Rooted directories](io/rooted-files/), [File publication](io/file-publication/), [Buffered bytes](io/buffered-bytes/), [Streams](io/stream/) |
 | [Logging](log/) | [Structured records](log/structured/), [Standard streams](log/sink/) |
 | [Memory](memory/) | [Arena](memory/arena/), [Bytes](memory/bytes/), [OwnedBuffer](memory/owned-buffer/), [Memory regions](memory/regions/) |

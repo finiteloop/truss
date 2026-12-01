@@ -1,0 +1,65 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoSettings.apply_entry {
+  subject 8f02fb751d40b57a979690fa765284d60619edfd10e87c0ad0e7358101be0e5e
+}
+
+claim operation InlineHttpTwoSettings.apply_frame {
+  subject ecbe74ba9cbc02585bf68ccf75a37ec51bbdc0e0d90beaba693837dd0f243549
+  root c8f92c778864cb3b56b2077a29e2575d2145b9d0c96ba5f0adbdc9cf620250da
+  root df8bc5b82150da3f21cea9251a56a6d19e89ff69f85a208cb085464dcb7734e1
+}
+
+claim operation InlineHttpTwoSettings.initial {
+  subject 772cb592fe7fe8571956f6265a4507edd767434ed4737099b938f46360cfe9a5
+}
+
+claim operation InlineHttpTwoSettings.split_flags {
+  subject 1003b8c8707d96d38ab1dce5ed679e64d8174d2726a33b819ab4d17a06e7da3d
+  root 29e23ba4b428acf8958f316c17d9663903d7e8e859d22ff4011ef1e32ba36379
+  root 417372112312829eb06d871e3aacc1dfad8511898aaaa12e5f239fe47ee5242d
+}
+
+claim support InlineHttpTwoSettings.apply_payload {
+  subject f25e8f2eecd0aa11502f04274fafc16e313626c491b7306f4a96d2bdf2413081
+}
+
+claim support InlineHttpTwoSettings.process_entries {
+  subject 72fc4b8fca57fee4264a859fb69425e0095a3bcaa888bc2c66466adb275d5814
+}
+
+claim support InlineHttpTwoSettings.process_entry {
+  subject 239bcd11c752d0d3b5d7bbe19d7839b1d06588f9e468d80ca5f806ccf8bc2936
+}
+
+witness affine c8f92c778864cb3b56b2077a29e2575d2145b9d0c96ba5f0adbdc9cf620250da for 10fd8f806182df6a8c8d4e0058414cf3484c42c02c214e1ed0a265e87ceb01fe {
+  premise 3
+  premise 21
+  premise 30
+  combine 6 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 29e23ba4b428acf8958f316c17d9663903d7e8e859d22ff4011ef1e32ba36379 for 1d9abb6955eccd10fb0dae9b1508ceef68342af90d9cf8b544077dc32bca066e {
+  premise 2
+  premise 4
+  negated-goal
+  combine 1 * @1 + 1 * @0
+  combine 1 * @3 + 1 * @2
+}
+
+witness affine df8bc5b82150da3f21cea9251a56a6d19e89ff69f85a208cb085464dcb7734e1 for 238a71da81a68a59e1108ef4ef0e6027a778de37e0b4045ac83d53dd60e4d832 {
+  premise 3
+  premise 24
+  premise 32
+  combine 1 * @0 + 6 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 417372112312829eb06d871e3aacc1dfad8511898aaaa12e5f239fe47ee5242d for 5ffb18247275a51d66ac0e38899b7a524cc73623f5cba93b0dc2f342c7a79e70 {
+  premise 0
+  premise 1
+  premise 6
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}

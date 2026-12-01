@@ -1,0 +1,43 @@
+enum ClientExchangeScheme { ExchangeCleartext, ExchangeSecure }
+enum ClientExchangeMethod { ExchangeFetchGet, ExchangeFetchHead }
+enum ClientExchangeWire { ExchangeWireNone, ExchangeWireHttp1, ExchangeWireHttp2 }
+enum ClientExchangeOutcome {
+    ClientExchangeComplete, ClientExchangeInvalidRequest, ClientExchangeNetworkFailure, ClientExchangeTimedOut,
+    ClientExchangeInvalidResponse, ClientExchangeResponseLimit, ClientExchangeTruncated, ClientExchangeOutputFailure,
+    ClientExchangeHttpFailure, ClientExchangeNameFailure, ClientExchangePeerFailure,
+}
+record ClientExchangeRequest {
+    scheme: ClientExchangeScheme, method: ClientExchangeMethod, port: UInt16, timeout_ms: UInt32,
+}
+record ClientExchangeReport {
+    outcome: ClientExchangeOutcome, wire: ClientExchangeWire, status: UInt16,
+    head_length: UnsignedWord, body_length: UnsignedWord,
+}
+
+contract HttpClientExchange {
+    // Fetch one GET or HEAD response. Cleartext uses HTTP/1.x and requires an
+    // empty trust path. HTTPS selects the protocol during authentication.
+    // Copy the complete final head or leave a short head buffer untouched.
+    // Body length counts the decoded prefix, including after an error. A
+    // short destination reports a response limit after the fitting prefix.
+    // Provide at least HTTP_CLIENT_WORK_BYTES of separate scratch space. A
+    // short workspace reports a response limit before the connection opens.
+    // Status is zero until the final head is validated. It survives body errors.
+    function fetch(request: ClientExchangeRequest, peer: &Slice<UInt8>, authority: &Slice<UInt8>,
+        target: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>,
+        head: &mutable Slice<UInt8>, body: &mutable Slice<UInt8>)
+        -> ClientExchangeReport
+        effects { host_io, read(peer), read(authority), read(target), read(trust_path), read(work), write(work), write(head), write(body) }
+        ensures result.head_length <= head.len and result.body_length <= body.len
+            and (result.status == 0 or (result.status >= 200 and result.status <= 599))
+
+    // Stream GET bodies or the final HEAD fields to standard output. On a
+    // failed write, lengths account for the prefix accepted by the host.
+    // For GET, head length counts the admitted head, which is not printed.
+    // The workspace requirement is the same as fetch.
+    function fetch_output(request: ClientExchangeRequest, peer: &Slice<UInt8>, authority: &Slice<UInt8>,
+        target: &Slice<UInt8>, trust_path: &Slice<UInt8>, work: &mutable Slice<UInt8>) -> ClientExchangeReport
+        effects { host_io, read(peer), read(authority), read(target), read(trust_path), read(work), write(work) }
+        ensures result.status == 0 or (result.status >= 200 and result.status <= 599)
+}
+const HTTP_CLIENT_WORK_BYTES: UnsignedWord = 61440

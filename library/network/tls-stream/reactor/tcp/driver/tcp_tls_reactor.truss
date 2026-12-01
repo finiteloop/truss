@@ -24,6 +24,7 @@ implementation TcpTlsReactor of TlsReactor {
         match alpn {
             TlsNoAlpn => EngineNoAlpn, TlsHttpOne => EngineHttpOne,
             TlsHttpTwo => EngineHttpTwo, TlsPostgresql => EnginePostgresql,
+            TlsHttpAuto => EngineHttpAuto,
         }
     }
 
@@ -65,9 +66,11 @@ implementation TcpTlsReactor of TlsReactor {
     const PEER_AUTHENTICATED: UInt32 = 16
     const RETRY_SEND: UInt32 = 32
     const ACCEPTED_UNIT: UInt32 = 64
+    const ALPN_UNIT: UInt32 = 524288
 
     // Two resource owners occupy ten words. The remaining five hold each
     // generation, each deadline, and both peer metadata lanes with the wake latch.
+    // Each lane holds flags, a 13-bit accepted count, and two negotiated ALPN bits.
     representation Reactor {
         network: TcpTurn.ServerGroup, sessions: TlsBackend.ServerSessions,
         first_generation: UInt64, second_generation: UInt64,
@@ -120,6 +123,13 @@ implementation TcpTlsReactor of TlsReactor {
             reactor.metadata = bitwise_or(bitwise_and(reactor.metadata, PRESERVE_LOW_LANE_AND_WAKE),
                 shift_left(bitwise_and(UInt64(metadata), HIGH_PEER_MASK), 32))
         }
+    }
+
+    private function store_transfer_state(reactor: &mutable Reactor, slot: UInt8, metadata: UInt32) -> ()
+        effects { read(reactor), write(reactor) } terminates
+    {
+        let selected = peer_metadata(reactor.metadata, slot) / ALPN_UNIT modulo 4
+        store_metadata(reactor, slot, bitwise_or(metadata, selected * ALPN_UNIT))
     }
 
     private function active(metadata: UInt32) -> Bool terminates {
@@ -375,15 +385,23 @@ implementation TcpTlsReactor of TlsReactor {
         handshake_status(state.value)
     }
 
-    function advance(reactor: &mutable Reactor, slot: UInt8, generation: UInt64, now: UInt64) -> TlsHandshakeState {
+    function advance(reactor: &mutable Reactor, slot: UInt8, generation: UInt64, now: UInt64) -> TlsHandshakeState
+        imports E = TlsBackend
+    {
         if slot > 1 or reactor.metadata >= CANCELLED { return TlsHandshakeFailed }
         let peer = read_peer(reactor, slot)
         if matches_peer(peer, generation) == false or authenticated(peer.metadata) { return TlsHandshakeFailed }
         if now >= peer.deadline { retire_peer(reactor, slot); return TlsHandshakeTimedOut }
         let status = handshake_step(reactor, slot)
         if status == STEP_AUTHENTICATED or status == STEP_AUTHENTICATED_WITH_PLAINTEXT {
+            let mutable empty: [UInt8; 1] = [0; 1]
+            let selected = E.call_peer(&mutable reactor.sessions, slot, 14, &mutable empty[0..0])
+            if selected.status != 0 or selected.value > 3 {
+                retire_peer(reactor, slot)
+                return TlsAlpnRejected
+            }
             let buffered = if status == STEP_AUTHENTICATED_WITH_PLAINTEXT { WANT_PLAINTEXT } else { 0 }
-            store_metadata(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_READ + buffered)
+            store_metadata(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_READ + buffered + selected.value * ALPN_UNIT)
             return TlsAuthenticated
         }
         if status == STEP_READ {
@@ -402,6 +420,18 @@ implementation TcpTlsReactor of TlsReactor {
         if status == 7 { return TlsAlpnRejected }
         if status == 8 { return TlsHandshakeClosed }
         TlsHandshakeFailed
+    }
+
+    function negotiated_protocol(reactor: &Reactor, slot: UInt8, generation: UInt64) -> Option<TlsAlpn> {
+        if slot > 1 or generation == 0 { return None }
+        let current = if slot == 0 { reactor.first_generation } else { reactor.second_generation }
+        let metadata = peer_metadata(reactor.metadata, slot)
+        if generation != current or active(metadata) == false or authenticated(metadata) == false { return None }
+        let selected = metadata / ALPN_UNIT modulo 4
+        if selected == 1 { return Some(TlsHttpOne) }
+        if selected == 2 { return Some(TlsHttpTwo) }
+        if selected == 3 { return Some(TlsPostgresql) }
+        Some(TlsNoAlpn)
     }
 
     private function flush(network: &mutable N.ServerGroup, sessions: &mutable E.ServerSessions,
@@ -456,7 +486,7 @@ implementation TcpTlsReactor of TlsReactor {
         // receive asks the engine for buffered plaintext or its final status.
         let buffered = state.status != 0 or state.value / 8 modulo 8 != 0
         let immediate = if buffered { WANT_PLAINTEXT } else { 0 }
-        store_metadata(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_READ + immediate)
+        store_transfer_state(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_READ + immediate)
     }
 
     private function retrying(metadata: UInt32) -> Bool terminates {
@@ -472,7 +502,7 @@ implementation TcpTlsReactor of TlsReactor {
         }
     {
         let count = UInt32(accepted modulo 8192)
-        store_metadata(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_WRITE + RETRY_SEND + count * ACCEPTED_UNIT)
+        store_transfer_state(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + WANT_WRITE + RETRY_SEND + count * ACCEPTED_UNIT)
         TlsWouldBlock(TlsWrite)
     }
 
@@ -492,7 +522,7 @@ implementation TcpTlsReactor of TlsReactor {
         let operation: UInt32 = if retrying(metadata) { 11 } else { 10 }
         let retained = E.call_peer(&mutable reactor.sessions, slot, operation, scratch)
         if retained.status != 0 { return transfer_failed(reactor, slot, retained.status) }
-        let mutable accepted = UnsignedWord(metadata / ACCEPTED_UNIT)
+        let mutable accepted = UnsignedWord((metadata modulo ALPN_UNIT) / ACCEPTED_UNIT)
         let initial = flush(&mutable reactor.network, &mutable reactor.sessions, slot)
         if initial == STEP_WRITE { return suspend_send(reactor, slot, accepted) }
         if initial != 0 { return transfer_failed(reactor, slot, initial) }
@@ -534,7 +564,7 @@ implementation TcpTlsReactor of TlsReactor {
         effects { read(reactor), write(reactor) }
     {
         let wanted = if direction == TlsWrite { WANT_WRITE } else { WANT_READ }
-        store_metadata(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + wanted)
+        store_transfer_state(reactor, slot, PEER_ACTIVE + PEER_AUTHENTICATED + wanted)
         TlsWouldBlock(direction)
     }
 

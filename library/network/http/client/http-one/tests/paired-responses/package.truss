@@ -1,0 +1,10 @@
+package "http-paired-responses-proof" {
+    requires BufferedBytes from "truss/io/buffered-bytes" version "1.0.0"
+    bind BufferedBytes to provider "truss/io/buffered-bytes/inline" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+    requires HttpClient from "truss/network/http/client/http-one" version "1.0.0"
+    bind HttpClient to provider "truss/network/http/client/http-one/http-one-client" version "1.0.0"
+    requires Http from "truss/network/http" version "1.0.0"
+    bind Http to provider "truss/network/http/http-one" version "1.0.0"
+}

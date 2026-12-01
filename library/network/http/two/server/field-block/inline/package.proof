@@ -1,0 +1,57 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoServerFieldBlock.begin {
+  subject 3d43d53394a9b63e7283a99149e33b6c49bbe978ad5599fb311022c10610d4ec
+}
+
+claim operation InlineHttpTwoServerFieldBlock.offer {
+  subject d4a34448b3c1cc57393bc85fa72bb8bdacbe4cb4bd353684c11aa416f5ddb7c4
+}
+
+claim support InlineHttpTwoServerFieldBlock.append {
+  subject e1bd27dd0a715f716dfe77912e374867b1ab3974f131c62f8a2f7ad70648dc29
+  root e99d1df798624da82497752dd906b59e9aa39521a128bbc8c6cbef0dec256bd5
+  root c9bed4592af76c57b1299d849477db6631a4d77c1ea76aa0d52628a1465263e2
+  root 467ca6660cac663b9833eecb3bcd422326d0ac8d6576790350ba6e2fbeeb705a
+  root 45a75fe3976e3c5187a446820c1585daafde2306c13b3af07855b13d88ff2ddb
+}
+
+claim support InlineHttpTwoServerFieldBlock.fragment {
+  subject bdebb94c5563c20ac494bbdcff50f453f42b1fb9307b63f45ef017e9e346e846
+}
+
+claim support InlineHttpTwoServerFieldBlock.sequence {
+  subject 4c191b4bd0273d21aa3e1b25791d5f363972b3c501c5a0d218724fda3cc25795
+}
+
+witness affine e99d1df798624da82497752dd906b59e9aa39521a128bbc8c6cbef0dec256bd5 for 176cbf1da3f9c7a2a6e01679632d71420e00d2e0834a87bcda4fd68bc1d5a90a {
+  premise 3
+  premise 6
+  negated-goal
+  combine 1 * @0 + 1 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine c9bed4592af76c57b1299d849477db6631a4d77c1ea76aa0d52628a1465263e2 for 3581b1a62cc74ef488c6feb54f1cbc7d893120b972caef2aba94871893e2b01d {
+  premise 4
+  premise 7
+  negated-goal
+  combine 1 * @0 + 1 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 467ca6660cac663b9833eecb3bcd422326d0ac8d6576790350ba6e2fbeeb705a for 4fe9e9856ae555d79f7f356071f968d9c4fbf0829887711f3c407b7f76629e39 {
+  premise 0
+  premise 5
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @3 + 1 * @0
+}
+
+witness affine 45a75fe3976e3c5187a446820c1585daafde2306c13b3af07855b13d88ff2ddb for f67c87667aa949909e0524898e2f87d8bba405ad9092958dad243187c843d176 {
+  premise 2
+  premise 9
+  negated-goal
+  combine 1 * @0 + 1 * @1
+  combine 1 * @2 + 1 * @3
+}

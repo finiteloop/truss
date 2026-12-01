@@ -1,0 +1,4 @@
+package "http-two-preface-reject" {
+    requires HttpTwoPreface from "truss/network/http/two/preface" version "1.0.0"
+    bind HttpTwoPreface to provider "truss/network/http/two/preface/inline" version "1.0.0"
+}

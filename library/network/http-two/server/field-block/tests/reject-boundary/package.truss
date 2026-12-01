@@ -1,4 +1,0 @@
-package "http-two-server-field-block-reject-boundary" {
-    requires HttpTwoServerFieldBlock from "truss/network/http-two/server/field-block" version "1.0.0"
-    bind HttpTwoServerFieldBlock to provider "truss/network/http-two/server/field-block/inline" version "1.0.0"
-}

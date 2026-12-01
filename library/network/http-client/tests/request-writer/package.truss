@@ -1,4 +1,0 @@
-package "http-client-request-writer-test" {
-    requires HttpClient from "truss/network/http-client" version "1.0.0"
-    bind HttpClient to provider "truss/network/http-client/http-one-client" version "1.0.0"
-}

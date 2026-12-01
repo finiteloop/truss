@@ -1,0 +1,16 @@
+enum HuffmanResult {
+    HuffmanDecoded(UnsignedWord), HuffmanMalformed(UnsignedWord), HuffmanOutputLimit(UnsignedWord),
+}
+
+contract HpackHuffman {
+    // Decode the encoded octets of one HPACK string. Only HuffmanDecoded
+    // publishes a complete string. Every outcome counts the emitted prefix.
+    function decode(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> HuffmanResult
+        effects { read(input), write(output) }
+        ensures match result {
+            HuffmanDecoded(count) => count <= output.len and 5 * to_natural(count) <= 8 * to_natural(input.len),
+            HuffmanMalformed(count) => count <= output.len and 5 * to_natural(count) <= 8 * to_natural(input.len),
+            HuffmanOutputLimit(count) => count == output.len and 5 * to_natural(count) <= 8 * to_natural(input.len),
+        }
+        terminates
+}

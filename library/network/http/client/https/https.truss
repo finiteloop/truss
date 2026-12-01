@@ -1,0 +1,31 @@
+enum HttpsConnect { HttpsEstablished, HttpsInvalidPeer, HttpsPeerRejected, HttpsConnectTimedOut, HttpsConnectFailed(UInt32) }
+enum HttpsProtocol { HttpsUnavailable, HttpsHttpOne, HttpsHttpTwo }
+enum HttpsTransferState { HttpsProgress, HttpsPeerClosed, HttpsTransferTimedOut, HttpsTransferFailed }
+record HttpsTransfer { status: HttpsTransferState, count: UnsignedWord, error: UInt32 }
+
+contract HttpsClient {
+    opaque resource type Connection
+    opaque resource type Stream
+
+    // Authenticate the peer and offer HTTP/2 and HTTP/1.1 on the same TLS handshake.
+    // An empty trust path selects the platform roots.
+    function connect(peer: &Slice<UInt8>, port: UInt16, trust_path: &Slice<UInt8>, timeout_ms: UInt32) -> Connection
+        effects { host_io, read(peer), read(trust_path) }
+    function connect_status(connection: &Connection) -> HttpsConnect effects { read(connection) } terminates
+
+    // An authenticated peer without ALPN uses HTTP/1.x. A failed connection reports unavailable.
+    function protocol(connection: &Connection) -> HttpsProtocol effects { read(connection) } terminates
+
+    // Keep the connection outcome before transferring its stream. Every result
+    // must be closed. A failed connection produces an inert stream.
+    function finish(connection: Connection) -> Stream
+
+    function send_until(stream: &mutable Stream, input: &Slice<UInt8>, deadline: UInt64) -> HttpsTransfer
+        effects { host_io, read(stream), write(stream), read(input) }
+        ensures result.count <= input.len
+    function receive_until(stream: &mutable Stream, output: &mutable Slice<UInt8>, deadline: UInt64) -> HttpsTransfer
+        effects { host_io, read(stream), write(stream), write(output) }
+        ensures result.count <= output.len
+
+    function close(stream: Stream) -> () effects { host_io }
+}

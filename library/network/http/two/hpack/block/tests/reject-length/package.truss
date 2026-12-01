@@ -1,0 +1,4 @@
+package "hpack-block-reject-length" {
+    requires HpackBlock from "truss/network/http/two/hpack/block" version "1.0.0"
+    bind HpackBlock to provider "truss/network/http/two/hpack/block/inline" version "1.0.0"
+}

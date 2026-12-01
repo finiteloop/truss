@@ -61,8 +61,9 @@ mkdir -p "$sources" "$stage/work" "$install_root/bin" "$install_root/share/truss
             case "$path/" in
                 library/network/tls-stream/tests/openssl/*|\
                 library/network/dns/configured/client/tests/loopback/*|\
-                library/network/http-server/tests/reactor/*|\
-                library/network/http-two/tests/reactor/*|\
+                library/network/http/server/request-plan/tests/reactor/*|\
+                library/network/http/two/tests/reactor/*|\
+                library/network/http/server/tests/mixed/*|\
                 library/database/sql/pool/owned/tests/postgres/*|\
                 library/database/sql/pool/owned/tests/sqlite/*|\
                 library/io/rooted-files/tests/stream-relay/linux/*|\

@@ -1,6 +1,6 @@
 package "tls13-live-client" {
-    requires TlsStream from "truss/network/tls-stream" version "1.0.0"
-    bind TlsStream to provider "truss/network/tls-stream/tcp" version "1.0.0"
+    requires TlsStream from "truss/network/tls-stream" version "1.1.0"
+    bind TlsStream to provider "truss/network/tls-stream/tcp" version "1.1.0"
     requires Clock from "truss/system/clock" version "1.0.0"
     bind Clock to provider "truss/system/clock/system" version "1.0.0"
     requires Process from "truss/system/process" version "1.0.0"

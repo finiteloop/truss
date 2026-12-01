@@ -1,4 +1,0 @@
-alphabet run tracked
-vectors run tracked
-vectors-replay at tests/vectors replay
-reject-count reject proof.assertion

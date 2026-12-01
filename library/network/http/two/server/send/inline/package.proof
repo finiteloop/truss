@@ -1,0 +1,36 @@
+truss-proof-v1
+
+claim operation InlineHttpTwoServerSend.adjust {
+  subject f7141285825b7a5157db6dbc95403d4d0320a9349d47f7edada3bd79402f3546
+}
+
+claim operation InlineHttpTwoServerSend.begin {
+  subject 30290b0d5fea6287e9fe474efbec9b57d3f39c251ee044543d08806505b18ff6
+}
+
+claim operation InlineHttpTwoServerSend.commit {
+  subject 240a9a98e64fab808646e0c3bc4dff19c9acd875a838f828f65655268462779e
+}
+
+claim operation InlineHttpTwoServerSend.increase {
+  subject 4ebd93607aaf1674fde7201f2bf87b75182747009eb54eb74f29b8cf314e2c67
+  root 70fc0b5015e7846d21226cc65bf1d3c73b8d9674b2566cdf374bfe687ab5ae8d
+}
+
+claim operation InlineHttpTwoServerSend.offer {
+  subject 31fa30c7b64def10374b51e4871fd2d2d1914482e5d42a07bce8df1a3cf4b35d
+}
+
+claim operation InlineHttpTwoServerSend.offer_stream {
+  subject 67056a0f0281e1ecb78ae29bd505c4cccdd20e9dcbf67282e4b53ce112510834
+}
+
+witness affine 70fc0b5015e7846d21226cc65bf1d3c73b8d9674b2566cdf374bfe687ab5ae8d for bdd4e88202c0fb070c3c762aeaa71ed710f29de7912d955b2e25c9e6be13347d {
+  premise 0
+  premise 1
+  premise 2
+  premise 9
+  combine 1 * @2 + 1 * @0
+  combine 1 * @3 + 1 * @4
+  combine 1 * @1 + 1 * @5
+}

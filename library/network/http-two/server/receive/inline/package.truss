@@ -1,7 +1,0 @@
-package "truss/network/http-two/server/receive/inline" {
-    requires HttpTwoServerReceive from "truss/network/http-two/server/receive" version "1.0.0"
-    requires HttpTwoReceiveFlow from "truss/network/http-two/receive-flow" version "1.0.0"
-    bind HttpTwoReceiveFlow to provider "truss/network/http-two/receive-flow/inline" version "1.0.0"
-    requires HttpTwoServerRequestBody from "truss/network/http-two/server/request-body" version "1.0.0"
-    bind HttpTwoServerRequestBody to provider "truss/network/http-two/server/request-body/inline" version "1.0.0"
-}

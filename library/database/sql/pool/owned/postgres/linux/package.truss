@@ -1,5 +1,5 @@
 package "truss/database/sql/pool/owned/postgres" {
     requires SqlOwnedPool from "truss/database/sql/pool/owned" version "1.0.0"
     requires Sql from "truss/database/sql" version "1.0.0"
-    bind Sql to provider "truss/database/postgres/client" version "1.0.0"
+    bind Sql to provider "truss/database/postgres/client" version "1.1.0"
 }

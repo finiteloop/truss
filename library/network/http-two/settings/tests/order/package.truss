@@ -1,4 +1,0 @@
-package "http-two-settings-tests" {
-    requires HttpTwoSettings from "truss/network/http-two/settings" version "1.0.0"
-    bind HttpTwoSettings to provider "truss/network/http-two/settings/inline" version "1.0.0"
-}

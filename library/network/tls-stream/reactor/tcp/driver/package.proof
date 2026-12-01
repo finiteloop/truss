@@ -1,209 +1,217 @@
 truss-proof-v1
 
 claim operation TcpTlsReactor.accept {
-  subject a06eff031d53f91c0cd8e7651ff5d48af532ab6007d5cbdf3952d0458ff7c1af
+  subject ef6092dc5538cc06cebc622b623df3f1957fa94c52a883f3e0083c460600cc2a
 }
 
 claim operation TcpTlsReactor.advance {
-  subject db2cc4ad8dfee95404e334481ceccd95532e008173d0d206ea8894f81afb090f
+  subject b9ade3b0a9e55679c63ee74b975774f966e35c44235d3eaac7ddd7ed7190918b
 }
 
 claim operation TcpTlsReactor.close {
-  subject e585b5ab320f9779b41603016288145ee249c59af88d4926e8941e160beddf8b
+  subject e1095d65e83125cbd1620e7c9f126ba71475fbd98c92dbfffbb7f5d6f43ff045
 }
 
 claim operation TcpTlsReactor.listen {
-  subject a773d8d76080c1eed172af498c075bc06d4bfc631a39577cb6156da986867a18
+  subject 76b0134e24edbc185ff03881344e87257354f456d69938f681554239d020de32
 }
 
 claim operation TcpTlsReactor.local_port {
-  subject 39660eda4ebd72d3330de091ffb479bb571490b0f98bb51e87a50ecb16670249
+  subject 3676d1e7a89a679c2b815e93e1f38cbd61414d7b43faaa49312fbf6abe46b01a
+}
+
+claim operation TcpTlsReactor.negotiated_protocol {
+  subject def11eeb9f2478c3360642d44f2c75ce8078fde7e5aee2c3ad84d3197c602a33
 }
 
 claim operation TcpTlsReactor.ready {
-  subject db5b4cf1be46ef549cf6951878fea55aafe4c25f1087d346ffb1c4ed73075a61
+  subject 43584227b52f9c7d440613f5f6113e076b5f5598e249335f2beb069bf0789b4b
 }
 
 claim operation TcpTlsReactor.receive {
-  subject 9a36145ed27dc1d2b15425d1ed03eb9032ba47839abde8971745833425787a5f
+  subject 7e96b69876f2b1a9bf6b88876b541a730baa3a88c2fb1e335eb2102cd32559d1
 }
 
 claim operation TcpTlsReactor.request_wake {
-  subject 243e6e8f0cc6c2bc21a798121db37d5121845d7a6fea1ce2a7e03be47a83f7ad
+  subject cc670108c543fc92f662c12177154687eb94cc246eac8a905f84ef344af64020
 }
 
 claim operation TcpTlsReactor.retire {
-  subject 3085328e2fe008cbfc87181b284f77809b1bde376f49fdbade6898963945f807
+  subject e8b352fd1a09c4dca9ab9b9fd564551550162e440ba1029fe680fef22b0b3c4d
 }
 
 claim operation TcpTlsReactor.send {
-  subject 5163fb33bdc4666051e0358947ef16c4171b36459f2cd1ce4d0eb070006acc5d
+  subject 203768f7ba924d1d7af10c481c5ad1d19c4640ad8361a55d271a5819441a22b2
 }
 
 claim operation TcpTlsReactor.wait {
-  subject 2d5cf5071b48db3f44a04807bc89dba3d7a4bd0dab83d7142b7ed78702b5ea66
+  subject 589fb7cd071276bc89449a5f604992086bebd14ee8f436c124be94cfc98a1992
 }
 
 claim support TcpTlsReactor.active {
-  subject a4966c3d731f3e9d05becbe4abd0b0d6555edfda5e88c332516abf31291937cc
+  subject a0ff5963f5395ac054d3cf00237f5debdc6ac56df35fa22c449ccf7f0783f279
 }
 
 claim support TcpTlsReactor.authenticated {
-  subject 0985b7907c69c77066da6c18c296c63c07f097b75b1ea0e97aea607c10118427
+  subject 0369d1688be3e8b56e348619a5ff55b0a281add9d8de7aae765f3ba68f4c70c5
 }
 
 claim support TcpTlsReactor.buffered_events {
-  subject 8f2f729235b408de06d7bac012eb0ca4bee573351b3749cab8f28b163d3e162f
+  subject 4b79f9acc79f19235bfb41f2efcf2bf0da1bd5e4f47bda359330cff2ac95430e
 }
 
 claim support TcpTlsReactor.dispatch {
-  subject 99d0cbabb04607291c7b58147e9d51000c816ca1ac7d2af55d46f310457946f1
+  subject 7f14cd2e6f4918e79d1d3a6bce31d45633bf46be8bf64fa7a46d26313d235317
 }
 
 claim support TcpTlsReactor.dispatch_interest {
-  subject e90671b5a2f40a196113d3330f2f911a4b0563c3421b0efcde23ed2dfdfefc17
+  subject 285ad5e28f70c9002f04421f6bec5b7ce13ed062b4b298d8a4a413c28a1b5ca6
 }
 
 claim support TcpTlsReactor.emit {
-  subject c50cc13ec31f03be5ef69ca65bde2c0a752f5121641916c86f17b9b33ed85cb0
+  subject 210ae749c0181efe7799a4e962f710537d4e76aa39d4adf6743e17831c04ea84
 }
 
 claim support TcpTlsReactor.empty_batch {
-  subject b544304b60541a3300f3aba55b8fca99d63c5701edbe87347bc002497c8e0392
+  subject cb825cd52cb5d083a27333bf53a7514c300de20d51335543e9ab68d5c79f6fa3
 }
 
 claim support TcpTlsReactor.endpoint_address {
-  subject feb4483cd121435fe82a843c9a75c830a7feaf422ea998fa7bd14a20f560b4da
+  subject 3ca789427ee31f3d89e883878e61eb120c47ae395fd8d63b44ca4bada0663c2d
 }
 
 claim support TcpTlsReactor.event_bits {
-  subject 5f793547d819364b54c7e1817b425d5d1f5d0bc2ed06ec2d2a0d3d4236d7aafc
+  subject 5ccedfd7d74b715b32d54e96533f13da36ecdd2b969035c12bf070e4dde15a64
 }
 
 claim support TcpTlsReactor.feed {
-  subject dc676eb0fb84586fbb1b352e43cffc9b9fc0bead14be0a514ad693eb97b49921
+  subject 59335249466671688593d5844c9bd9eb8bd212dc41fbc6d1d9f59d30d5acfc0c
 }
 
 claim support TcpTlsReactor.flush {
-  subject 95b1355a6526fb8034aaee008dcb8d2cc4b0df24c141d2e7c38af68215add82a
+  subject 39fc80ff1d87b89dce40a2c6839c220427f437ab7e0789e57eade3de5b8e237d
 }
 
 claim support TcpTlsReactor.handshake_status {
-  subject e8486cbb244e37a2d102ceebb08816fc556348583d8c405be06034b750a181d1
+  subject d4447bcec647c3ab9c2ce8e7d80709b666bc5f75519a7faf6e6def55368853e1
 }
 
 claim support TcpTlsReactor.handshake_step {
-  subject 724b87514a73e14fec713170c6e7e4ccc9a4248270cbe216b8a37bf353c908cd
+  subject 2ea6d38dd9a936d339bfe4a40b675a713391efac7bcfc722b16e4501d4e3711e
 }
 
 claim support TcpTlsReactor.interest {
-  subject be40399fe411960fc505e3b761e10374c706835d4d569edde356b40f5dc51e5c
+  subject 182ac6fd2fbf76556c7ca81173bb7204882a75e3c90233754c162fd63ec05077
 }
 
 claim support TcpTlsReactor.matches_peer {
-  subject 53765b9a7949fe118a120892e2e3acadd1c1d9c432580b031997b1cfea5e848e
+  subject 0e27a665e9c4d711cd805831ad0c220f11fbd7702463adcf578ba69cf11f0fc7
 }
 
 claim support TcpTlsReactor.notify_close {
-  subject f5d4bb3382de190465d0b5a70719bf1b91565174d68cbbc1e8d9e866a028c5a4
+  subject 54030f7d09ab00659b5d55be425ec4616b9af0a08daa17f62e0af64c2aa6831d
 }
 
 claim support TcpTlsReactor.observed_flags {
-  subject 8bed6795bf404bf7cda0c42f513e0c78c8b84e3db6dc3029ed13acad00883c80
+  subject d906e39d911f8ee669178d5f631d9585a3e5806346c0fa0621e840325e4e6a59
 }
 
 claim support TcpTlsReactor.peer_metadata {
-  subject 17e6b4b02962d65cec6ea15ec4607d7ccee9f7ff0a71fde3392cbf514d402f16
+  subject a607d3ab3639f1ace648648cb87c3d9a372632f9ff0882c26e96e98ae16d3ff0
 }
 
 claim support TcpTlsReactor.plaintext {
-  subject 923a0a501ec8a3424d90d380ddfa3b180d58e4f74ae76f8742e93794ad2d020a
+  subject 66dbe80a4dc38cc7b662c588aa1f91e0e4bc068faf8524208f3a6d0573c30382
 }
 
 claim support TcpTlsReactor.poll {
-  subject 55cfd85823abcc931983549bd48554511021b9c203b9078699cd1a74950339c6
+  subject 433b67851669a370d31b85362e035fba2ad44e54562d0b73923128486ef11f53
 }
 
 claim support TcpTlsReactor.poll_duration {
-  subject f2ac06c29a1bd1221f628b9b11d2d8745918aa89a4e42f29da08b95b66751ae2
+  subject 8228ca28c8aeb39ce816ad8ae6ac95e04630198c3b6819fbbf2f2abbd482dedf
 }
 
 claim support TcpTlsReactor.protocol {
-  subject a396b7217306b1076c60dc1272b81fe2290fdfd98746e2a72a89b2d9a08b5324
+  subject 435e948a1fe5ac07647ac1a3e77b01051a28fcebab7b44b600a756a83dc2c849
 }
 
 claim support TcpTlsReactor.queue_close {
-  subject 7189f62078de8301d5f6985d9607add719ac1e303afb2a0b95e2554d9685bfcd
+  subject d33db32eed1e452e2b012eaf125f218dab6e051042bf8543360eae0d9d651039
 }
 
 claim support TcpTlsReactor.read_peer {
-  subject 9357b7d5f616f727269d2b09bf02b93722ad17329c499c29f5563dd57c11071f
+  subject 0334648668140cffd4b987bc1fee1b44f1840769072f4895ad338db4c71929b3
 }
 
 claim support TcpTlsReactor.read_pem {
-  subject 6ef8d9eba59088f8f2bb8aa7d5d711942b073e43e2ade35ed2c3e2fa01a50926
+  subject 5a012155dfd697664a06c3fc073f9fad6a2ab67d680d432126f38dfbf6df6732
 }
 
 claim support TcpTlsReactor.receive_staged {
-  subject d307e451d6d6b02af3eca1013d79a7798490bb9d1cd530ae437d12fd8c974f12
+  subject 2ef0dcd7aacd7842951787400c399d00f003bc8ebdc74b8994eb4098a5ac1bb8
 }
 
 claim support TcpTlsReactor.report_batch {
-  subject 6398e59ca213188c869c0fe478a30a9bf76947d73ceb95bea2b36ea005d2494e
+  subject 710566771e3d6b2ba5d02f7da8708d31bef466cd4a24c6085dbb41263dffd7da
 }
 
 claim support TcpTlsReactor.retire_peer {
-  subject 060cfb2daf84526edbed909d1a8b88b8056eba146d7eb78a96c0f58402c10959
+  subject 71a45930dd283638e9b7cd785d82dc748d0b9b067bd4dd262eff9cb6281fc2e2
 }
 
 claim support TcpTlsReactor.retrying {
-  subject 7e03ab447a734316fd0ed719777d8a2184922f0ba093d95df0842e76bba19d42
+  subject 946d7dc8a6d993c605252dc521ae670e48cdd04d940bd69be378509335cb94f7
 }
 
 claim support TcpTlsReactor.reusable {
-  subject 792e95b2f5cfd7346dd1d5931f2e09a30b44237dd74cca7547d26a613c171a28
+  subject bcf48667eb03679534db9b7f21f6a3ab74ae975ef8a51b9ed86b07ecdb81c1f1
 }
 
 claim support TcpTlsReactor.send_staged {
-  subject 5f05675060b07e2bf76ef7433d76a940968e91f05c2cecb552653c73da3b6c69
+  subject 3dfddcc6eeef732202074440a4f74bae0eb3bd5070b1f1cdac9151b67ec106e8
 }
 
 claim support TcpTlsReactor.server_configuration {
-  subject 0986a8a393a1ff76a7df9bd3ce70213dce0f8d4694a2d15fab0b5a2ead0a6afa
+  subject 6b9fa14045277a002bcb5fc70485e684ee7ec6fcc4b2d7577a085317ec9cb10d
 }
 
 claim support TcpTlsReactor.socket_interest {
-  subject 84acf8bad919f7b1e13a7d0b1806ad4e99d9ca4273d9ce5eaafd3a7fd55eeca4
+  subject 05b42abc1f3b5f164a37b51215a5530ac804bffcc9e0de51505582b80a649a3e
 }
 
 claim support TcpTlsReactor.state_bits {
-  subject e0d9453555f13c61dac3536d48cb3e2eeae1210ca9f98a0dcdc6420bb85d3f68
+  subject cb9daa9be11ce352616921a80c870e1ed00c1e2c07c86b0cfbd9297f46c8b92d
 }
 
 claim support TcpTlsReactor.store_metadata {
-  subject dde9fb8306dd29197031d8b6cd124e368191d9da6df7040e341189c7b964aa1c
+  subject 60336caf814150489954a8e72ba09dcdd2b392cb843ee66623944cb35796c5b9
+}
+
+claim support TcpTlsReactor.store_transfer_state {
+  subject b498e9c36c48108429b24ca89c828c053031d0406ecfd39a6f9442414178f736
 }
 
 claim support TcpTlsReactor.suspend_receive {
-  subject c837d7ac4d9475aa648ff0e3e6f6a55dc2d15aff67729ec3fade89663f8d2635
+  subject f0c5ede818d32804f3d26413abce1ce3ac2b09b6f2bce1f47a3fa2305716c896
 }
 
 claim support TcpTlsReactor.suspend_send {
-  subject 8023bd40d30616a7e19c773069226e3bdd848025163c8db19b373e3fd05e4fad
+  subject c12d188c4e8bacb46aa3beef4c13408dcf69008fa2b5c1cb576c113866acb79e
 }
 
 claim support TcpTlsReactor.transfer_failed {
-  subject 593ac080c60f30549fda13b8373d881fc3c60c7fb7609904af6081ae193c13e9
+  subject cea43afcbc5b91cb3c42dbb2abaad5669f27c475e4fc57c84735b9f77c0eeac5
 }
 
 claim support TcpTlsReactor.transfer_ready {
-  subject 65237180a0be13dfbebe950b64ca2836f3ff587fab65a4ede1b7f33b05c61208
+  subject 31a93583f1a03734f748dcc064c29ce85adeba5762b5710f369722f4e08ef0e2
 }
 
 claim support TcpTlsReactor.wait_duration {
-  subject 6ae55e91c133ae8d25d677058f0c7dede584423204a6a39e821ecbd3d48ca4b0
+  subject a5df9c7c81e11646a90bc5db233f995fdc02aad64031b86770ff60988d0b2449
 }
 
 claim support TcpTlsReactor.watch {
-  subject 28e560b5d471784f5063fc633825d91c8648ca182f15651e519dd703f84a4e4a
+  subject 76337b8fc0d3c3d168b7659753191869656050a4f737a4e803cc8f3d5746c839
 }

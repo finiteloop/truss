@@ -29,6 +29,7 @@ implementation TcpTlsStream of TlsStream {
     private function alpn_word(alpn: TlsAlpn) -> UInt64 ensures result <= 3 terminates {
         match alpn {
             TlsNoAlpn => 0, TlsHttpOne => 1, TlsHttpTwo => 2, TlsPostgresql => 3,
+            TlsHttpAuto => 0,
         }
     }
 
@@ -56,6 +57,7 @@ implementation TcpTlsStream of TlsStream {
         match alpn {
             TlsNoAlpn => EngineNoAlpn, TlsHttpOne => EngineHttpOne,
             TlsHttpTwo => EngineHttpTwo, TlsPostgresql => EnginePostgresql,
+            TlsHttpAuto => EngineHttpAuto,
         }
     }
 
@@ -260,7 +262,9 @@ implementation TcpTlsStream of TlsStream {
         E.abort(&mutable handshake.engine)
     }
 
-    function advance(handshake: &mutable Handshake, now: UInt64, deadline: UInt64) -> TlsHandshakeState imports N = TcpTurn {
+    function advance(handshake: &mutable Handshake, now: UInt64, deadline: UInt64) -> TlsHandshakeState
+        imports N = TcpTurn, E = TlsBackend
+    {
         if now >= deadline { retire_handshake(handshake, 3); return TlsHandshakeTimedOut }
         if handshake.deadline != deadline { retire_handshake(handshake, 3); return TlsHandshakeFailed }
         if handshake.status != 0 { return handshake_state(handshake.status) }
@@ -272,6 +276,17 @@ implementation TcpTlsStream of TlsStream {
         if established == false { retire_handshake(handshake, 3); return TlsHandshakeFailed }
         let status = handshake_step(&mutable handshake.engine, &mutable handshake.socket)
         if status == STEP_AUTHENTICATED or status == STEP_AUTHENTICATED_WITH_PLAINTEXT {
+            if handshake.alpn == TlsHttpAuto {
+                let mutable empty: [UInt8; 1] = [0; 1]
+                let report = E.call(&mutable handshake.engine, 14, &mutable empty[0..0])
+                if report.status != 0 or report.value > 2 {
+                    retire_handshake(handshake, 7);
+                    return TlsAlpnRejected
+                }
+                handshake.alpn = if report.value == 2 { TlsHttpTwo } else {
+                    if report.value == 1 { TlsHttpOne } else { TlsNoAlpn }
+                }
+            }
             handshake.status = status
         } else {
             if status != STEP_READ and status != STEP_WRITE { retire_handshake(handshake, status); }

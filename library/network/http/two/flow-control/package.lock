@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/two/flow-control 499bd59657cf7ae7f94196e712e693008ad014b68b7f430c176eeafe08dc274e

@@ -1,5 +1,0 @@
-package "truss/network/http-two/header-fragment/inline" {
-    requires HttpTwoHeaderFragment from "truss/network/http-two/header-fragment" version "1.0.0"
-    requires ByteOrder from "truss/encoding/byte-order" version "1.0.0"
-    bind ByteOrder to provider "truss/encoding/byte-order/inline" version "1.0.0"
-}

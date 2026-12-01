@@ -10,6 +10,7 @@ implementation TcpTls of Tls {
     const TIMED_OUT: UInt32 = 11
     const WAIT_INPUT: UInt32 = 12
     const WAIT_OUTPUT: UInt32 = 13
+    const HTTP_AUTHENTICATED: UInt32 = 256
 
     representation Stream { engine: TlsBackend.Session, socket: TcpTurn.Stream, status: UInt32, transfer_status: UInt32 }
 
@@ -65,7 +66,7 @@ implementation TcpTls of Tls {
         }
     }
 
-    private function open_engine(peer: &Slice<UInt8>, trust_path: &Slice<UInt8>) -> E.Session
+    private function open_engine(peer: &Slice<UInt8>, trust_path: &Slice<UInt8>, negotiate_http: Bool) -> E.Session
         imports E = TlsBackend, C = TlsEngineConfiguration, K = TlsCredentials
         effects { host_io, read(peer), read(trust_path) }
     {
@@ -80,7 +81,8 @@ implementation TcpTls of Tls {
             }
         }
         let mutable configuration: [UInt8; CONFIGURATION_BYTES] = [0; CONFIGURATION_BYTES]
-        let length = C.encode(EngineHttpClient, EngineHttpOne, peer, &roots[0..count], &mutable configuration)
+        let policy: C.TlsEngineAlpn = if negotiate_http { EngineHttpAuto } else { EngineHttpOne }
+        let length = C.encode(EngineHttpClient, policy, peer, &roots[0..count], &mutable configuration)
         E.open(&configuration[0..length])
     }
 
@@ -241,7 +243,7 @@ implementation TcpTls of Tls {
         if deadline == 0 {
             return Stream { engine: E.open(&""), socket: N.idle(), status: IO_FAILURE, transfer_status: IO_FAILURE }
         }
-        let mutable engine = open_engine(peer, trust_path)
+        let mutable engine = open_engine(peer, trust_path, false)
         if E.configured(&engine) == false {
             let status = if trust_path.len == 0 { INVALID } else { IO_FAILURE }
             return Stream { engine: engine, socket: N.idle(), status: status, transfer_status: IO_FAILURE }
@@ -261,9 +263,58 @@ implementation TcpTls of Tls {
         Stream { engine: engine, socket: socket, status: status, transfer_status: if status == OK { OK } else { IO_FAILURE } }
     }
 
+    function connect_http(peer: &Slice<UInt8>, port: UInt16, trust_path: &Slice<UInt8>, timeout_ms: UInt32) -> Stream
+        imports E = TlsBackend, N = TcpTurn
+    {
+        if timeout_ms == 0 {
+            return Stream { engine: E.open(&""), socket: N.idle(), status: TIMED_OUT, transfer_status: IO_FAILURE }
+        }
+        let kind = peer_kind(peer)
+        if port == 0 or kind == 0 or valid_trust_path(trust_path) == false {
+            return Stream { engine: E.open(&""), socket: N.idle(), status: INVALID, transfer_status: IO_FAILURE }
+        }
+        let deadline = deadline_after(timeout_ms)
+        if deadline == 0 {
+            return Stream { engine: E.open(&""), socket: N.idle(), status: IO_FAILURE, transfer_status: IO_FAILURE }
+        }
+        let mutable engine = open_engine(peer, trust_path, true)
+        if E.configured(&engine) == false {
+            let status = if trust_path.len == 0 { INVALID } else { IO_FAILURE }
+            return Stream { engine: engine, socket: N.idle(), status: status, transfer_status: IO_FAILURE }
+        }
+        let mutable socket = start_socket(peer, kind, port, deadline, false)
+        let mutable dial = finish_dial(&mutable socket, deadline)
+        if kind == 1 and dial == IO_FAILURE {
+            N.close_stream(socket);
+            socket = start_socket(peer, kind, port, deadline, true)
+            dial = finish_dial(&mutable socket, deadline)
+        };
+        let mutable status = if dial == OK { handshake(&mutable engine, &mutable socket, deadline) } else { dial }
+        if status >= HTTP_AUTHENTICATED { status = IO_FAILURE }
+        if status == OK {
+            let mutable empty: [UInt8; 1] = [0; 1]
+            let selected = E.call(&mutable engine, 14, &mutable empty[0..0])
+            if selected.status == OK and selected.value <= 2 { status = HTTP_AUTHENTICATED + selected.value }
+            else { status = IO_FAILURE };
+        };
+        let established = status == OK or status >= HTTP_AUTHENTICATED
+        if established == false {
+            N.abort_stream(&mutable socket);
+            E.abort(&mutable engine);
+        };
+        Stream { engine: engine, socket: socket, status: status, transfer_status: if established { OK } else { IO_FAILURE } }
+    }
+
+    function application_protocol(stream: &Stream) -> TlsHttpProtocol {
+        if stream.status == HTTP_AUTHENTICATED { return TlsHttpNoAlpn }
+        if stream.status == HTTP_AUTHENTICATED + 1 { return TlsHttpOne }
+        if stream.status == HTTP_AUTHENTICATED + 2 { return TlsHttpTwo }
+        TlsHttpUnavailable
+    }
+
     function connect_status(stream: &Stream) -> TlsConnect {
         let status = stream.status
-        if status == OK { return TlsEstablished }
+        if status == OK or status >= HTTP_AUTHENTICATED { return TlsEstablished }
         if status == INVALID { return TlsInvalidEndpoint }
         if status == 4 or status == 5 { return TlsPeerRejected }
         if status == TIMED_OUT { return TlsConnectTimedOut }

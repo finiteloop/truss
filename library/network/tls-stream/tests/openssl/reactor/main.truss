@@ -66,6 +66,15 @@ function authenticate(reactor: &mutable T.Reactor, slot: UInt8, generation: UInt
     false
 }
 
+function selection(reactor: &T.Reactor, slot: UInt8, generation: UInt64) -> T.TlsAlpn
+    imports T = TlsReactor effects { read(reactor) } terminates
+{
+    match T.negotiated_protocol(reactor, slot, generation) {
+        Some(protocol) => protocol,
+        None => TlsHttpAuto,
+    }
+}
+
 function read_marker(reactor: &mutable T.Reactor, generation: UInt64, stop: UInt64) -> Bool
     imports T = TlsReactor effects { host_io, read(reactor), write(reactor) }
 {
@@ -95,8 +104,10 @@ function reuse_first(reactor: &mutable T.Reactor, historical: T.TlsBatch, origin
     let replacement = wait_accept(reactor, 0, stop)
     if replacement == 0 or replacement == original { return false }
     if T.ready(reactor, historical, 0, clock()) or T.retire(reactor, 0, original) { return false }
+    if selection(&reactor, 0, original) != TlsHttpAuto or selection(&reactor, 0, replacement) != TlsHttpAuto { return false }
     if authenticate(reactor, 0, replacement, stop) == false { return false }
     if read_marker(reactor, replacement, stop) == false { return false }
+    if selection(&reactor, 0, original) != TlsHttpAuto or selection(&reactor, 0, replacement) != TlsHttpTwo { return false }
     status(&"independent\n")
 }
 
@@ -163,7 +174,9 @@ function run(reactor: &mutable T.Reactor, stop: UInt64) -> UInt8
     if advanced == false or status(&"fragmented\n") == false { return 4 }
     let second = wait_accept(reactor, 1, stop)
     if second == 0 or authenticate(reactor, 1, second, stop) == false { return 5 }
+    if selection(&reactor, 1, second) != TlsHttpOne { return 9 }
     if reply(reactor, historical, first, second, stop) == false { return 6 }
+    if selection(&reactor, 1, second) != TlsHttpOne { return 10 }
     if T.request_wake(reactor) == false { return 7 }
     let cancelled = T.wait(reactor, clock(), stop, true)
     let latched = T.wait(reactor, clock(), stop, false)
@@ -177,7 +190,7 @@ function serve(endpoint: &Slice<UInt8>, certificate: &Slice<UInt8>, private_key:
 {
     let start = clock()
     if start > 18446744043709551615 { return 2 }
-    let mutable owner = T.listen(endpoint, 0, certificate, private_key, TlsHttpOne)
+    let mutable owner = T.listen(endpoint, 0, certificate, private_key, TlsHttpAuto)
     let port = T.local_port(&owner)
     let result: UInt8 = if port == 0 or announce(port) == false { 2 } else {
         run(&mutable owner, start + 30000000000)

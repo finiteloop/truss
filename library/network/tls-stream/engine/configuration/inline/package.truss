@@ -1,5 +1,5 @@
 package "truss/network/tls-stream/engine/configuration/inline" {
-    requires TlsEngineConfiguration from "truss/network/tls-stream/engine/configuration" version "1.0.0"
+    requires TlsEngineConfiguration from "truss/network/tls-stream/engine/configuration" version "1.1.0"
     requires Bytes from "truss/memory/bytes" version "1.0.0"
     bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
     requires ByteOrder from "truss/encoding/byte-order" version "1.0.0"

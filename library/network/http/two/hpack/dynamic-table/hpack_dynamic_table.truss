@@ -1,0 +1,82 @@
+const HPACK_DYNAMIC_FIRST: UInt64 = 62
+const HPACK_ENTRY_OVERHEAD: UnsignedWord = 32
+
+record DynamicTableState { limit: UInt32, used: UnsignedWord }
+record DynamicFieldSpan { start: UnsignedWord, name_end: UnsignedWord, end: UnsignedWord }
+
+enum DynamicLookup { DynamicField(DynamicFieldSpan), DynamicIndexMissing, MalformedDynamicTable }
+enum DynamicResize { DynamicResized(DynamicTableState), DynamicResizeLimit, DynamicResizeMalformed }
+enum DynamicInsert { DynamicInserted(DynamicTableState), DynamicCleared(DynamicTableState), DynamicInsertMalformed }
+
+contract HpackDynamicTable {
+    function empty(limit: UInt32) -> DynamicTableState
+        ensures result.limit == limit and result.used == 0
+        terminates
+
+    // The wire index is in the shared static and dynamic address space.
+    function lookup(index: UInt64, storage: &Slice<UInt8>, state: &DynamicTableState) -> DynamicLookup
+        effects { read(storage), read(state) }
+        requires to_natural(state.used) <= to_natural(state.limit) and to_natural(state.limit) <= to_natural(storage.len)
+        ensures match result {
+            DynamicField(field) => index >= HPACK_DYNAMIC_FIRST and field.start >= HPACK_ENTRY_OVERHEAD
+                and field.start <= field.name_end and field.name_end <= field.end and field.end <= state.used
+                and 32 * (to_natural(index) - 61) <= to_natural(field.start)
+                and to_natural(field.name_end) == to_natural(field.start) + to_natural(storage[field.start - 32])
+                + 256 * to_natural(storage[field.start - 31]) + 65536 * to_natural(storage[field.start - 30])
+                + 16777216 * to_natural(storage[field.start - 29])
+                and to_natural(field.end) == to_natural(field.name_end) + to_natural(storage[field.start - 28])
+                + 256 * to_natural(storage[field.start - 27]) + 65536 * to_natural(storage[field.start - 26])
+                + 16777216 * to_natural(storage[field.start - 25])
+                and (if index == HPACK_DYNAMIC_FIRST { field.start == HPACK_ENTRY_OVERHEAD } else { true })
+                and (if index == 63 { to_natural(field.start) == 64 + to_natural(storage[0]) + 256 * to_natural(storage[1]) + 65536 * to_natural(storage[2])
+                        + 16777216 * to_natural(storage[3]) + to_natural(storage[4]) + 256 * to_natural(storage[5])
+                        + 65536 * to_natural(storage[6]) + 16777216 * to_natural(storage[7]) } else { true }),
+            DynamicIndexMissing => if index == HPACK_DYNAMIC_FIRST { state.used == 0 } else { true },
+            MalformedDynamicTable => true,
+        }
+        terminates
+
+    // The caller supplies the current SETTINGS upper bound and backing storage.
+    function resize(state: &DynamicTableState, storage: &Slice<UInt8>, limit: UInt32, allowed: UInt32)
+        -> DynamicResize effects { read(state), read(storage) }
+        requires to_natural(state.used) <= to_natural(state.limit) and to_natural(state.limit) <= to_natural(storage.len)
+        ensures match result {
+            DynamicResized(next) => next.limit == limit and next.limit <= allowed
+                and to_natural(next.limit) <= to_natural(storage.len)
+                and to_natural(next.used) <= to_natural(next.limit) and next.used <= state.used
+                and (if to_natural(state.used) <= limit { next.used == state.used }
+                    else { to_natural(next.used) + 32 <= state.used
+                            and limit < to_natural(next.used) + 32 + to_natural(storage[next.used]) + 256 * to_natural(storage[next.used + 1])
+                            + 65536 * to_natural(storage[next.used + 2]) + 16777216 * to_natural(storage[next.used + 3])
+                            + to_natural(storage[next.used + 4]) + 256 * to_natural(storage[next.used + 5])
+                            + 65536 * to_natural(storage[next.used + 6]) + 16777216 * to_natural(storage[next.used + 7])
+                            and to_natural(next.used) + 32 + to_natural(storage[next.used]) + 256 * to_natural(storage[next.used + 1])
+                            + 65536 * to_natural(storage[next.used + 2]) + 16777216 * to_natural(storage[next.used + 3])
+                            + to_natural(storage[next.used + 4]) + 256 * to_natural(storage[next.used + 5])
+                            + 65536 * to_natural(storage[next.used + 6]) + 16777216 * to_natural(storage[next.used + 7]) <= state.used }),
+            DynamicResizeLimit => limit > allowed or to_natural(limit) > to_natural(storage.len),
+            DynamicResizeMalformed => true,
+        }
+        terminates
+
+    // Each insertion consumes the decoded name and value lengths plus 32 bytes.
+    // An oversized entry clears the table. Input borrows are disjoint from storage.
+    function insert(state: &DynamicTableState, storage: &mutable Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> DynamicInsert effects { read(state), read(storage), write(storage), read(name), read(value) }
+        requires to_natural(state.used) <= to_natural(state.limit) and to_natural(state.limit) <= to_natural(storage.len)
+        ensures match result {
+            DynamicInserted(next) => next.limit == state.limit and to_natural(next.used) <= to_natural(next.limit)
+                and 32 + to_natural(name.len) + to_natural(value.len) <= to_natural(next.used)
+                and to_natural(next.used) <= 32 + to_natural(name.len) + to_natural(value.len) + to_natural(state.used)
+                and (if to_natural(state.used) + 32 + name.len + value.len <= state.limit {
+                    to_natural(next.used) == to_natural(state.used) + 32 + name.len + value.len
+                } else { to_natural(next.used) + 32 <= to_natural(state.used) + 32 + name.len + value.len })
+                and same_bytes(storage, 32, name, 0, name.len)
+                and same_bytes(storage, 32 + name.len, value, 0, value.len)
+                and same_bytes(storage, next.used, old(storage), next.used, storage.len - next.used),
+            DynamicCleared(next) => next.limit == state.limit and next.used == 0
+                and to_natural(state.limit) < 32 + to_natural(name.len) + to_natural(value.len) and unchanged(storage),
+            DynamicInsertMalformed => unchanged(storage),
+        }
+        terminates
+}

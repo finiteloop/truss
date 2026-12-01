@@ -1,9 +1,0 @@
-truss-proof-v1
-
-claim operation HttpOneServer.inspect_head {
-  subject 5f8b7c6789453a44f595ac13d84537e35aeb505fa37c93c8658d15c713370c9c
-}
-
-claim support HttpOneServer.rejected {
-  subject 1feaf2c7343bca43cbcf76530a1ba13e9d50a7a1649a0b54b0f0c7db22299a4c
-}

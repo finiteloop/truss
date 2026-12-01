@@ -1,0 +1,50 @@
+truss-proof-v1
+
+claim operation TcpHttpsClient.close {
+  subject f840b476c389486d6b6a37c8bfff43267d01175a178b685c9716646f56a0bae4
+}
+
+claim operation TcpHttpsClient.connect {
+  subject 458cafdc44f04c37e0e37ec3be61feb224213c3bb7b88908e44c46abc92b6dfc
+  root 9faa9add868b5c0f2b8dbeb256bbc519f2a5802960f416b1cac0035c2692c164
+}
+
+claim operation TcpHttpsClient.connect_status {
+  subject c96d16fc728462fa9c794d0f29254e32b3cd64ac482d43c6da19562a7621729d
+}
+
+claim operation TcpHttpsClient.finish {
+  subject e3038439ddb2b6c753550992d34bda00523a74af5072cc935a24ad6b39822703
+}
+
+claim operation TcpHttpsClient.protocol {
+  subject b54d4b95c9250fd8ba15e39ee52b09762da142427fb4050221272a2967eaf10d
+}
+
+claim operation TcpHttpsClient.receive_until {
+  subject b65cacf9122301bb4ad979b8d2b5a68a319243cbe45b8ed25c048c95555bd24e
+}
+
+claim operation TcpHttpsClient.send_until {
+  subject 229032d55c9544d69ab1c9a457ba45e765579ec5c66e26f82d1ca03917b13223
+}
+
+claim support TcpHttpsClient.connection_code {
+  subject 9b10d8c3740be15a5ff51118820b053d3fea6c6832e3ee11c2f9bc7c9a5cbc8b
+}
+
+claim support TcpHttpsClient.protocol_code {
+  subject c148e3f6db41ec399062c3369ef5cc93220d55ec1bc937a40a5ff343c87847ae
+}
+
+claim support TcpHttpsClient.transfer {
+  subject 6a729fbc86b4ccddbd653f38d4e89ca0a5974bcb75001bb3da5c89ab3522e3b9
+}
+
+witness affine 9faa9add868b5c0f2b8dbeb256bbc519f2a5802960f416b1cac0035c2692c164 for caab407170aa0191640b50a9883cdd123d481060c4e6dbe762e4a26d9a9fb61f {
+  premise 10
+  premise 14
+  negated-goal
+  combine 1 * @2 + 1 * @0
+  combine 1 * @3 + 1 * @1
+}

@@ -1,0 +1,4 @@
+package "http-dispatch-reject-overlap" {
+    requires HttpDispatch from "truss/network/http/server/dispatch" version "1.0.0"
+    bind HttpDispatch to provider "truss/network/http/server/dispatch/http-one" version "1.0.0"
+}

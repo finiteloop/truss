@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/server/dispatch c8df7effae05ee2fd6484093082c8db1c6c00224cd4f384b9533cf984a0ba06e

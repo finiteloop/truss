@@ -6,7 +6,7 @@ record WireStep { state: WireState, count: UInt64 }
 function transport_send(
     connection: Result<Net.Stream, Secure.Stream>, input: &Slice<UInt8>, deadline: UInt64,
     step: &mutable WireStep,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient
     effects { host_io, read(input), write(step) }
 {
     match connection {
@@ -28,7 +28,7 @@ function transport_send(
 function transport_receive(
     connection: Result<Net.Stream, Secure.Stream>, output: &mutable Slice<UInt8>, deadline: UInt64,
     step: &mutable WireStep,
-) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = Tls
+) -> Result<Net.Stream, Secure.Stream> imports Net = Tcp, Secure = HttpsClient
     effects { host_io, write(output), write(step) }
 {
     match connection {
@@ -58,19 +58,19 @@ function record_tcp_step(raw: &Net.BufferedTcpStep, step: &mutable WireStep) -> 
     step.count = raw.count
 }
 
-function record_tls_step(raw: &Secure.TlsTransfer, step: &mutable WireStep) -> () imports Secure = Tls
+function record_tls_step(raw: &Secure.HttpsTransfer, step: &mutable WireStep) -> () imports Secure = HttpsClient
     effects { read(raw), write(step) }
 {
     let state = match raw.status {
-        TlsProgress => WireProgress, TlsPeerClosed => WireEnded, TlsTransferTimedOut => WireTimeout,
-        TlsTransferFailed => WireFailed,
+        HttpsProgress => WireProgress, HttpsPeerClosed => WireEnded, HttpsTransferTimedOut => WireTimeout,
+        HttpsTransferFailed => WireFailed,
     }
     step.state = state
     step.count = raw.count
 }
 
 function close_transport(connection: Result<Net.Stream, Secure.Stream>) -> Bool
-    imports Net = Tcp, Secure = Tls effects { host_io }
+    imports Net = Tcp, Secure = HttpsClient effects { host_io }
 {
     match connection {
         Success(stream) => Net.close_stream(stream),

@@ -1,0 +1,196 @@
+truss-proof-v1
+
+claim operation InlineHpackHuffman.decode {
+  subject 86cecf5fea380d73516e405b67d6926e851419bb916207f9d6c1af506cd395dd
+  root c9d8a9230318acc53fdc2ed5fbc4c0be3fbd9e9711dc2bbbddff31dd209ffbb9
+  root 5d9c757d78ba6156602488493d36f903c2a19e87bbd4479a1ec71019b60ea433
+  root f06a48f01bdb755157869451a4a3440795a141799d529b8d1336a7a3ba68a271
+  root 87e93d1900a9869a38536f14c4170e30ac0bf1bf8859ce2e7d7dfe5ba9703a53
+  root 3212f71cbb3769e02f1f84ebed253be910300e2ea8a16d272ff38209ebcef331
+  root bce29f56127f64c8fa943cf90f0e487e13066901028de9b9fe64400b948b234c
+}
+
+claim support InlineHpackHuffman.decode_octet {
+  subject 74463e4a79ac14f073ebc493f2f404f0fe40345b395e8b7d893b8647380fd36f
+  root a2522ff6d9e9636d8db0ea637c440623213e79fefe3ce6bd0187ae5fb7ead49f
+  root 887d690bcba657c386d61cccefc97b4bab5684dbcd9416c308b39250fa8731cc
+  root a5a23b596a00ac17976b86f95aa46719a65d19a0dcd45b519b704f659d60ccec
+  root 01d2bdfd28319a8a5315fbca306e9de0e2416314859c6f382fdac634885e30ec
+  root 7af663a437ce32be1aee3ccd0f49b64262a527be4bd7aefc90b79ad68b1cba24
+  root 953b45b4ebfe866489a5dab8fcd2426b1ec74b81b58ff0084dafabd84d12a9b1
+  root c82640add0abc8567828b95877bd6c5d313a49e26362a7b96243d38ef0ca51a7
+  root 1f2660505b88c75f94930098288fd6f3c0940dd2b6b3a7f98d3a1be4b113affc
+  root 9f8c3929e734a89d0677fe5e7d4bc9b6661fc4264b759acd2642a0bf5bd138c1
+  root 9074aa179e317b7048a97a2aab21eb0aa093829a70ffee7b97d2c6b1d5de4d46
+  root 6c131a4a03b46aa668afa3384fb3a2f07a069ebbe6f7aac347bf99709400364a
+  root 0799e155ed146968047ea86071bf34936cc9a159c75e3fc9ff2ced17b0caaf5d
+  root 946f3c326bd9259bcb335f81f421cb3c80c83ddd451e8145a70ac7dbbc8ad750
+}
+
+claim support InlineHpackHuffman.edge {
+  subject e78f53613c4963c0e8e573fece4529d51241069eeac4245a6378555a7a447d1f
+}
+
+witness affine a2522ff6d9e9636d8db0ea637c440623213e79fefe3ce6bd0187ae5fb7ead49f for 09a9db0094e4731ce8d71c15a15557775ce916e159f279d41b622e2d0f0a78e0 {
+  premise 0
+  premise 18
+  premise 23
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 887d690bcba657c386d61cccefc97b4bab5684dbcd9416c308b39250fa8731cc for 11ef5d09d3942de1105f96192366019afaa102876ea06544cc370743a895bdd9 {
+  premise 1
+  premise 3
+  premise 30
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine c9d8a9230318acc53fdc2ed5fbc4c0be3fbd9e9711dc2bbbddff31dd209ffbb9 for 12f681e540dc29dfb4938d44a899ccd2f3642b2cf0620b6b488a45566597aa71 {
+  premise 0
+  premise 4
+  premise 8
+  premise 9
+  combine 1 * @3 + 1 * @2
+  combine 1 * @0 + 1 * @4
+  combine 1 * @5 + 1 * @1
+}
+
+witness affine a5a23b596a00ac17976b86f95aa46719a65d19a0dcd45b519b704f659d60ccec for 2981838b77e2c0d1c78b43d1f7cc394e7f2130ce293a5a33b534ea386a60bc0a {
+  premise 1
+  premise 2
+  premise 29
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 01d2bdfd28319a8a5315fbca306e9de0e2416314859c6f382fdac634885e30ec for 47093191c09c96f97e2170b7dbec3832c4f39cdf66138202caf56745aa5f03f5 {
+  premise 0
+  premise 34
+  combine 1 * @0 + 1 * @1
+}
+
+witness affine 5d9c757d78ba6156602488493d36f903c2a19e87bbd4479a1ec71019b60ea433 for 52c14648b3f2451bfe72311a60c2cf066ba3329320a1e1bc02ee1f1b0a5193d1 {
+  premise 0
+  premise 1
+  premise 4
+  premise 8
+  combine 1 * @1 + 1 * @3
+  combine 8 * @2 + 1 * @4
+  combine 1 * @0 + 1 * @5
+}
+
+witness affine f06a48f01bdb755157869451a4a3440795a141799d529b8d1336a7a3ba68a271 for 5e5bb11368ee2dec22d81eff302d5c018380097965455c30c16ce92b8ec5aeb3 {
+  premise 0
+  premise 3
+  premise 7
+  premise 8
+  combine 1 * @3 + 1 * @2
+  combine 1 * @0 + 1 * @4
+  combine 1 * @5 + 1 * @1
+}
+
+witness affine 87e93d1900a9869a38536f14c4170e30ac0bf1bf8859ce2e7d7dfe5ba9703a53 for a7c411c10665acca68695c7aa1ac0e09304d76fcb22dc82a0679579e706a0751 {
+  premise 0
+  premise 1
+  premise 9
+  premise 18
+  premise 26
+  combine 1 * @3 + 1 * @4
+  combine 1 * @5 + 1 * @2
+  combine 8 * @1 + 1 * @0
+  combine 1 * @6 + 1 * @7
+}
+
+witness affine 7af663a437ce32be1aee3ccd0f49b64262a527be4bd7aefc90b79ad68b1cba24 for a92fad7edb0007ebacafe688ea6366b26ffcb07ec123eee47f30a9793f827753 {
+  premise 1
+  premise 2
+  premise 28
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 953b45b4ebfe866489a5dab8fcd2426b1ec74b81b58ff0084dafabd84d12a9b1 for ae3942d3a10c23831efb1d0559e3c204bb8fc78c700793730b73d65d24d779ae {
+  premise 0
+  premise 35
+  combine 1 * @0 + 1 * @1
+}
+
+witness affine c82640add0abc8567828b95877bd6c5d313a49e26362a7b96243d38ef0ca51a7 for afd982013ba6402d82fde69773e314cb1f49b663ecdef051710f6e61ae1aab69 {
+  premise 1
+  premise 2
+  premise 30
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 1f2660505b88c75f94930098288fd6f3c0940dd2b6b3a7f98d3a1be4b113affc for c2912712370159aa8fcbc8770b91f27816f577ca40e9ad1175edefc98b8f53bf {
+  premise 1
+  premise 2
+  premise 28
+  combine 1 * @2 + 1 * @0
+  combine 1 * @1 + 1 * @3
+}
+
+witness affine 9f8c3929e734a89d0677fe5e7d4bc9b6661fc4264b759acd2642a0bf5bd138c1 for cc953654f19347d5c1652d280a8c00d936ef7cdf138f60c2ea7658758efad6a7 {
+  premise 0
+  premise 36
+  combine 1 * @0 + 1 * @1
+}
+
+witness affine 9074aa179e317b7048a97a2aab21eb0aa093829a70ffee7b97d2c6b1d5de4d46 for cce9392b84197e9cdbe00afdd6689d41d78a26a9c0283fef6ef874458dd69897 {
+  premise 0
+  premise 21
+  premise 23
+  premise 34
+  premise 36
+  combine 1 * @0 + 2 * @3
+  combine 1 * @2 + 1 * @1
+  combine 1 * @6 + 1 * @4
+  combine 1 * @5 + 1 * @7
+}
+
+witness affine 3212f71cbb3769e02f1f84ebed253be910300e2ea8a16d272ff38209ebcef331 for d0adf213c18e0f64bdde39f069384c433367eaa78510222a38b77fb939f32207 {
+  premise 1
+  premise 2
+  premise 10
+  premise 19
+  premise 26
+  combine 1 * @3 + 1 * @4
+  combine 8 * @1 + 1 * @0
+  combine 1 * @5 + 1 * @2
+  combine 1 * @7 + 1 * @6
+}
+
+witness affine 6c131a4a03b46aa668afa3384fb3a2f07a069ebbe6f7aac347bf99709400364a for d6db517f60186d9fbb835da6b0038daee45b8e48e198576b89f18856b331b87f {
+  premise 20
+  premise 22
+  premise 33
+  premise 35
+  negated-goal
+  combine 1 * @4 + 2 * @2
+  combine 1 * @1 + 1 * @0
+  combine 1 * @6 + 1 * @3
+  combine 1 * @5 + 1 * @7
+}
+
+witness affine 0799e155ed146968047ea86071bf34936cc9a159c75e3fc9ff2ced17b0caaf5d for db3da7e2a96dd988bea3c01feb99bf540f94bd10736f506a86381c3b487d15a1 {
+  premise 1
+  premise 35
+  combine 1 * @0 + 1 * @1
+}
+
+witness affine bce29f56127f64c8fa943cf90f0e487e13066901028de9b9fe64400b948b234c for e04bfc9f301f443398bc0f3421a52a4a5b560107e4badd12290fd6dabc087d10 {
+  premise 0
+  premise 8
+  premise 26
+  combine 1 * @2 + 1 * @1
+  combine 1 * @3 + 1 * @0
+}
+
+witness affine 946f3c326bd9259bcb335f81f421cb3c80c83ddd451e8145a70ac7dbbc8ad750 for ec435778a1f5350e286b6ea7ca77d600d1a36d16d45bd784e1518eeccf396677 {
+  premise 0
+  premise 35
+  combine 1 * @0 + 1 * @1
+}

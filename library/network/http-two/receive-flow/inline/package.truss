@@ -1,3 +1,0 @@
-package "truss/network/http-two/receive-flow/inline" {
-    requires HttpTwoReceiveFlow from "truss/network/http-two/receive-flow" version "1.0.0"
-}

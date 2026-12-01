@@ -1,0 +1,121 @@
+function argument(index: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
+    imports P = Process effects { host_io, write(output) }
+    ensures result <= output.len
+{
+    match P.copy_argument(index, output) {
+        Present(count) => if count > 1 and count <= output.len { count - 1 } else { 0 },
+        Missing => 0,
+        Truncated => 0,
+    }
+}
+
+function announce(port: UInt16) -> Bool imports F = Files, N = Numbers effects { host_io } {
+    let mutable line: [UInt8; 21] = [0; 21]
+    let count = N.format_decimal(UInt64(port), &mutable line[0..20])
+    if count == 0 or count >= line.len { return false }
+    line[count] = '\n'
+    F.write_all_output(&line[0..count + 1])
+}
+
+function matches(target: &Slice<UInt8>, pattern: &Slice<UInt8>) -> Bool
+    imports B = Bytes effects { read(target), read(pattern) }
+{
+    target.len == pattern.len and B.starts_with(target, 0, pattern)
+}
+
+enum Route { Hold, Pending, Release, Stop, Echo, Home }
+
+function route(target: &Slice<UInt8>) -> Route effects { read(target) } {
+    if matches(target, &"/hold") { return Hold }
+    if matches(target, &"/pending") { return Pending }
+    if matches(target, &"/release") { return Release }
+    if matches(target, &"/stop") { return Stop }
+    if matches(target, &"/echo") { return Echo }
+    Home
+}
+
+function reply(work: &mutable Slice<UInt8>, id: S.ExchangeId, status: UInt16, body: &Slice<UInt8>) -> Bool
+    imports S = HttpService effects { read(work), write(work), read(body) }
+{
+    let fields: [S.ServiceField; 2] = [
+        S.ServiceField { name_start: 0, name_end: 12, value_start: 12, value_end: 36 },
+        S.ServiceField { name_start: 36, name_end: 43, value_start: 43, value_end: 46 },
+    ]
+    S.respond(work, id, status, &fields, &"content-typeapplication/octet-streamx-mixedyes", body) == ServiceAccepted
+}
+
+function serve(server: &mutable S.Server, work: &mutable Slice<UInt8>) -> UInt8
+    imports C = Clock, S = HttpService effects { host_io, read(server), write(server), read(work), write(work) }
+{
+    let start = match C.monotonic_nanoseconds() {
+        Reading(value) => value,
+        ClockUnavailable => { return 3 },
+    }
+    if start > 18446744013709551615 { return 3 }
+    let deadline = start + 60000000000
+    let mutable input: [UInt8; 45568] = [0; 45568]
+    let mutable held: Option<S.ExchangeId> = None
+    while true {
+        match C.monotonic_nanoseconds() {
+            Reading(value) => { if value >= deadline { return 4 } },
+            ClockUnavailable => { return 3 },
+        }
+        match S.next(server, work, &mutable input, deadline, 30000000000) {
+            ServiceRequestReady(request) => {
+                let selected = route(&input[request.target_start..request.target_end])
+                if selected == Hold {
+                    held = Some(request.exchange)
+                } else if selected == Pending {
+                    let status: UInt16 = match held { Some(_) => 200, None => 404 }
+                    if reply(work, request.exchange, status, &"") == false { return 5 }
+                } else if selected == Release {
+                    match held {
+                        Some(id) => { if reply(work, id, 200, &"held") == false { return 5 } },
+                        None => { return 6 },
+                    }
+                    held = None
+                    if reply(work, request.exchange, 200, &"released") == false { return 5 }
+                } else if selected == Stop {
+                    if reply(work, request.exchange, 200, &"done") == false { return 5 }
+                    if reply(work, request.exchange, 200, &"duplicate") { return 9 }
+                    S.drain(work)
+                } else if selected == Echo and request.method == ServicePost {
+                    if reply(work, request.exchange, 200, &input[request.fields_end..request.body_end]) == false { return 5 }
+                } else if reply(work, request.exchange, 200, &"mixed") == false { return 5 }
+            },
+            ServiceCancelled(cancelled) => {
+                match held {
+                    Some(id) => {
+                        if id.peer == cancelled.peer and id.generation == cancelled.generation and id.request == cancelled.request {
+                            if reply(work, id, 200, &"cancelled") { return 9 }
+                            held = None
+                        }
+                    },
+                    None => {},
+                }
+            },
+            ServiceWaiting => {},
+            ServiceStorageShort(_) => { return 7 },
+            ServiceDrained => { return 0 },
+            ServiceFailed => { return 8 },
+        }
+    }
+    4
+}
+
+function main() -> UInt8 imports P = Process, S = HttpService effects { host_io } {
+    if P.argument_count() != 3 { return 2 }
+    let mutable certificate: [UInt8; 2048] = [0; 2048]
+    let mutable private_key: [UInt8; 2048] = [0; 2048]
+    let cert_end = argument(1, &mutable certificate)
+    let key_end = argument(2, &mutable private_key)
+    if cert_end == 0 or key_end == 0 { return 2 }
+    let mutable server = S.listen(&"127.0.0.1", 0, &certificate[0..cert_end], &private_key[0..key_end])
+    let port = S.local_port(&server)
+    if port == 0 or announce(port) == false { S.close(server); return 2 }
+    let mutable work: [UInt8; 508754] = [0; 508754]
+    if S.workspace(&mutable work) == false { S.close(server); return 3 }
+    let result = serve(&mutable server, &mutable work)
+    S.close(server)
+    result
+}

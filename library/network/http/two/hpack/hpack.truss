@@ -1,0 +1,67 @@
+const MAX_CONTINUATION_BYTES: UnsignedWord = 10
+const MAX_INTEGER_BYTES: UnsignedWord = 11
+
+record PrefixInteger { value: UInt64, consumed: UnsignedWord }
+enum IntegerResult { IntegerReady(PrefixInteger), MalformedPrefix, IntegerTruncated, IntegerTooLong, IntegerOverflow }
+
+record ShortStringLength { width: UnsignedWord, length: UnsignedWord }
+record StringSpan { first: UnsignedWord, end: UnsignedWord, huffman: Bool }
+enum StringResult { StringReady(StringSpan), StringTruncated, StringLengthLimit, StringIntegerTooLong, StringIntegerOverflow }
+
+contract Hpack {
+    // Read the numeric length of a string prefix ending within three octets.
+    // A zero width defers incomplete and longer prefixes to the general reader.
+    function read_short_length(input: &Slice<UInt8>) -> ShortStringLength effects { read(input) }
+        ensures result.width <= input.len and result.width <= 3 and result.length <= 16510
+            and (if result.width == 0 {
+                result.length == 0 and (input.len == 0 or
+                    ((input[0] == 127 or input[0] == 255) and
+                        (if input.len >= 2 { input[1] >= 128 } else { true }) and
+                        (if input.len >= 3 { input[2] >= 128 } else { true })))
+            } else { true })
+        and (if result.width == 1 {
+            input[0] != 127 and input[0] != 255
+                and (if input[0] < 128 { result.length == input[0] } else { to_natural(result.length) + 128 == input[0] })
+        } else { true })
+        and (if result.width == 2 {
+            (input[0] == 127 or input[0] == 255) and input[1] < 128
+                and to_natural(result.length) == 127 + to_natural(input[1])
+        } else { true })
+        and (if result.width == 3 {
+            (input[0] == 127 or input[0] == 255) and input[1] >= 128 and input[2] < 128
+                and to_natural(result.length) + 1 == to_natural(input[1]) + 128 * to_natural(input[2])
+        } else { true })
+        terminates
+
+    // Decode an integer rooted at the first octet. Incomplete input and
+    // encoding or arithmetic limits have distinct outcomes.
+    function read_integer(input: &Slice<UInt8>, prefix_bits: UInt8) -> IntegerResult
+        effects { read(input) }
+        ensures match result {
+            IntegerReady(token) => prefix_bits >= 1 and prefix_bits <= 8
+                and token.consumed > 0 and token.consumed <= MAX_INTEGER_BYTES and token.consumed <= input.len
+                and (if token.consumed > 1 {
+                    input[token.consumed - 1] < 128 and forall(index, token.consumed - 2, input[index + 1] >= 128)
+                } else { true }),
+            MalformedPrefix => prefix_bits == 0 or prefix_bits > 8,
+            IntegerTruncated => prefix_bits >= 1 and prefix_bits <= 8 and input.len < MAX_INTEGER_BYTES,
+            IntegerTooLong => prefix_bits >= 1 and prefix_bits <= 8 and input.len >= MAX_INTEGER_BYTES,
+            IntegerOverflow => prefix_bits >= 1 and prefix_bits <= 8 and input.len >= 2,
+        }
+        terminates
+
+    // Return the encoded bytes of one string literal. The high bit identifies
+    // Huffman input, whose coding and decoded length belong to a later layer.
+    function read_string(input: &Slice<UInt8>, max_encoded_bytes: UnsignedWord) -> StringResult
+        effects { read(input) }
+        ensures match result {
+            StringReady(span) => span.first > 0 and span.first <= MAX_INTEGER_BYTES
+                and span.first <= span.end and span.end <= input.len
+                and span.end - span.first <= max_encoded_bytes and span.huffman == (input[0] >= 128),
+            StringTruncated => true,
+            StringLengthLimit => true,
+            StringIntegerTooLong => input.len >= MAX_INTEGER_BYTES,
+            StringIntegerOverflow => input.len >= 2,
+        }
+        terminates
+}

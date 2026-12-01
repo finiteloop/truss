@@ -1,5 +1,5 @@
 enum TlsPolicy { Tls13Only }
-enum TlsAlpn { TlsNoAlpn, TlsHttpOne, TlsHttpTwo, TlsPostgresql }
+enum TlsAlpn { TlsNoAlpn, TlsHttpOne, TlsHttpTwo, TlsPostgresql, TlsHttpAuto }
 
 enum TlsDirection { TlsRead, TlsWrite }
 
@@ -40,7 +40,8 @@ contract TlsStream {
 
     // Dial a bare numeric IPv4 or IPv6 literal without a zone. Pass the
     // expected certificate DNS identity separately. Trust uses explicit local
-    // anchors. A requested ALPN must be negotiated. This produces a handshake owner.
+    // anchors. TlsHttpAuto offers HTTP/2 and HTTP/1.1 and permits absent ALPN.
+    // An explicitly requested single protocol must be negotiated.
     function start_client(endpoint: &Slice<UInt8>, port: UInt16, identity: &Slice<UInt8>,
         local_anchors: &Slice<UInt8>, policy: TlsPolicy, alpn: TlsAlpn, deadline: UInt64)
         -> Handshake effects { host_io, read(endpoint), read(identity), read(local_anchors) }
@@ -80,7 +81,11 @@ contract TlsStream {
     // open session. Every other attempt produces an inert closed owner.
     function finish(handshake: Handshake) -> ChannelSession effects { host_io }
     function channel_state(channel: &ChannelSession) -> TlsChannelState effects { read(channel) } terminates
-    function application_protocol(channel: &ChannelSession) -> TlsAlpn effects { read(channel) } terminates
+    // An authenticated channel reports the selected ALPN, or TlsNoAlpn if absent.
+    function application_protocol(channel: &ChannelSession) -> TlsAlpn effects { read(channel) }
+        ensures match result { TlsHttpAuto => false, TlsNoAlpn => true, TlsHttpOne => true,
+            TlsHttpTwo => true, TlsPostgresql => true }
+        terminates
 
     // Poll the requested socket directions and processed plaintext.
     // The caller chooses a nonempty interest and a timeout from 0 to 50 ms.

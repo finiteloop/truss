@@ -1,0 +1,4 @@
+package "http-chunked-reject-count" {
+    requires HttpChunkedBody from "truss/network/http/server/chunked" version "1.0.0"
+    bind HttpChunkedBody to provider "truss/network/http/server/chunked/http-one" version "1.0.0"
+}

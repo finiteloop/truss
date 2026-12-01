@@ -10,12 +10,13 @@ implementation InlineTlsEngineConfiguration of TlsEngineConfiguration {
         let length = split + second.len
         let protocol: UInt8 = match alpn {
             EngineNoAlpn => 0, EngineHttpOne => 1, EngineHttpTwo => 2, EnginePostgresql => 3,
+            EngineHttpAuto => 5,
         }
         let role: UInt8 = match profile {
             EngineClient13 => 1, EngineServer13 => 2, EngineHttpClient => 3,
         }
-        if role == 3 and protocol != 1 or role != 3 and second.len == 0 { return 0 }
-        let selection: UInt8 = if role == 3 { 4 } else { protocol }
+        if role == 3 and protocol != 1 and protocol != 5 or role != 3 and second.len == 0 { return 0 }
+        let selection: UInt8 = if role == 3 and protocol == 1 { 4 } else { protocol }
         write_fields(role, selection, first, second, &mutable output[0..length]);
         length
     }

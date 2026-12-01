@@ -1,0 +1,4 @@
+package "http-repeated-quote-proof" {
+    requires HttpClient from "truss/network/http/client/http-one" version "1.0.0"
+    bind HttpClient to provider "truss/network/http/client/http-one/http-one-client" version "1.0.0"
+}

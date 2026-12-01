@@ -1,6 +1,6 @@
 package "tls13-reactor" {
-    requires TlsReactor from "truss/network/tls-stream/reactor" version "1.0.0"
-    bind TlsReactor to provider "truss/network/tls-stream/reactor/tcp" version "1.0.0"
+    requires TlsReactor from "truss/network/tls-stream/reactor" version "1.1.0"
+    bind TlsReactor to provider "truss/network/tls-stream/reactor/tcp" version "1.1.0"
     requires Clock from "truss/system/clock" version "1.0.0"
     bind Clock to provider "truss/system/clock/system" version "1.0.0"
     requires Process from "truss/system/process" version "1.0.0"

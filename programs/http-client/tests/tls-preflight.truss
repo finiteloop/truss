@@ -1,13 +1,13 @@
 // Check the selected TLS provider's invalid-endpoint path without opening a socket.
-function main() -> UInt8 imports T = Tls effects { host_io } {
+function main() -> UInt8 imports T = HttpsClient effects { host_io } {
     let probe = T.connect(&"", 0, &"", 1)
     let rejected = match T.connect_status(&probe) {
-        TlsInvalidEndpoint => true,
-        TlsEstablished => false,
-        TlsPeerRejected => false,
-        TlsConnectTimedOut => false,
-        TlsConnectFailed(_) => false,
+        HttpsInvalidPeer => true,
+        HttpsEstablished => false,
+        HttpsPeerRejected => false,
+        HttpsConnectTimedOut => false,
+        HttpsConnectFailed(_) => false,
     }
-    T.close(probe);
+    T.close(T.finish(probe));
     if rejected { run_fixture() } else { 255 }
 }

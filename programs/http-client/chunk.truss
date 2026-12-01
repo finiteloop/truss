@@ -252,7 +252,7 @@ function next_chunk_advance(step: H.ClientBodyStep) -> ChunkAdvance imports H = 
 function read_chunked_body(
     connection: Result<Net.Stream, Secure.Stream>, input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow,
     body: &mutable H.ClientBodyCursor, deadline: UInt64,
-) -> ReadChunkedBody<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+) -> ReadChunkedBody<Result<Net.Stream, Secure.Stream>> imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window), read(body), write(body) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
     requires body.body_left <= DECODED_LIMIT and body.framing_left <= FRAMING_LIMIT and body.line_used == 0

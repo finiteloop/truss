@@ -9,7 +9,7 @@ record LiveChunkExchange<Stream> {
 function read_live_chunk_exchange(connection: Result<Net.Stream, Secure.Stream>, method: H.ClientMethod,
     input: &mutable Slice<UInt8>, window: &mutable B.BufferWindow, deadline: UInt64)
     -> LiveChunkExchange<Result<Net.Stream, Secure.Stream>>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(input), write(input), read(window), write(window) }
     requires window.first <= window.last and window.last <= input.len and input.len <= READ_BYTES
     ensures erased_byte_result(exchange, to_natural(result.published) + sum_captured_lengths(read_chunked_body) - result.body_published,
@@ -72,7 +72,7 @@ record LiveTwoChunked { first_end: UnsignedWord, second_start: UnsignedWord, com
 
 function fetch_two_chunked_responses(connection: Result<Net.Stream, Secure.Stream>, method: H.ClientMethod,
     deadline: UInt64, outcome: &mutable FetchOutcome, receipt: &mutable LiveTwoChunked) -> Result<Net.Stream, Secure.Stream>
-    imports Net = Tcp, Secure = Tls, B = BufferedBytes, H = HttpClient
+    imports Net = Tcp, Secure = HttpsClient, B = BufferedBytes, H = HttpClient
     effects { host_io, read(outcome), write(outcome), read(receipt), write(receipt) }
     ensures erased_byte_result(transcript, to_natural(receipt.published) + sum_captured_lengths(read_live_chunk_exchange) - receipt.exchange_published,
         receipt.exchange_published <= sum_captured_lengths(read_live_chunk_exchange)

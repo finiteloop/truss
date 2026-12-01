@@ -1,0 +1,3 @@
+truss-bootstrap-lock-v2
+target aarch64-apple-darwin
+package truss/network/http/two/frame-turn 2b3c45619f9db18fbbcb7cc8da75bdfd1a3ac625351269f9f1200ba811edc1ff

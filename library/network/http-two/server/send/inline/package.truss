@@ -1,7 +1,0 @@
-package "truss/network/http-two/server/send/inline" {
-    requires HttpTwoServerSend from "truss/network/http-two/server/send" version "1.0.0"
-    requires HttpTwoServerResponse from "truss/network/http-two/server/response" version "1.0.0"
-    bind HttpTwoServerResponse to provider "truss/network/http-two/server/response/inline" version "1.0.0"
-    requires HttpTwoFlowControl from "truss/network/http-two/flow-control" version "1.0.0"
-    bind HttpTwoFlowControl to provider "truss/network/http-two/flow-control/inline" version "1.0.0"
-}

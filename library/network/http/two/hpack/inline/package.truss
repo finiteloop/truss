@@ -1,0 +1,3 @@
+package "truss/network/http/two/hpack/inline" {
+    requires Hpack from "truss/network/http/two/hpack" version "1.0.0"
+}

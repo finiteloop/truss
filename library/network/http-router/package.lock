@@ -1,3 +1,0 @@
-truss-bootstrap-lock-v2
-target aarch64-apple-darwin
-package truss/network/http-router 86f9be274dde3d718a64a952c1efe3c67357e7f1adcdb359362e1cb38a7e5039

@@ -537,8 +537,9 @@ class InstallTrussTests(unittest.TestCase):
         fixture_directories = (
             "library/network/tls-stream/tests/openssl",
             "library/network/dns/configured/client/tests/loopback",
-            "library/network/http-server/tests/reactor",
-            "library/network/http-two/tests/reactor",
+            "library/network/http/server/request-plan/tests/reactor",
+            "library/network/http/two/tests/reactor",
+            "library/network/http/server/tests/mixed",
             "library/database/sql/pool/owned/tests/postgres",
             "library/database/sql/pool/owned/tests/sqlite",
             "library/io/rooted-files/tests/stream-relay/linux",
@@ -550,6 +551,7 @@ class InstallTrussTests(unittest.TestCase):
         )
         retained = (
             "library/network/tls-stream/tests/openssl-independent/library file\ninput.txt",
+            "library/network/http/server/tests/service/main.truss",
             "library/database/postgres/test-fixtures/commit-fault.sql.notes",
             "library/io/rooted-files/tests/stream-relay/check-linux.sh.example",
         )

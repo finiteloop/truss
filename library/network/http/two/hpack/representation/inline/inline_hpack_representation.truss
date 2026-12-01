@@ -1,0 +1,256 @@
+implementation InlineHpackRepresentation of HpackRepresentation {
+    const STRING_READY: UInt8 = 0
+    const STRING_TRUNCATED: UInt8 = 1
+    const STRING_MALFORMED: UInt8 = 2
+    const STRING_LIMIT: UInt8 = 3
+    const STRING_LONG_PREFIX: UInt8 = 4
+
+    private record EncodedString { status: UInt8, first: UnsignedWord, end: UnsignedWord, huffman: Bool }
+
+    private function string_failure(status: UInt8) -> EncodedString
+        ensures result.status == status
+        terminates
+    {
+        EncodedString { status: status, first: 0, end: 0, huffman: false }
+    }
+
+    private function read_short(input: &Slice<UInt8>, maximum: UnsignedWord) -> EncodedString
+        imports H = Hpack effects { read(input) }
+        ensures if result.status == STRING_READY {
+            result.first > 0 and result.first <= 3 and result.first <= result.end and result.end <= input.len
+                and result.end - result.first <= maximum and result.huffman == (input[0] >= 128)
+                and (if result.first == 1 {
+                    input[0] != 127 and input[0] != 255
+                        and (if input[0] < 128 { result.end - result.first == input[0] }
+                            else { to_natural(result.end - result.first) + 128 == input[0] })
+                } else { if result.first == 2 {
+                    (input[0] == 127 or input[0] == 255) and input[1] < 128
+                        and to_natural(result.end - result.first) == 127 + to_natural(input[1])
+                } else {
+                    result.first == 3 and (input[0] == 127 or input[0] == 255) and input[1] >= 128 and input[2] < 128
+                        and to_natural(result.end - result.first) + 1 == to_natural(input[1]) + 128 * to_natural(input[2])
+                } })
+        } else { true }
+        terminates
+    {
+        let short = H.read_short_length(input)
+        if short.width == 0 { return string_failure(STRING_LONG_PREFIX) }
+        if short.length > maximum { return string_failure(STRING_LIMIT) }
+        if short.length > input.len - short.width { return string_failure(STRING_TRUNCATED) }
+        EncodedString { status: STRING_READY, first: short.width, end: short.width + short.length,
+            huffman: input[0] >= 128 }
+    }
+
+    private function read_encoded(input: &Slice<UInt8>, maximum: UnsignedWord) -> EncodedString
+        imports H = Hpack effects { read(input) }
+        ensures if result.status == STRING_READY {
+            result.first > 0 and result.first <= 11 and result.first <= result.end and result.end <= input.len
+                and result.end - result.first <= maximum
+                and (if result.first <= 3 {
+                    if result.first == 1 {
+                        input[0] != 127 and input[0] != 255
+                            and (if input[0] < 128 { result.end - result.first == input[0] }
+                                else { to_natural(result.end - result.first) + 128 == input[0] })
+                    } else { if result.first == 2 {
+                        (input[0] == 127 or input[0] == 255) and input[1] < 128
+                            and to_natural(result.end - result.first) == 127 + to_natural(input[1])
+                    } else {
+                        result.first == 3 and (input[0] == 127 or input[0] == 255) and input[1] >= 128 and input[2] < 128
+                            and to_natural(result.end - result.first) + 1 == to_natural(input[1]) + 128 * to_natural(input[2])
+                    } }
+                } else { true })
+        } else { true }
+        terminates
+    {
+        let short = read_short(input, maximum)
+        if short.status != STRING_LONG_PREFIX { return short }
+        match H.read_integer(input, 7) {
+            IntegerReady(token) => {
+                if token.consumed <= 3 { return string_failure(STRING_MALFORMED) }
+                let length = UnsignedWord(token.value)
+                if length > maximum { return string_failure(STRING_LIMIT) }
+                if length > input.len - token.consumed { return string_failure(STRING_TRUNCATED) }
+                EncodedString { status: STRING_READY, first: token.consumed, end: token.consumed + length,
+                    huffman: input[0] >= 128 }
+            },
+            IntegerTruncated => string_failure(STRING_TRUNCATED),
+            MalformedPrefix => string_failure(STRING_MALFORMED),
+            IntegerTooLong => string_failure(STRING_MALFORMED),
+            IntegerOverflow => string_failure(STRING_MALFORMED),
+        }
+    }
+
+    private function read_encoded_span(input: &Slice<UInt8>, maximum: UnsignedWord) -> EncodedString
+        effects { read(input) }
+        ensures if result.status == STRING_READY {
+            result.first > 0 and result.first <= 11 and result.first <= result.end and result.end <= input.len
+                and result.end - result.first <= maximum
+        } else { true }
+        terminates
+    {
+        read_encoded(input, maximum)
+    }
+
+    private function string_at(input: &Slice<UInt8>, base: UnsignedWord, maximum: UnsignedWord)
+        -> EncodedString effects { read(input) }
+        requires base <= input.len
+        ensures if result.status == STRING_READY {
+            base < result.first and result.first <= result.end and result.end <= input.len
+                and result.end - result.first <= maximum and result.first - base <= 11
+                and result.huffman == (input[base] >= 128)
+        } else { true }
+        terminates
+    {
+        let relative = read_encoded_span(&input[base..input.len], maximum)
+        if relative.status != STRING_READY { return relative }
+        EncodedString { status: STRING_READY, first: base + relative.first, end: base + relative.end,
+            huffman: input[base] >= 128 }
+    }
+
+    private function malformed_string(status: UInt8) -> HpackRepresentationResult
+        ensures match result {
+            LiteralHeader(_) => false,
+            IndexedHeader(_) => false,
+            HeaderTableSize(_) => false,
+            RepresentationTruncated => true,
+            RepresentationMalformed => true,
+            RepresentationStringLimit => true,
+        }
+        terminates
+    {
+        if status == STRING_TRUNCATED { return RepresentationTruncated }
+        if status == STRING_LIMIT { return RepresentationStringLimit }
+        RepresentationMalformed
+    }
+
+    private function indexed_literal(input: &Slice<UInt8>, base: UnsignedWord, max_encoded_bytes: UnsignedWord,
+        index: UInt64, policy: LiteralPolicy) -> HpackRepresentationResult effects { read(input) }
+        requires base > 0 and base <= input.len and index > 0
+        ensures match result {
+            LiteralHeader(item) => item.name_index == index and item.value_prefix == base
+                and item.value_prefix > 0 and item.value_prefix < item.value_first and item.value_first <= item.value_end
+                and item.value_end <= input.len and item.value_end - item.value_first <= max_encoded_bytes
+                and item.value_first - item.value_prefix <= 11
+                and item.value_huffman == (input[item.value_prefix] >= 128)
+                and (if item.name_index == 0 {
+                    item.name_first > 1 and item.name_first <= item.name_end and item.name_end == item.value_prefix
+                        and item.name_first - 1 <= 11 and item.name_end - item.name_first <= max_encoded_bytes
+                        and item.name_huffman == (input[1] >= 128)
+                } else { item.name_first == 0 and item.name_end == 0 and item.name_huffman == false }),
+            IndexedHeader(_) => false,
+            HeaderTableSize(_) => false,
+            RepresentationTruncated => true,
+            RepresentationMalformed => true,
+            RepresentationStringLimit => true,
+        }
+        terminates
+    {
+        let value = string_at(input, base, max_encoded_bytes)
+        if value.status != STRING_READY { return malformed_string(value.status) }
+        LiteralHeader(HpackLiteralSpan { policy: policy, name_index: index,
+            name_first: 0, name_end: 0, name_huffman: false,
+            value_prefix: base, value_first: value.first, value_end: value.end, value_huffman: value.huffman })
+    }
+
+    private function named_literal(input: &Slice<UInt8>, max_encoded_bytes: UnsignedWord,
+        policy: LiteralPolicy) -> HpackRepresentationResult effects { read(input) }
+        requires input.len > 0
+        ensures match result {
+            LiteralHeader(item) => item.name_index == 0 and item.value_prefix > 0 and item.value_prefix < item.value_first and item.value_first <= item.value_end
+                and item.value_end <= input.len and item.value_end - item.value_first <= max_encoded_bytes
+                and item.value_first - item.value_prefix <= 11
+                and item.value_huffman == (input[item.value_prefix] >= 128)
+                and (if item.name_index == 0 {
+                    item.name_first > 1 and item.name_first <= item.name_end and item.name_end == item.value_prefix
+                        and item.name_first - 1 <= 11 and item.name_end - item.name_first <= max_encoded_bytes
+                        and item.name_huffman == (input[1] >= 128)
+                } else { item.name_first == 0 and item.name_end == 0 and item.name_huffman == false }),
+            IndexedHeader(_) => false,
+            HeaderTableSize(_) => false,
+            RepresentationTruncated => true,
+            RepresentationMalformed => true,
+            RepresentationStringLimit => true,
+        }
+        terminates
+    {
+        let item = string_at(input, 1, max_encoded_bytes)
+        if item.status != STRING_READY { return malformed_string(item.status) }
+        let value = string_at(input, item.end, max_encoded_bytes)
+        if value.status != STRING_READY { return malformed_string(value.status) }
+        LiteralHeader(HpackLiteralSpan { policy: policy, name_index: 0,
+            name_first: item.first, name_end: item.end, name_huffman: item.huffman,
+            value_prefix: item.end, value_first: value.first, value_end: value.end, value_huffman: value.huffman })
+    }
+
+    private function literal(input: &Slice<UInt8>, prefix: UInt8, max_encoded_bytes: UnsignedWord,
+        policy: LiteralPolicy, literal_name_tag: UInt8) -> HpackRepresentationResult imports H = Hpack
+        effects { read(input) }
+        requires input.len > 0
+        ensures match result {
+            LiteralHeader(item) => item.value_prefix > 0 and item.value_prefix < item.value_first and item.value_first <= item.value_end
+                and item.value_end <= input.len and item.value_end - item.value_first <= max_encoded_bytes
+                and item.value_first - item.value_prefix <= 11
+                and item.value_huffman == (input[item.value_prefix] >= 128)
+                and (if item.name_index == 0 {
+                    item.name_first > 1 and item.name_first <= item.name_end and item.name_end == item.value_prefix
+                        and item.name_first - 1 <= 11 and item.name_end - item.name_first <= max_encoded_bytes
+                        and item.name_huffman == (input[1] >= 128)
+                } else { item.name_first == 0 and item.name_end == 0 and item.name_huffman == false })
+                and (item.name_index == 0) == (input[0] == literal_name_tag),
+            IndexedHeader(_) => false,
+            HeaderTableSize(_) => false,
+            RepresentationTruncated => true,
+            RepresentationMalformed => true,
+            RepresentationStringLimit => true,
+        }
+        terminates
+    {
+        if input[0] == literal_name_tag { return named_literal(input, max_encoded_bytes, policy) }
+        match H.read_integer(input, prefix) {
+            IntegerReady(field) => {
+                if field.value == 0 { return RepresentationMalformed }
+                indexed_literal(input, field.consumed, max_encoded_bytes, field.value, policy)
+            },
+            IntegerTruncated => RepresentationTruncated,
+            MalformedPrefix => RepresentationMalformed,
+            IntegerTooLong => RepresentationMalformed,
+            IntegerOverflow => RepresentationMalformed,
+        }
+    }
+
+    private function index_or_size(input: &Slice<UInt8>, size: Bool) -> HpackRepresentationResult
+        imports H = Hpack effects { read(input) }
+        ensures match result {
+            IndexedHeader(item) => size == false and item.value > 0 and item.consumed > 0 and item.consumed <= input.len,
+            HeaderTableSize(item) => size and item.consumed > 0 and item.consumed <= input.len,
+            LiteralHeader(_) => false,
+            RepresentationTruncated => true,
+            RepresentationMalformed => true,
+            RepresentationStringLimit => false,
+        }
+        terminates
+    {
+        match H.read_integer(input, if size { 5 } else { 7 }) {
+            IntegerReady(field) => {
+                let item = HpackInstructionNumber { value: field.value, consumed: field.consumed }
+                if size { return HeaderTableSize(item) }
+                if item.value == 0 { return RepresentationMalformed }
+                IndexedHeader(item)
+            },
+            IntegerTruncated => RepresentationTruncated,
+            MalformedPrefix => RepresentationMalformed,
+            IntegerTooLong => RepresentationMalformed,
+            IntegerOverflow => RepresentationMalformed,
+        }
+    }
+
+    function read(input: &Slice<UInt8>, max_encoded_bytes: UnsignedWord) -> HpackRepresentationResult {
+        if input.len == 0 { return RepresentationTruncated }
+        let first = input[0]
+        if first >= 128 { return index_or_size(input, false) }
+        if first >= 64 { return literal(input, 6, max_encoded_bytes, WithIndexing, 64) }
+        if first >= 32 { return index_or_size(input, true) }
+        if first >= 16 { return literal(input, 4, max_encoded_bytes, NeverIndexed, 16) }
+        literal(input, 4, max_encoded_bytes, WithoutIndexing, 0)
+    }
+}

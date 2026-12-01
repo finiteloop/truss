@@ -1,6 +1,0 @@
-package "http-server-request-plan-tests" {
-    requires HttpServer from "truss/network/http-server" version "1.0.0"
-    bind HttpServer to provider "truss/network/http-server/http-one" version "1.0.0"
-    requires HttpMessage from "truss/network/http-message" version "1.0.0"
-    bind HttpMessage to provider "truss/network/http-message/inline" version "1.0.0"
-}

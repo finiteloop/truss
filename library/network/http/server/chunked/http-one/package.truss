@@ -1,0 +1,5 @@
+package "truss/network/http/server/chunked/http-one" {
+    requires HttpChunkedBody from "truss/network/http/server/chunked" version "1.0.0"
+    requires HttpClient from "truss/network/http/client/http-one" version "1.0.0"
+    bind HttpClient to provider "truss/network/http/client/http-one/http-one-client" version "1.0.0"
+}

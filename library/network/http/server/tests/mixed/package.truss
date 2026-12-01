@@ -1,0 +1,14 @@
+package "http-service-mixed" {
+    requires HttpService from "truss/network/http/server" version "1.0.0"
+    bind HttpService to provider "truss/network/http/server/reactor" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+    requires Clock from "truss/system/clock" version "1.0.0"
+    bind Clock to provider "truss/system/clock/system" version "1.0.0"
+    requires Files from "truss/io/files" version "1.0.0"
+    bind Files to provider "truss/io/files/local" version "1.0.0"
+    requires Numbers from "truss/encoding/numbers" version "1.0.0"
+    bind Numbers to provider "truss/encoding/numbers/inline" version "1.0.0"
+    requires Process from "truss/system/process" version "1.0.0"
+    bind Process to provider "truss/system/process/system" version "1.0.0"
+}

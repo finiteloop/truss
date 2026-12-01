@@ -1,0 +1,147 @@
+enum Expect { Field, Resized, Truncated, Malformed, Limit }
+
+function step(state: &mutable H.HpackDecoderState, table: &mutable Slice<UInt8>, input: &Slice<UInt8>,
+    output: &mutable Slice<UInt8>, allowed: UInt32, expected: Expect) -> Bool imports H = HpackBlock
+    effects { read(state), write(state), read(table), write(table), read(input), read(output), write(output) }
+    requires to_natural(state.table_used) <= to_natural(state.table_limit)
+        and to_natural(state.table_limit) <= to_natural(table.len) and state.size_updates <= 2
+    ensures to_natural(state.table_used) <= to_natural(state.table_limit)
+        and to_natural(state.table_limit) <= to_natural(table.len) and state.size_updates <= 2
+{
+    match H.advance(state, table, input, output, allowed, 64) {
+        DecodedHeader(field) => {
+            proof {
+                assert if input[0] >= 64 and input[0] < 128 and state.table_used > 0 {
+                    same_bytes(table, 32, output, 0, field.name_end)
+                        and same_bytes(table, 32 + field.name_end, output, field.name_end, field.end - field.name_end)
+                        and same_bytes(table, state.table_used, old(table), state.table_used, table.len - state.table_used)
+                } else { true }
+            }
+            expected == Field
+        },
+        DecoderTableResized(_) => {
+            proof { assert unchanged(table) and unchanged(output) }
+            expected == Resized
+        },
+        DecoderTruncated => {
+            proof { assert unchanged(state) and unchanged(table) }
+            expected == Truncated
+        },
+        DecoderMalformed => {
+            proof { assert unchanged(state) and unchanged(table) }
+            expected == Malformed
+        },
+        DecoderLimit => {
+            proof { assert unchanged(state) and unchanged(table) }
+            expected == Limit
+        },
+    }
+}
+
+function sizes() -> Bool imports H = HpackBlock {
+    let mutable state = H.init(96)
+    let mutable table: [UInt8; 96] = [0; 96]
+    let mutable output: [UInt8; 40] = [0; 40]
+    if step(&mutable state, &mutable table, &[130], &mutable output, 64, Malformed) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[63, 1], &mutable output, 64, Resized) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[32], &mutable output, 64, Malformed) == false {
+        return false
+    }
+    if state.table_limit != 32 or state.size_updates != 1 { return false }
+    if step(&mutable state, &mutable table, &[63, 33], &mutable output, 64, Resized) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[63, 2], &mutable output, 64, Malformed) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[130], &mutable output, 64, Field) == false {
+        return false
+    }
+    H.begin_block(&mutable state)
+    if step(&mutable state, &mutable table, &[32], &mutable output, 64, Resized) == false {
+        return false
+    }
+    state.table_limit == 0 and state.table_used == 0 and state.size_updates == 1
+}
+
+function limits() -> Bool imports H = HpackBlock, B = Bytes {
+    let mutable state = H.init(96)
+    let mutable table: [UInt8; 96] = [0; 96]
+    let mutable output: [UInt8; 40] = [0; 40]
+    if step(&mutable state, &mutable table, &[65, 129, 30], &mutable output, 96, Malformed) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[65, 129], &mutable output, 96, Truncated) == false {
+        return false
+    }
+    if step(&mutable state, &mutable table, &[65, 129, 31], &mutable output[0..10], 96, Limit) == false {
+        return false
+    }
+    if state.table_used != 0 or state.fields_started { return false }
+    let first: [UInt8; 14] = [65, 140, 241, 227, 194, 229, 242, 58, 107, 160, 171, 144, 244, 255]
+    if step(&mutable state, &mutable table, &first, &mutable output, 96, Field) == false { return false }
+    if step(&mutable state, &mutable table, &[32], &mutable output, 96, Malformed) == false {
+        return false
+    }
+    if state.table_used != 57 { return false }
+    let replacement: [UInt8; 13] = [126, 11, 'r', 'e', 'p', 'l', 'a', 'c', 'e', 'm', 'e', 'n', 't']
+    if step(&mutable state, &mutable table, &replacement, &mutable output, 96, Field) == false {
+        return false
+    }
+    if state.table_used != 53 or B.starts_with(&output, 0, &":authorityreplacement") == false { return false }
+    if step(&mutable state, &mutable table, &[191], &mutable output, 96, Malformed) == false {
+        return false
+    }
+    if dynamic_source(&mutable state, &mutable table, &mutable output) == false {
+        return false
+    }
+    match H.advance(&mutable state, &mutable table, &[17, 1, 'x'], &mutable output, 96, 64) {
+        DecodedHeader(item) => item.never_indexed and item.name_source_start == 0 and item.raw_value_start == 2
+            and state.table_used == 53 and B.starts_with(&output, 0, &":authorityx"),
+        DecoderTableResized(_) => false,
+        DecoderTruncated => false,
+        DecoderMalformed => false,
+        DecoderLimit => false,
+    }
+}
+
+function dynamic_source(state: &mutable H.HpackDecoderState, table: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>)
+    -> Bool imports H = HpackBlock, B = Bytes effects { read(state), write(state), read(table), write(table), read(output), write(output) }
+    requires to_natural(state.table_used) <= to_natural(state.table_limit)
+        and to_natural(state.table_limit) <= to_natural(table.len) and state.size_updates <= 2
+    ensures to_natural(state.table_used) <= to_natural(state.table_limit)
+        and to_natural(state.table_limit) <= to_natural(table.len) and state.size_updates <= 2
+{
+    match H.advance_with_sources(state, table, &[190], output, 96, 64) {
+        DecodedHeader(item) => item.name_source_start == 32 and item.raw_value_start == 0 and item.consumed == 1
+            and B.starts_with(&output[0..output.len], 0, &":authorityreplacement"),
+        DecoderTableResized(_) => false,
+        DecoderTruncated => false,
+        DecoderMalformed => false,
+        DecoderLimit => false,
+    }
+}
+
+function raw_literal() -> Bool imports H = HpackBlock, B = Bytes {
+    let mutable state = H.init(0)
+    let mutable table: [UInt8; 1] = [0]
+    let mutable output: [UInt8; 8] = [0; 8]
+    match H.advance_with_sources(&mutable state, &mutable table, &[16, 2, 'a', 'b', 2, 0, 255, 130], &mutable output, 0, 64) {
+        DecodedHeader(item) => item.name_source_start == 2 and item.raw_value_start == 5 and item.consumed == 7
+            and item.name_end == 2 and item.end == 4 and B.starts_with(&output, 0, &['a', 'b', 0, 255]),
+        DecoderTableResized(_) => false,
+        DecoderTruncated => false,
+        DecoderMalformed => false,
+        DecoderLimit => false,
+    }
+}
+
+function main() -> UInt8 {
+    if sizes() == false { return 1 }
+    if limits() == false { return 2 }
+    if raw_literal() { 0 } else { 3 }
+}

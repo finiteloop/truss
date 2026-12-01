@@ -1,0 +1,264 @@
+implementation NativeHttpExchange of HttpExchange {
+    function write_request(output: &mutable Slice<UInt8>, protocol: HttpVersion, method: ExchangeMethod,
+        target: &Slice<UInt8>, authority: &Slice<UInt8>) -> UnsignedWord
+        imports T = HttpTransport, H = HttpTwo, P = HpackEncode
+    {
+        let request_method: T.RequestMethod = if method == ExchangeHead { RequestHead } else { RequestGet }
+        if protocol == Http1 { return T.write_closing_request(output, request_method, target, authority, 0) }
+        if output.len < 9 or target.len > 4096 or authority.len > 512 { return 0 }
+        let mutable check: [UInt8; 8192] = [0; 8192]
+        if T.write_closing_request(&mutable check, request_method, target, authority, 0) == 0 { return 0 }
+        let method_size = if method == ExchangeHead {
+            P.write_field(&mutable output[9..output.len], &":method", &"HEAD")
+        } else {
+            P.write_field(&mutable output[9..output.len], &":method", &"GET")
+        }
+        if method_size == 0 { return 0 }
+        let scheme_start = 9 + method_size
+        let scheme_size = P.write_field(&mutable output[scheme_start..output.len], &":scheme", &"https")
+        if scheme_size == 0 { return 0 }
+        let path_start = scheme_start + scheme_size
+        let path_size = P.write_field(&mutable output[path_start..output.len], &":path", target)
+        if path_size == 0 { return 0 }
+        let authority_start = path_start + path_size
+        let authority_size = P.write_field(&mutable output[authority_start..output.len], &":authority", authority)
+        if authority_size == 0 { return 0 }
+        let end = authority_start + authority_size
+        if end - 9 > 16384 { return 0 }
+        let header = H.FrameHeader { payload_length: UInt32(end - 9), kind: 1, flags: 5, stream_id: 1 }
+        if H.write_header(output, &header) { end } else { 0 }
+    }
+
+    function write_http2_preface(output: &mutable Slice<UInt8>) -> UnsignedWord
+        imports B = Bytes, H = HttpTwo
+    {
+        if output.len < 39 { return 0 }
+        B.copy(output, 0, &"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 0, 24);
+        let settings = H.FrameHeader { payload_length: 6, kind: 4, flags: 0, stream_id: 0 }
+        if H.write_header(&mutable output[24..33], &settings) == false { return 0 }
+        output[33] = 0
+        output[34] = 2
+        output[35] = 0
+        output[36] = 0
+        output[37] = 0
+        output[38] = 0
+        39
+    }
+
+    const RESPONSE_HEAD_LIMIT: UnsignedWord = 16384
+
+    private function field_is(input: &Slice<UInt8>, expected: &Slice<UInt8>) -> Bool
+        imports B = Bytes effects { read(input), read(expected) } terminates
+    {
+        input.len == expected.len and B.starts_with(input, 0, expected)
+    }
+
+    function begin_http2_response() -> Http2HeaderTable {
+        Http2HeaderTable { limit: 4096, used: 0 }
+    }
+
+    function read_http2_head(state: &mutable Http2HeaderTable, table: &mutable Slice<UInt8>, block: &Slice<UInt8>,
+        output: &mutable Slice<UInt8>, trailers: Bool) -> ExchangeResponseHead imports D = HpackBlock
+    {
+        if state.limit > 4096 or state.used > UnsignedWord(state.limit) or UnsignedWord(state.limit) > table.len {
+            return h2_head_error(ExchangeHeadMalformed)
+        }
+        if block.len > RESPONSE_HEAD_LIMIT { return h2_head_error(ExchangeHeadLimit) }
+        let mutable decoder = D.HpackDecoderState {
+            table_limit: state.limit, table_used: state.used, fields_started: false, size_updates: 0,
+        }
+        let result = decode_head(&mutable decoder, table, block, output, trailers)
+        state.limit = decoder.table_limit
+        state.used = decoder.table_used
+        result
+    }
+
+    private function h2_head_error(status: ExchangeHeadRead) -> ExchangeResponseHead
+        ensures result.written == 0 and result.status == 0
+        terminates
+    {
+        ExchangeResponseHead { result: status, status: 0, has_length: false, length: 0, written: 0 }
+    }
+
+    private function h2_decimal(input: &Slice<UInt8>) -> Option<UnsignedWord> effects { read(input) } terminates {
+        if input.len == 0 { return None }
+        let mutable cursor: UnsignedWord = 0
+        let mutable total: UnsignedWord = 0
+        while cursor < input.len invariant cursor <= input.len decreases input.len - cursor {
+            let byte = input[cursor]
+            if byte < '0' or byte > '9' { return None }
+            let digit = UnsignedWord(byte - '0')
+            if total > (18446744073709551615 - digit) / 10 { return None }
+            total = total * 10 + digit
+            cursor = cursor + 1
+        }
+        Some(total)
+    }
+
+    private function h2_token(byte: UInt8) -> Bool terminates {
+        byte >= 'a' and byte <= 'z' or byte >= '0' and byte <= '9' or byte == '!' or byte == '#'
+            or byte == '$' or byte == '%' or byte == '&' or byte == 39 or byte == '*' or byte == '+'
+            or byte == '-' or byte == '.' or byte == '^' or byte == '_' or byte == '`' or byte == '|' or byte == '~'
+    }
+
+    private function h2_value(value: &Slice<UInt8>) -> Bool effects { read(value) } terminates {
+        if value.len == 0 { return true }
+        if value[0] == ' ' or value[0] == 9 or value[value.len - 1] == ' ' or value[value.len - 1] == 9 { return false }
+        let mutable cursor: UnsignedWord = 0
+        while cursor < value.len invariant cursor <= value.len decreases value.len - cursor {
+            let byte = value[cursor]
+            if (byte < ' ' and byte != 9) or byte == 127 { return false }
+            cursor = cursor + 1
+        }
+        true
+    }
+
+    private function h2_name(name: &Slice<UInt8>) -> Bool effects { read(name) } terminates {
+        if name.len == 0 { return false }
+        let mutable cursor: UnsignedWord = 0
+        while cursor < name.len invariant cursor <= name.len decreases name.len - cursor {
+            if h2_token(name[cursor]) == false { return false }
+            cursor = cursor + 1
+        }
+        field_is(name, &"connection") == false and field_is(name, &"proxy-connection") == false
+            and field_is(name, &"keep-alive") == false and field_is(name, &"transfer-encoding") == false
+            and field_is(name, &"upgrade") == false and field_is(name, &"te") == false
+    }
+
+    private function h2_head_status(output: &mutable Slice<UInt8>, raw: &Slice<UInt8>) -> Bool
+        imports B = Bytes effects { write(output), read(raw) }
+        ensures if result { output.len >= 12 and raw.len == 3 } else { true }
+        terminates
+    {
+        if output.len < 12 or raw.len != 3 { return false }
+        B.copy(output, 0, &"HTTP/2 ", 0, 7);
+        B.copy(output, 7, raw, 0, 3);
+        B.copy(output, 10, &"\r\n", 0, 2);
+        true
+    }
+
+    private function h2_append_field(output: &mutable Slice<UInt8>, cursor: UnsignedWord, name: &Slice<UInt8>, value: &Slice<UInt8>)
+        -> UnsignedWord imports B = Bytes effects { write(output), read(name), read(value) }
+        ensures result <= output.len
+        terminates
+    {
+        if cursor > output.len or output.len - cursor < 4 { return 0 }
+        if name.len > output.len - cursor - 4 { return 0 }
+        if value.len > output.len - cursor - 4 - name.len { return 0 }
+        let separator = cursor + name.len
+        let value_start = separator + 2
+        let value_end = value_start + value.len
+        B.copy(output, cursor, name, 0, name.len);
+        B.copy(output, separator, &": ", 0, 2);
+        B.copy(output, value_start, value, 0, value.len);
+        B.copy(output, value_end, &"\r\n", 0, 2);
+        value_end + 2
+    }
+
+    private record HeadFields { status: UInt16, has_length: Bool, length: UnsignedWord, written: UnsignedWord }
+
+    private function add_field(fields: &mutable HeadFields, name: &Slice<UInt8>, value: &Slice<UInt8>,
+        output: &mutable Slice<UInt8>, trailers: Bool) -> UInt8
+        effects { read(fields), write(fields), read(name), read(value), write(output) }
+        requires fields.written <= output.len and (fields.status == 0 or (fields.status >= 100 and fields.status <= 599))
+        ensures fields.written <= output.len and (fields.status == 0 or (fields.status >= 100 and fields.status <= 599))
+        terminates
+    {
+        if field_is(name, &":status") {
+            if trailers or fields.status != 0 or value.len != 3 { return 1 }
+            let numeric = match h2_decimal(value) {
+                Some(number) => number,
+                None => { return 1 },
+            }
+            if numeric < 100 or numeric > 599 { return 1 }
+            if h2_head_status(output, value) == false { return 2 }
+            fields.status = UInt16(numeric)
+            fields.written = 12
+            return 0
+        }
+        if h2_name(name) == false or h2_value(value) == false { return 1 }
+        if field_is(name, &"content-length") {
+            if trailers or fields.has_length { return 1 }
+            match h2_decimal(value) {
+                Some(declared) => { fields.length = declared; fields.has_length = true },
+                None => { return 1 },
+            };
+        };
+        if trailers { return 0 }
+        if fields.status == 0 { return 1 }
+        let next = h2_append_field(output, fields.written, name, value)
+        if next == 0 { return 2 }
+        fields.written = next
+        0
+    }
+
+    private record DecodeProgress { cursor: UnsignedWord, budget: UnsignedWord }
+
+    private function next_field(decoder: &mutable D.HpackDecoderState, table: &mutable Slice<UInt8>, block: &Slice<UInt8>,
+        output: &mutable Slice<UInt8>, trailers: Bool, fields: &mutable HeadFields, progress: &mutable DecodeProgress)
+        -> UInt8 imports D = HpackBlock
+        effects { read(decoder), write(decoder), read(table), write(table), read(block), write(output),
+            read(fields), write(fields), read(progress), write(progress) }
+        requires progress.cursor < block.len and progress.budget <= RESPONSE_HEAD_LIMIT
+        requires fields.written <= output.len and (fields.status == 0 or (fields.status >= 100 and fields.status <= 599))
+        ensures fields.written <= output.len and (fields.status == 0 or (fields.status >= 100 and fields.status <= 599))
+            and progress.cursor <= block.len and progress.budget <= RESPONSE_HEAD_LIMIT and result <= 2
+            and (if result == 0 { progress.cursor > old(progress.cursor) } else { true })
+        terminates
+    {
+        if UnsignedWord(decoder.table_limit) > table.len or decoder.table_used > UnsignedWord(decoder.table_limit)
+            or decoder.size_updates > 2 { return 1 }
+        let mutable scratch: [UInt8; RESPONSE_HEAD_LIMIT] = [0; RESPONSE_HEAD_LIMIT]
+        match D.advance(decoder, table, &block[progress.cursor..block.len], &mutable scratch, 4096, RESPONSE_HEAD_LIMIT) {
+            DecodedHeader(field) => {
+                if field.consumed == 0 or field.consumed > block.len - progress.cursor or field.name_end > field.end
+                    or field.end > scratch.len { return 1 }
+                if progress.budget < 32 or field.end > progress.budget - 32 { return 2 }
+                progress.budget = progress.budget - 32 - field.end
+                let accepted = add_field(fields, &scratch[0..field.name_end], &scratch[field.name_end..field.end],
+                    output, trailers)
+                if accepted == 1 { return 1 }
+                if accepted == 2 { return 2 }
+                progress.cursor = progress.cursor + field.consumed
+                0
+            },
+            DecoderTableResized(count) => {
+                if count == 0 or count > block.len - progress.cursor { return 1 }
+                progress.cursor = progress.cursor + count
+                0
+            },
+            DecoderTruncated => 1,
+            DecoderMalformed => 1,
+            DecoderLimit => 2,
+        }
+    }
+
+    private function decode_head(decoder: &mutable D.HpackDecoderState, table: &mutable Slice<UInt8>, block: &Slice<UInt8>,
+        output: &mutable Slice<UInt8>, trailers: Bool) -> ExchangeResponseHead
+        imports D = HpackBlock, B = Bytes effects { read(decoder), write(decoder), read(table), write(table), read(block), write(output) }
+        ensures result.written <= output.len
+            and (result.status == 0 or (result.status >= 100 and result.status <= 599))
+        terminates
+    {
+        D.begin_block(decoder)
+        let mutable fields = HeadFields { status: 0, has_length: false, length: 0, written: 0 }
+        let mutable progress = DecodeProgress { cursor: 0, budget: RESPONSE_HEAD_LIMIT }
+        while progress.cursor < block.len
+            invariant progress.cursor <= block.len and fields.written <= output.len and progress.budget <= RESPONSE_HEAD_LIMIT
+                and (fields.status == 0 or (fields.status >= 100 and fields.status <= 599))
+            decreases block.len - progress.cursor
+        {
+            let accepted = next_field(decoder, table, block, output, trailers, &mutable fields, &mutable progress)
+            if accepted == 1 { return h2_head_error(ExchangeHeadMalformed) }
+            if accepted == 2 { return h2_head_error(ExchangeHeadLimit) }
+        }
+        if trailers { return ExchangeResponseHead { result: ExchangeHeadReady, status: 0, has_length: false, length: 0, written: 0 } }
+        if fields.status == 0 or (fields.has_length and (fields.status < 200 or fields.status == 204)) {
+            return h2_head_error(ExchangeHeadMalformed)
+        }
+        if output.len - fields.written < 2 { return h2_head_error(ExchangeHeadLimit) }
+        B.copy(output, fields.written, &"\r\n", 0, 2);
+        ExchangeResponseHead { result: ExchangeHeadReady, status: fields.status, has_length: fields.has_length,
+            length: fields.length, written: fields.written + 2 }
+    }
+}

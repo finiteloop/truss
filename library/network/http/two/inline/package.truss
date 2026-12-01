@@ -1,0 +1,3 @@
+package "truss/network/http/two/inline" {
+    requires HttpTwo from "truss/network/http/two" version "1.0.0"
+}

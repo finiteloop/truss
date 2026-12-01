@@ -129,7 +129,7 @@ function verify_channel(channel: T.ChannelSession, alpn: T.TlsAlpn, deadline: UI
 }
 
 function use_session(endpoint: &Slice<UInt8>, port: UInt16, name: &Slice<UInt8>, anchors: &Slice<UInt8>,
-    alpn: T.TlsAlpn) -> UInt8 imports T = TlsStream effects { host_io, read(endpoint), read(name), read(anchors) }
+    alpn: T.TlsAlpn, selected: T.TlsAlpn) -> UInt8 imports T = TlsStream effects { host_io, read(endpoint), read(name), read(anchors) }
 {
     let start = clock()
     if start > 18446744069709551615 { return 70 }
@@ -137,7 +137,7 @@ function use_session(endpoint: &Slice<UInt8>, port: UInt16, name: &Slice<UInt8>,
     let mutable handshake = T.start_client(endpoint, port, name, anchors, Tls13Only, alpn, deadline)
     let status = connect(&mutable handshake, deadline)
     if status != 0 { T.close_handshake(handshake); return status }
-    verify_channel(T.finish(handshake), alpn, deadline)
+    verify_channel(T.finish(handshake), selected, deadline)
 }
 
 function argument(index: UnsignedWord, output: &mutable Slice<UInt8>) -> UnsignedWord
@@ -162,7 +162,10 @@ function main() -> UInt8 imports P = Process, T = TlsStream, N = Numbers effects
     let name_length = argument(2, &mutable name)
     let anchor_length = argument(3, &mutable anchors)
     let protocol_length = argument(4, &mutable protocol)
-    if name_length == 0 or anchor_length == 0 or protocol_length != 1 or protocol[0] < '0' or protocol[0] > '2' {
+    let automatic = protocol_length == 2 and protocol[0] == 'a'
+    let selected_code = if automatic { protocol[1] } else { protocol[0] }
+    if name_length == 0 or anchor_length == 0 or (automatic == false and protocol_length != 1)
+        or selected_code < '0' or selected_code > '2' {
         return 2
     }
     let port = match N.parse_decimal(&port_text[0..port_length]) {
@@ -172,14 +175,15 @@ function main() -> UInt8 imports P = Process, T = TlsStream, N = Numbers effects
         NumberOverflow(_) => { return 2 },
     }
     if port == 0 or port > 65535 { return 2 }
-    let alpn: T.TlsAlpn = if protocol[0] == '2' { TlsHttpTwo } else {
-        if protocol[0] == '1' { TlsHttpOne } else { TlsNoAlpn }
+    let selected: T.TlsAlpn = if selected_code == '2' { TlsHttpTwo } else {
+        if selected_code == '1' { TlsHttpOne } else { TlsNoAlpn }
     }
+    let alpn: T.TlsAlpn = if automatic { TlsHttpAuto } else { selected }
     if arguments == 5 {
-        return use_session(&"127.0.0.1", UInt16(port), &name[0..name_length], &anchors[0..anchor_length], alpn)
+        return use_session(&"127.0.0.1", UInt16(port), &name[0..name_length], &anchors[0..anchor_length], alpn, selected)
     }
     let mutable endpoint: [UInt8; 46] = [0; 46]
     let endpoint_length = argument(5, &mutable endpoint)
     if endpoint_length == 0 { return 2 }
-    use_session(&endpoint[0..endpoint_length], UInt16(port), &name[0..name_length], &anchors[0..anchor_length], alpn)
+    use_session(&endpoint[0..endpoint_length], UInt16(port), &name[0..name_length], &anchors[0..anchor_length], alpn, selected)
 }

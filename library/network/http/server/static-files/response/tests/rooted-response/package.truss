@@ -1,0 +1,14 @@
+package "static-response-rooted-file" {
+    requires HttpStaticResponse from "truss/network/http/server/static-files/response" version "1.0.0"
+    bind HttpStaticResponse to provider "truss/network/http/server/static-files/response/inline" version "1.0.0"
+    requires HttpStaticPath from "truss/network/http/server/static-files" version "1.0.0"
+    bind HttpStaticPath to provider "truss/network/http/server/static-files/inline" version "1.0.0"
+    requires Http from "truss/network/http" version "1.0.0"
+    bind Http to provider "truss/network/http/http-one" version "1.0.0"
+    requires RootedDirectories from "truss/io/rooted-files" version "1.0.0"
+    bind RootedDirectories to provider "truss/io/rooted-files/system" version "1.0.0"
+    requires Files from "truss/io/files" version "1.0.0"
+    bind Files to provider "truss/io/files/local" version "1.0.0"
+    requires Bytes from "truss/memory/bytes" version "1.0.0"
+    bind Bytes to provider "truss/memory/bytes/inline" version "1.0.0"
+}
