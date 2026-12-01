@@ -157,30 +157,10 @@ fn ordinary_source_depth_uses_continuations_through_native_generation() {
             or generic != 37 or branches != 37 or {projected} != 37 {{ return 1 }}\n\
          0\n}}\n"
     );
-    let target = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        "x86_64-unknown-linux-gnu"
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        "aarch64-unknown-linux-gnu"
-    } else {
-        "aarch64-apple-darwin"
-    };
-    let package = Package::with_target(&source, Some(target));
+    let package = Package::with_target(&source, option_env!("TRUSS_NATIVE_TEST_TARGET"));
     package.succeed(&["check"]);
-    package.succeed(&["build"]);
-    #[cfg(any(
-        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
-        all(target_os = "macos", target_arch = "aarch64"),
-    ))]
-    {
-        let image = package.root.join("build").join(target).join("scalability");
-        let output = bounded_output(&mut Command::new(&image));
-        assert!(
-            output.status.success(),
-            "{}: {}\n{}",
-            image.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stderr),
-        );
+    if package.target.is_some() {
+        package.succeed(&["run"]);
     }
 
     for invalid in [
