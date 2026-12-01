@@ -33,9 +33,12 @@ cp -R "$source/tests" "$work/suite/"
 
 docker --context "$context" run --rm --pull never --network none \
     --mount "type=bind,source=$work/tools,target=/tools,readonly" \
-    --mount "type=bind,source=$work/suite,target=/suite" "$image" \
+    --mount "type=bind,source=$work/suite,target=/suite,readonly" "$image" \
     timeout --kill-after=2 45 sh -ceu '
-        cd /suite
+        # Keep generated proof receipts and test baselines inside the container.
+        scratch=$(mktemp -d)
+        cp -R /suite/. "$scratch"
+        cd "$scratch"
         architecture=$(uname -m)
         printf "Linux engine %s\n" "$architecture"
         amd64=x86_64-unknown-linux-gnu

@@ -51,7 +51,7 @@ The self-hosted lexer counts tokens to size the token workspace. Parser table of
 
 The workspace plan's checked word extent applies to parser storage. Native emission has separate bounds. AArch64 uses bounded branch displacements, Darwin Mach-O checks the width of its file-offset fields, and Linux ELF checks image extents. The static amd64 writer also caps text and thunk bytes below the signed `rel32` range. A failed size or allocation check in emission prevents publication of a partial executable. [AArch64 branches](../../compiler/encode.truss#L1178) · [Mach-O limits](../../compiler/macho.truss#L8) · [ARM64 ELF sizing](../../compiler/elf.truss#L10) · [amd64 ELF sizing](../../compiler/elf_amd64.truss#L4) · [Native code](native-code.md)
 
-The bootstrap's amd64 lowering has its own recursion-depth and inline-literal limits. Source parsing and proof checking have separate resource policies. [Bootstrap amd64 limits](../../bootstrap/src/amd64_codegen.rs#L24)
+The bootstrap's amd64 emitter uses a heap-backed worklist for nested expressions, blocks, and calls. Specialized storage and host operations retain a nesting limit, and inline literals have a separate size limit. Source parsing and proof checking have separate resource policies. [amd64 lowering](../../bootstrap/src/amd64_codegen/lowering.rs) · [Bootstrap amd64 limits](../../bootstrap/src/amd64_codegen.rs#L24)
 
 ## Generic specialization
 

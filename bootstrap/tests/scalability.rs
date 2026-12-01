@@ -13,10 +13,17 @@ use std::{
 
 static NEXT_PACKAGE: AtomicUsize = AtomicUsize::new(0);
 
-struct Package(PathBuf);
+struct Package {
+    root: PathBuf,
+    target: Option<&'static str>,
+}
 
 impl Package {
     fn new(source: &str) -> Self {
+        Self::with_target(source, None)
+    }
+
+    fn with_target(source: &str, target: Option<&'static str>) -> Self {
         let root = std::env::temp_dir().join(format!(
             "truss-bootstrap-scale-{}-{}",
             std::process::id(),
@@ -25,18 +32,21 @@ impl Package {
         fs::create_dir(&root).unwrap();
         fs::write(root.join("package.truss"), "package \"scalability\" {}\n").unwrap();
         fs::write(root.join("main.truss"), source).unwrap();
-        let package = Self(root);
+        let package = Self { root, target };
         package.succeed(&["lock"]);
         package
     }
 
     fn command(&self, args: &[&str]) -> Output {
-        bounded_output(
-            Command::new(env!("CARGO_BIN_EXE_truss"))
-                .env("PATH", "/nonexistent")
-                .current_dir(&self.0)
-                .args(args),
-        )
+        let mut command = Command::new(env!("CARGO_BIN_EXE_truss"));
+        command
+            .env("PATH", "/nonexistent")
+            .current_dir(&self.root)
+            .args(args);
+        if let Some(target) = self.target {
+            command.args(["--target", target]);
+        }
+        bounded_output(&mut command)
     }
 
     fn succeed(&self, args: &[&str]) {
@@ -52,7 +62,7 @@ impl Package {
 
 impl Drop for Package {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -147,18 +157,38 @@ fn ordinary_source_depth_uses_continuations_through_native_generation() {
             or generic != 37 or branches != 37 or {projected} != 37 {{ return 1 }}\n\
          0\n}}\n"
     );
-    let package = Package::new(&source);
+    let target = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "x86_64-unknown-linux-gnu"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "aarch64-unknown-linux-gnu"
+    } else {
+        "aarch64-apple-darwin"
+    };
+    let package = Package::with_target(&source, Some(target));
     package.succeed(&["check"]);
     package.succeed(&["build"]);
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    package.succeed(&["run"]);
+    #[cfg(any(
+        all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    {
+        let image = package.root.join("build").join(target).join("scalability");
+        let output = bounded_output(&mut Command::new(&image));
+        assert!(
+            output.status.success(),
+            "{}: {}\n{}",
+            image.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
 
     for invalid in [
         source.replace(&parentheses, &parentheses[..parentheses.len() - 1]),
         source.replace(&box_type, &box_type[..box_type.len() - 1]),
         source.replace(&projected, &format!("{projected}.")),
     ] {
-        fs::write(package.0.join("main.truss"), invalid).unwrap();
+        fs::write(package.root.join("main.truss"), invalid).unwrap();
         let output = package.command(&["check"]);
         assert_rejected(&output, &[]);
         let diagnostic = String::from_utf8_lossy(&output.stderr);

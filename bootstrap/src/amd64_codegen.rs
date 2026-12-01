@@ -5,6 +5,7 @@
 mod checked_integer;
 mod concurrency;
 mod foreign;
+mod lowering;
 mod storage;
 
 use storage::storage_element_width;
@@ -25,18 +26,12 @@ const SCOPE: &str = "outside the supported amd64 subset";
 const MAX_FRAME: usize = (i32::MAX as usize) & !15;
 const STACK_PAGE: usize = 4096;
 const MAX_INLINE_LITERAL: usize = 4096;
-const MAX_DEPTH: usize = 512;
+// Specialized storage and host ABI helpers can reenter the lowering worklist.
+const MAX_HELPER_DEPTH: usize = 512;
 // Value words use RAX, RDX, RCX, RSI and RDI, in that order.
 const VALUE_REGISTERS: [u8; 5] = [0, 2, 1, 6, 7];
 const MAX_ARGUMENT_WORDS: usize = MAX_AGGREGATE_WORDS as usize;
 const MAX_CALL_WORDS: usize = MAX_ARGUMENT_WORDS * CALL_PARAMETER_LIMIT;
-
-#[derive(Clone, Copy)]
-enum Tail {
-    Registers,
-    IndirectScratch,
-    FunctionResult,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Linkage {
@@ -300,7 +295,7 @@ impl Writer<'_> {
                 incoming += 8;
             }
         }
-        self.block_with_tail(&function.body, 0, Tail::FunctionResult)?;
+        self.lower_function_body(&function.body)?;
         self.emit(&[0xc9, 0xc3]); // leave; ret
 
         // An expression can add fixed storage for a borrowed array literal.
@@ -362,9 +357,12 @@ impl Writer<'_> {
         self.text.extend_from_slice(bytes);
     }
 
-    fn limit(&self, depth: usize) -> Result<(), String> {
-        if depth > MAX_DEPTH || self.text.len() > MAX_TEXT {
-            return Err("amd64 lowering exceeded its nesting or text extent".into());
+    fn check_extent(&self, helper_depth: usize) -> Result<(), String> {
+        if helper_depth > MAX_HELPER_DEPTH {
+            return Err("amd64 lowering exceeded its native operation nesting limit".into());
+        }
+        if self.text.len() > MAX_TEXT {
+            return Err("amd64 text exceeds the supported extent".into());
         }
         Ok(())
     }
@@ -414,85 +412,6 @@ impl Writer<'_> {
             target,
         });
         self.emit(&[0xe8, 0, 0, 0, 0]);
-    }
-
-    fn block(&mut self, block: &Block, depth: usize) -> Result<(), String> {
-        self.block_with_tail(block, depth, Tail::Registers)
-    }
-
-    fn block_with_tail(&mut self, block: &Block, depth: usize, tail: Tail) -> Result<(), String> {
-        self.limit(depth)?;
-        for statement in &block.statements {
-            self.limit(depth)?;
-            match statement {
-                Stmt::Set(local, value) => {
-                    let (offset, ty) = self.local(*local)?;
-                    if let Ty::Array { len, .. } = ty {
-                        let width = sequence_width(ty).ok_or("invalid amd64 array width")?;
-                        self.array(offset, len, width, value, depth + 1)?;
-                    } else if indirect_type(ty) {
-                        let extent = self.indirect_temporary(value, depth + 1)?;
-                        for word in 0..ty.words() {
-                            self.stack_word(0x8b, 0, word);
-                            self.frame_word(0x89, 0, offset + 8 * word as i32);
-                        }
-                        self.adjust_stack(0xc4, extent);
-                    } else {
-                        self.value(value, depth + 1)?;
-                        for (word, &register) in
-                            VALUE_REGISTERS[..ty.words().max(1)].iter().enumerate()
-                        {
-                            self.frame_word(0x89, register, offset + 8 * word as i32);
-                        }
-                    }
-                }
-                Stmt::SetField {
-                    local,
-                    offset,
-                    value,
-                }
-                | Stmt::SetBorrowedField {
-                    local,
-                    offset,
-                    value,
-                } => {
-                    self.set_record_field(*local, *offset, value, depth + 1)?;
-                }
-                Stmt::Eval(expr) if indirect_type(expr.ty) => {
-                    let extent = self.indirect_temporary(expr, depth + 1)?;
-                    self.adjust_stack(0xc4, extent);
-                }
-                Stmt::Eval(expr) => self.value(expr, depth + 1)?,
-                Stmt::Return(expr) => {
-                    self.function_result(expr, depth + 1)?;
-                    self.emit(&[0xc9, 0xc3]);
-                }
-                Stmt::While {
-                    condition, body, ..
-                } => {
-                    let start = self.text.len();
-                    self.scalar(condition, depth + 1)?;
-                    self.emit(&[0x48, 0x85, 0xc0]); // test rax, rax
-                    let exit = self.branch(&[0x0f, 0x84]);
-                    self.block(body, depth + 1)?;
-                    let repeat = self.branch(&[0xe9]);
-                    patch(&mut self.text, repeat..repeat + 4, start)?;
-                    self.here(exit)?;
-                }
-                Stmt::Store { base, index, value } => self.store(base, index, value, depth + 1)?,
-                Stmt::Assert(_) | Stmt::ApplyLemma { .. } | Stmt::ScopeCheck(_) => (),
-            }
-        }
-        if let Some(value) = &block.tail {
-            match tail {
-                Tail::Registers => self.value(value, depth + 1)?,
-                Tail::IndirectScratch => self.indirect_value(value, depth + 1)?,
-                Tail::FunctionResult => self.function_result(value, depth + 1)?,
-            }
-        } else {
-            self.emit(&[0x31, 0xc0]); // Unit.
-        }
-        Ok(())
     }
 
     fn array(
@@ -615,14 +534,7 @@ impl Writer<'_> {
         self.value(expr, depth)
     }
 
-    fn value(&mut self, expr: &Expr, depth: usize) -> Result<(), String> {
-        self.limit(depth)?;
-        if let Ty::Slice { mutable, .. } = expr.ty {
-            return self.view_access(expr, depth, mutable);
-        }
-        if !self.value_type(expr.ty) || indirect_type(expr.ty) {
-            return Err(format!("amd64 value {:?} is {SCOPE}", expr.ty));
-        }
+    fn emit_value(&mut self, expr: &Expr, depth: usize) -> Result<(), String> {
         match &expr.kind {
             ExprKind::Unit | ExprKind::Consume(_) => self.emit(&[0x31, 0xc0]),
             ExprKind::Number(number) => self.number(*number),
@@ -649,77 +561,11 @@ impl Writer<'_> {
                     self.record_word(0x8b, register, word);
                 }
             }
-            ExprKind::Pack { tag, fields } => self.pack(expr.ty, *tag, fields, depth + 1)?,
-            ExprKind::Project { base, offset } => {
-                let words = expr.ty.words();
-                if *offset + words > base.ty.words() {
-                    return Err("invalid amd64 record projection extent".into());
-                }
-                if indirect_type(base.ty) {
-                    let extent = self.indirect_temporary(base, depth + 1)?;
-                    for (word, &register) in VALUE_REGISTERS[..words].iter().enumerate() {
-                        self.stack_word(0x8b, register, offset + word);
-                    }
-                    self.adjust_stack(0xc4, extent);
-                } else {
-                    self.value(base, depth + 1)?;
-                    // The source range starts at or after the destination,
-                    // so copying in word order preserves unread registers.
-                    for word in 0..words {
-                        let from = VALUE_REGISTERS[*offset + word];
-                        let to = VALUE_REGISTERS[word];
-                        if from != to {
-                            self.emit(&[0x48, 0x89, 0xc0 | (from << 3) | to]);
-                        }
-                    }
-                }
-            }
-            ExprKind::MatchTag { value, arms } => {
-                self.match_tag(value, arms, depth + 1, Tail::Registers)?;
-            }
-            ExprKind::MatchResult {
-                value,
-                success,
-                success_body,
-                error_body,
-            } => {
-                self.match_frame_result(
-                    value,
-                    *success,
-                    success_body,
-                    error_body,
-                    depth + 1,
-                    Tail::Registers,
-                )?;
-            }
-            ExprKind::ResultSuccess(value) => {
-                self.scalar(value, depth + 1)?;
-                self.emit(&[0x48, 0x89, 0xc2, 0x31, 0xc0]); // mov rdx, rax; xor eax, eax
-            }
             ExprKind::ResultError => {
                 self.emit(&[0xb8, 1, 0, 0, 0, 0x31, 0xd2]); // mov eax, 1; xor edx, edx
             }
-            ExprKind::Cast { value, checked } => {
-                self.scalar(value, depth + 1)?;
-                self.cast(value.ty, expr.ty, *checked)?;
-            }
             ExprKind::CheckedInteger { op, target, args } => {
                 self.checked_integer(*op, *target, args, depth + 1)?;
-            }
-            ExprKind::Reinterpret(value) => self.scalar(value, depth + 1)?,
-            ExprKind::Binary {
-                op,
-                left,
-                right,
-                checked,
-            } => {
-                self.binary(*op, left, right, *checked, expr.ty, depth + 1)?;
-            }
-            ExprKind::WrappingInteger { op, left, right } => {
-                self.binary(*op, left, right, false, expr.ty, depth + 1)?;
-                if let Ty::Unsigned(bits) = expr.ty {
-                    self.truncate(bits);
-                }
             }
             ExprKind::AllocateStorage {
                 element, capacity, ..
@@ -752,42 +598,6 @@ impl Writer<'_> {
             } => {
                 self.release_storage(owner, *return_on_nonempty, depth + 1)?;
             }
-            ExprKind::If {
-                condition,
-                then_body,
-                else_body,
-            } => {
-                self.scalar(condition, depth + 1)?;
-                self.emit(&[0x48, 0x85, 0xc0]);
-                let other = self.branch(&[0x0f, 0x84]);
-                self.block(then_body, depth + 1)?;
-                let complete = self.branch(&[0xe9]);
-                self.here(other)?;
-                if let Some(body) = else_body {
-                    self.block(body, depth + 1)?;
-                } else {
-                    self.emit(&[0x31, 0xc0]);
-                }
-                self.here(complete)?;
-            }
-            ExprKind::Index { base, index, .. } => {
-                let width = sequence_width(base.ty).ok_or("invalid amd64 indexed element")?;
-                self.checked_index(base, index, depth + 1)?;
-                if let Some(Element::Record { words, .. }) = sequence_element(base.ty) {
-                    self.indexed_record_address(width);
-                    for (word, &register) in
-                        VALUE_REGISTERS[..usize::from(words)].iter().enumerate()
-                    {
-                        self.record_word(0x8b, register, word);
-                    }
-                } else {
-                    self.emit_index_load(width);
-                }
-            }
-            ExprKind::Len(view) => {
-                self.view_access(view, depth + 1, false)?;
-                self.emit(&[0x48, 0x89, 0xd0]);
-            }
             ExprKind::Channel(operation) => self.channel(operation, expr.ty, depth + 1)?,
             ExprKind::Call { callee, args } if concurrency::operation(*callee) => {
                 self.concurrent_call(*callee, args, expr.ty, depth + 1)?;
@@ -798,34 +608,7 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn function_result(&mut self, value: &Expr, depth: usize) -> Result<(), String> {
-        if !self.indirect_result {
-            return self.value(value, depth);
-        }
-        let extent = self.indirect_temporary(value, depth)?;
-        self.frame_word(0x8b, 10, 16); // mov r10, [rbp + 16] (incoming result address)
-        for word in 0..value.ty.words() {
-            self.stack_word(0x8b, 0, word);
-            self.record_word(0x89, 0, word);
-        }
-        self.adjust_stack(0xc4, extent);
-        Ok(())
-    }
-
-    fn indirect_temporary(&mut self, value: &Expr, depth: usize) -> Result<usize, String> {
-        let extent = 16 * value.ty.words().div_ceil(2);
-        self.adjust_stack(0xec, extent);
-        self.indirect_value(value, depth)?;
-        Ok(extent)
-    }
-
-    // The already reserved result is at rsp. Nested calls and operand
-    // temporaries are allocated below it and restore rsp before returning.
-    fn indirect_value(&mut self, value: &Expr, depth: usize) -> Result<(), String> {
-        self.limit(depth)?;
-        if !indirect_type(value.ty) {
-            return Err("invalid amd64 indirect value type".into());
-        }
+    fn emit_indirect_value(&mut self, value: &Expr, depth: usize) -> Result<(), String> {
         match &value.kind {
             ExprKind::Local(local) | ExprKind::MoveLocal(local) => {
                 let (offset, _) = self.local(*local)?;
@@ -834,57 +617,9 @@ impl Writer<'_> {
                     self.stack_word(0x89, 0, word);
                 }
             }
-            ExprKind::Pack { tag, fields } => {
-                let words = value.ty.words();
-                if let Some(tag) = tag {
-                    self.number(*tag);
-                    self.stack_word(0x89, 0, 0);
-                    self.emit(&[0x31, 0xc0]); // xor eax, eax (inactive lanes)
-                    for word in 1..words {
-                        self.stack_word(0x89, 0, word);
-                    }
-                }
-                self.pack_fields(words, fields, depth + 1)?;
-            }
-            ExprKind::MatchTag { value, arms } => {
-                self.match_tag(value, arms, depth + 1, Tail::IndirectScratch)?;
-            }
-            ExprKind::MatchResult {
-                value,
-                success,
-                success_body,
-                error_body,
-            } => {
-                self.match_frame_result(
-                    value,
-                    *success,
-                    success_body,
-                    error_body,
-                    depth + 1,
-                    Tail::IndirectScratch,
-                )?;
-            }
-            ExprKind::Project { base, offset } if indirect_type(base.ty) => {
-                let words = value.ty.words();
-                if *offset + words > base.ty.words() {
-                    return Err("invalid amd64 indirect projection extent".into());
-                }
-                let extent = self.indirect_temporary(base, depth + 1)?;
-                self.copy_stack_words(*offset, extent / 8, words);
-                self.adjust_stack(0xc4, extent);
-            }
             ExprKind::ReadBorrowedField { local, offset }
             | ExprKind::MoveField { local, offset } => {
                 self.record_address(*local, *offset, value.ty.words())?;
-                for word in 0..value.ty.words() {
-                    self.record_word(0x8b, 0, word);
-                    self.stack_word(0x89, 0, word);
-                }
-            }
-            ExprKind::Index { base, index, .. } => {
-                let width = sequence_width(base.ty).ok_or("invalid amd64 indexed record")?;
-                self.checked_index(base, index, depth + 1)?;
-                self.indexed_record_address(width);
                 for word in 0..value.ty.words() {
                     self.record_word(0x8b, 0, word);
                     self.stack_word(0x89, 0, word);
@@ -905,59 +640,7 @@ impl Writer<'_> {
             ExprKind::Call { callee, args } if concurrency::operation(*callee) => {
                 self.concurrent_call(*callee, args, value.ty, depth + 1)?;
             }
-            ExprKind::Call {
-                callee: Callee::Function(id),
-                args,
-            } => {
-                self.local_call(*id, args, depth + 1, true)?;
-            }
-            ExprKind::If {
-                condition,
-                then_body,
-                else_body: Some(else_body),
-            } => {
-                self.scalar(condition, depth + 1)?;
-                self.emit(&[0x48, 0x85, 0xc0]); // test rax, rax
-                let other = self.branch(&[0x0f, 0x84]);
-                self.block_with_tail(then_body, depth + 1, Tail::IndirectScratch)?;
-                let complete = self.branch(&[0xe9]);
-                self.here(other)?;
-                self.block_with_tail(else_body, depth + 1, Tail::IndirectScratch)?;
-                self.here(complete)?;
-            }
             _ => return Err(format!("amd64 indirect expression is {SCOPE}")),
-        }
-        Ok(())
-    }
-
-    fn pack_fields(
-        &mut self,
-        words: usize,
-        fields: &[(usize, Expr)],
-        depth: usize,
-    ) -> Result<(), String> {
-        for (offset, field) in fields {
-            let width = field
-                .ty
-                .record_field_words()
-                .ok_or("invalid amd64 aggregate field")?;
-            if offset.checked_add(width).is_none_or(|end| end > words) {
-                return Err("invalid amd64 aggregate field extent".into());
-            }
-            if let Ty::Array { element, len } = field.ty {
-                let stride =
-                    storage_element_width(element).ok_or("invalid amd64 inline array stride")?;
-                self.pack_inline_array(*offset, len, stride, field, depth)?;
-            } else if indirect_type(field.ty) {
-                let extent = self.indirect_temporary(field, depth)?;
-                self.copy_stack_words(0, extent / 8 + offset, width);
-                self.adjust_stack(0xc4, extent);
-            } else {
-                self.value(field, depth)?;
-                for (word, &register) in VALUE_REGISTERS[..width].iter().enumerate() {
-                    self.stack_word(0x89, register, offset + word);
-                }
-            }
         }
         Ok(())
     }
@@ -1079,28 +762,6 @@ impl Writer<'_> {
             _ => return Err("invalid amd64 record storage".into()),
         }
         Ok(())
-    }
-
-    fn binary(
-        &mut self,
-        op: Binary,
-        left: &Expr,
-        right: &Expr,
-        checked: bool,
-        ty: Ty,
-        depth: usize,
-    ) -> Result<(), String> {
-        self.scalar(left, depth)?;
-        if matches!(op, Binary::And | Binary::Or) {
-            self.emit(&[0x48, 0x85, 0xc0]);
-            let complete = self.branch(&[0x0f, if op == Binary::And { 0x84 } else { 0x85 }]);
-            self.scalar(right, depth)?;
-            return self.here(complete);
-        }
-        self.save();
-        self.scalar(right, depth)?;
-        self.restore(0x59); // rcx = left, rax = right
-        self.binary_operation(op, left.ty, ty, checked)
     }
 
     fn binary_operation(
@@ -1323,116 +984,26 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn pack(
-        &mut self,
-        ty: Ty,
-        tag: Option<u64>,
-        fields: &[(usize, Expr)],
-        depth: usize,
-    ) -> Result<(), String> {
-        let words = ty.words();
-        let extent = 16 * words.div_ceil(2);
-        self.adjust_stack(0xec, extent);
-        self.number(tag.unwrap_or(0));
-        self.stack_word(0x89, 0, 0);
-        if words > 1 {
-            self.emit(&[0x31, 0xc0]); // xor eax, eax
-            for word in 1..words {
-                self.stack_word(0x89, 0, word);
-            }
-        }
-        self.pack_fields(words, fields, depth)?;
-        for (word, &register) in VALUE_REGISTERS[..words].iter().enumerate() {
-            self.stack_word(0x8b, register, word);
-        }
-        self.adjust_stack(0xc4, extent);
-        Ok(())
-    }
-
-    fn match_tag(
-        &mut self,
-        value: &Expr,
-        arms: &[TagArm],
-        depth: usize,
-        tail: Tail,
-    ) -> Result<(), String> {
-        let extent = if indirect_type(value.ty) {
-            let extent = self.indirect_temporary(value, depth)?;
-            self.stack_word(0x8b, 0, 0); // Load the tag from the retained scrutinee.
-            extent
-        } else {
-            self.value(value, depth)?;
-            0
-        };
-        let mut done = Vec::with_capacity(arms.len());
-        for arm in arms {
-            self.number_in_r10(arm.tag);
-            self.emit(&[0x4c, 0x39, 0xd0]); // cmp rax, r10
-            let next = self.branch(&[0x0f, 0x85]); // jne
-            for &(local, word) in &arm.bindings {
-                let (offset, ty) = self.local(local)?;
-                if word == 0 || word + ty.words() > value.ty.words() || !self.value_type(ty) {
-                    return Err(format!("amd64 tag binding is {SCOPE}"));
-                }
-                for lane in 0..ty.words() {
-                    let register = if extent == 0 {
-                        VALUE_REGISTERS[word + lane]
-                    } else {
-                        self.stack_word(0x8b, 0, word + lane);
-                        0
-                    };
-                    self.frame_word(0x89, register, offset + 8 * lane as i32);
-                }
-            }
-            // Only the selected arm moves its payload. Release the scrutinee
-            // scratch so a wide arm can fill its own caller-reserved result.
-            self.adjust_stack(0xc4, extent);
-            self.block_with_tail(&arm.body, depth, tail)?;
-            done.push(self.branch(&[0xe9]));
-            self.here(next)?;
-        }
-        self.emit(&[0x0f, 0x0b]); // ud2 for an unexpected tag
-        for site in done {
-            self.here(site)?;
-        }
-        Ok(())
-    }
-
-    fn match_frame_result(
-        &mut self,
-        value: &Expr,
-        success: usize,
-        success_body: &Block,
-        error_body: &Block,
-        depth: usize,
-        tail: Tail,
-    ) -> Result<(), String> {
-        // The checked legacy FrameResult has a tag in RAX and a success
-        // payload in RDX. Its sole error variant binds no payload.
-        self.value(value, depth)?;
-        self.emit(&[0x48, 0x85, 0xc0]); // test rax, rax
-        let error = self.branch(&[0x0f, 0x85]); // jne
-        let (slot, _) = self.local(success)?;
-        self.frame_word(0x89, 2, slot);
-        self.block_with_tail(success_body, depth, tail)?;
-        let done = self.branch(&[0xe9]);
-        self.here(error)?;
-        self.block_with_tail(error_body, depth, tail)?;
-        self.here(done)
-    }
-
-    // After checking the element count, RAX is the index and RCX the view base.
-    fn checked_index(&mut self, base: &Expr, index: &Expr, depth: usize) -> Result<(), String> {
-        self.view_access(base, depth, false)?;
-        self.save();
-        self.emit(&[0x48, 0x89, 0xd0]); // mov rax, rdx (bound)
-        self.save();
-        self.scalar(index, depth)?;
+    fn load_index(&mut self, width: usize, record_words: Option<usize>, indirect: bool) {
         self.restore(0x5a); // rdx = bound
         self.restore(0x59); // rcx = base
         self.emit(&[0x48, 0x39, 0xd0]); // cmp rax, rdx
         self.trap_if(0x83); // jae
-        Ok(())
+        if let Some(words) = record_words {
+            self.indexed_record_address(width);
+            if indirect {
+                for word in 0..words {
+                    self.record_word(0x8b, 0, word);
+                    self.stack_word(0x89, 0, word);
+                }
+            } else {
+                for (word, &register) in VALUE_REGISTERS[..words].iter().enumerate() {
+                    self.record_word(0x8b, register, word);
+                }
+            }
+        } else {
+            self.emit_index_load(width);
+        }
     }
 
     fn indexed_record_address(&mut self, width: usize) {
@@ -1519,18 +1090,14 @@ impl Writer<'_> {
     }
 
     // A view leaves its address in RAX and its element count in RDX.
-    fn view_access(&mut self, expr: &Expr, depth: usize, mutable: bool) -> Result<(), String> {
-        self.limit(depth)?;
-        let width = sequence_width(expr.ty).ok_or_else(|| format!("amd64 sequence is {SCOPE}"))?;
-        if mutable && expr.ty.borrow_mutability() == Some(false) {
-            return Err("cannot lower an amd64 mutable view of readonly storage".into());
-        }
+    fn emit_view(
+        &mut self,
+        expr: &Expr,
+        depth: usize,
+        mutable: bool,
+        width: usize,
+    ) -> Result<(), String> {
         match &expr.kind {
-            ExprKind::Borrow(inner) => self.view_access(inner, depth + 1, mutable),
-            ExprKind::Call {
-                callee: Callee::Function(id),
-                args,
-            } if expr.borrowed_argument.is_some() => self.local_call(*id, args, depth + 1, false),
             ExprKind::Array(values)
                 if !mutable
                     && matches!(
@@ -1617,39 +1184,32 @@ impl Writer<'_> {
                 self.emit(&(*len as u32).to_le_bytes());
                 Ok(())
             }
-            ExprKind::Subslice { base, start, end } => {
-                self.view_access(base, depth + 1, mutable)?;
-                self.save();
-                self.emit(&[0x48, 0x89, 0xd0]);
-                self.save();
-                self.scalar(start, depth + 1)?;
-                self.save();
-                self.scalar(end, depth + 1)?;
-                self.restore(0x59); // rcx = start
-                self.restore(0x5a); // rdx = original length
-                self.restore(0x5e); // rsi = original pointer
-                self.emit(&[0x48, 0x39, 0xd0]); // end <= length
-                self.trap_if(0x87);
-                self.emit(&[0x48, 0x39, 0xc8]); // start <= end
-                self.trap_if(0x82);
-                self.emit(&[
-                    0x48, 0x89, 0xc2, // mov rdx, rax
-                    0x48, 0x29, 0xca, // sub rdx, rcx
-                ]);
-                if width > 8 {
-                    self.emit(&[0x48, 0x6b, 0xc9, width as u8]); // imul rcx, rcx, stride
-                    self.emit(&[0x48, 0x8d, 0x04, 0x0e]); // lea rax, [rsi + rcx]
-                } else {
-                    self.emit(&[
-                        0x48,
-                        0x8d,
-                        0x04,
-                        0x0e | ((width.trailing_zeros() as u8) << 6),
-                    ]);
-                }
-                Ok(())
-            }
             _ => Err(format!("amd64 sequence view is {SCOPE}")),
+        }
+    }
+
+    fn slice_range(&mut self, width: usize) {
+        self.restore(0x59); // rcx = start
+        self.restore(0x5a); // rdx = original length
+        self.restore(0x5e); // rsi = original pointer
+        self.emit(&[0x48, 0x39, 0xd0]); // end <= length
+        self.trap_if(0x87);
+        self.emit(&[0x48, 0x39, 0xc8]); // start <= end
+        self.trap_if(0x82);
+        self.emit(&[
+            0x48, 0x89, 0xc2, // mov rdx, rax
+            0x48, 0x29, 0xca, // sub rdx, rcx
+        ]);
+        if width > 8 {
+            self.emit(&[0x48, 0x6b, 0xc9, width as u8]); // imul rcx, rcx, stride
+            self.emit(&[0x48, 0x8d, 0x04, 0x0e]); // lea rax, [rsi + rcx]
+        } else {
+            self.emit(&[
+                0x48,
+                0x8d,
+                0x04,
+                0x0e | ((width.trailing_zeros() as u8) << 6),
+            ]);
         }
     }
 
@@ -1662,7 +1222,6 @@ impl Writer<'_> {
             return Err("Linux TLS engine profile requires IP socket addresses".into());
         }
         match (callee, args) {
-            (Callee::Function(id), args) => self.local_call(id, args, depth, false)?,
             (Callee::External(Import::LinuxSqliteVersion), []) => {
                 if self.linkage != Linkage::SqliteVersion {
                     return Err(SQLITE_VERSION_REQUIRES_DYNAMIC.into());
@@ -2176,57 +1735,6 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn local_call(
-        &mut self,
-        id: usize,
-        args: &[Expr],
-        depth: usize,
-        indirect: bool,
-    ) -> Result<(), String> {
-        let function = self
-            .program
-            .functions
-            .get(id)
-            .ok_or("invalid amd64 function ID")?;
-        if args.len() != function.parameters {
-            return Err("invalid amd64 argument count".into());
-        }
-        let total = args.iter().map(|arg| arg.ty.words()).sum::<usize>();
-        if total > MAX_CALL_WORDS
-            || indirect != indirect_type(function.result)
-            || args.iter().any(|arg| !self.parameter_type(arg.ty))
-        {
-            return Err(format!("amd64 call ABI for {} is {SCOPE}", function.name));
-        }
-        let hidden = usize::from(indirect);
-        let extent = 16 * (total + hidden).div_ceil(2);
-        self.adjust_stack(0xec, extent);
-        let mut word = hidden;
-        for arg in args {
-            let words = arg.ty.words();
-            if indirect_type(arg.ty) {
-                let temporary = self.indirect_temporary(arg, depth)?;
-                self.copy_stack_words(0, temporary / 8 + word, words);
-                self.adjust_stack(0xc4, temporary);
-            } else {
-                self.value(arg, depth)?;
-                for (offset, &register) in VALUE_REGISTERS[..words].iter().enumerate() {
-                    self.stack_word(0x89, register, word + offset);
-                }
-            }
-            word += words;
-        }
-        if indirect {
-            // The destination starts immediately above the rounded argument
-            // area, after all explicit argument expressions have run.
-            self.emit(&[0x48, 0x8d, 0x84, 0x24]); // lea rax, [rsp + disp32]
-            self.emit(&(extent as u32).to_le_bytes());
-            self.stack_word(0x89, 0, 0);
-        }
-        self.linked_call(CallTarget::Local(id));
-        self.adjust_stack(0xc4, extent);
-        Ok(())
-    }
 }
 
 #[cfg(test)]

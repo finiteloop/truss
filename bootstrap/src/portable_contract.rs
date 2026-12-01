@@ -588,11 +588,28 @@ mod tests {
         ] {
             assert_eq!(BYTES.matches(original).count(), 1);
             let invalid = parse_source(&BYTES.replace(original, replacement)).unwrap();
-            let error = check_contract_declarations(&invalid, false).unwrap_err();
-            assert!(
-                error.to_string().contains("model lemma absent_byte_at"),
-                "{error}"
-            );
+            match check_contract_declarations(&invalid, false) {
+                Err(error) => assert!(
+                    error.to_string().contains("model lemma absent_byte_at"),
+                    "{error}"
+                ),
+                Ok(lemmas) => {
+                    let [lemma] = lemmas.as_slice() else {
+                        panic!("expected one claim for the mutated lemma: {replacement}");
+                    };
+                    assert_eq!((lemma.owner, lemma.name), ("Bytes", "absent_byte_at"));
+                    let rejected = match &lemma.evidence {
+                        PortableDeclarationEvidence::Logic(judgment) => {
+                            crate::portable_logic::prove_checked(judgment).is_err()
+                        }
+                        PortableDeclarationEvidence::Scoped(roots) => {
+                            roots.iter().any(|root| root.prove().is_err())
+                        }
+                        _ => panic!("unexpected proof family for the mutated lemma: {replacement}"),
+                    };
+                    assert!(rejected, "proved the mutated lemma: {replacement}");
+                }
+            }
         }
     }
 
@@ -755,7 +772,7 @@ contract Second {
         check(SCALAR_KEYS).unwrap();
         check(OWNING_SET).unwrap();
         for (present, invalid) in [
-            ("equal<Key>", "equal<Other>"),
+            ("equal<Key: Integer>", "equal<Other: Integer>"),
             ("ensures if result", "ensures if first"),
             ("first: Key", "first: &Key"),
             ("-> Bool", "-> Option<Key>"),
