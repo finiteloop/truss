@@ -47,31 +47,46 @@ function counter_part_header(input: &Slice<UInt8>) -> Bool imports M = MediaType
     false
 }
 
+function counter_form_closed(input: &Slice<UInt8>, boundary: &Slice<UInt8>) -> Bool
+    imports M = Multipart effects { read(input), read(boundary) } terminates
+{
+    match M.scan(input, boundary, true, 0) {
+        MultipartEnd(count) => count == input.len,
+        MultipartData(_) => false, MultipartNext(_) => false, MultipartNeedMore => false,
+        MultipartMalformed => false, MultipartLimit => false,
+    }
+}
+
+function counter_form_data(input: &Slice<UInt8>, boundary: &Slice<UInt8>) -> Option<Int64>
+    imports M = Multipart effects { read(input), read(boundary) } terminates
+{
+    match M.scan(input, boundary, true, 20) {
+        MultipartData(count) => if counter_form_closed(&input[count..input.len], boundary) {
+            counter_number(&input[0..count])
+        } else { None },
+        MultipartNext(_) => None, MultipartEnd(_) => None, MultipartNeedMore => None,
+        MultipartMalformed => None, MultipartLimit => None,
+    }
+}
+
+function counter_form_part(input: &Slice<UInt8>, boundary: &Slice<UInt8>) -> Option<Int64>
+    imports M = Multipart effects { read(input), read(boundary) } terminates
+{
+    match M.headers(input, 128, true) {
+        MultipartHeaderReady(block) => {
+            if counter_part_header(&input[0..block.end]) == false { return None }
+            counter_form_data(&input[block.consumed..input.len], boundary)
+        },
+        MultipartHeaderNeedMore => None, MultipartHeaderMalformed => None, MultipartHeaderLimit => None,
+    }
+}
+
 function counter_form_value(body: &Slice<UInt8>, boundary: &Slice<UInt8>) -> Option<Int64>
     imports M = Multipart effects { read(body), read(boundary) } terminates
 {
-    let header = match M.open(body, boundary, true) {
-        MultipartNext(count) => count,
-        MultipartData(_) => { return None }, MultipartEnd(_) => { return None }, MultipartNeedMore => { return None },
-        MultipartMalformed => { return None }, MultipartLimit => { return None },
-    }
-    let start = match M.headers(&body[header..body.len], 128, true) {
-        MultipartHeaderReady(block) => {
-            if counter_part_header(&body[header..header + block.end]) == false { return None }
-            header + block.consumed
-        },
-        MultipartHeaderNeedMore => { return None },
-        MultipartHeaderMalformed => { return None },
-        MultipartHeaderLimit => { return None },
-    }
-    let end = match M.scan(&body[start..body.len], boundary, true, 20) {
-        MultipartData(count) => start + count,
-        MultipartNext(_) => { return None }, MultipartEnd(_) => { return None }, MultipartNeedMore => { return None },
-        MultipartMalformed => { return None }, MultipartLimit => { return None },
-    }
-    match M.scan(&body[end..body.len], boundary, true, 0) {
-        MultipartEnd(count) => if count == body.len - end { counter_number(&body[start..end]) } else { None },
-        MultipartData(_) => None, MultipartNext(_) => None, MultipartNeedMore => None,
+    match M.open(body, boundary, true) {
+        MultipartNext(count) => counter_form_part(&body[count..body.len], boundary),
+        MultipartData(_) => None, MultipartEnd(_) => None, MultipartNeedMore => None,
         MultipartMalformed => None, MultipartLimit => None,
     }
 }
