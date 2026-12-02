@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from assurance_contracts import library_releases, source_files, target_variants
+from assurance_contracts import library_releases, source_paths, target_variants
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ def checkout_sources(root):
                 selected = release / directory
                 relative = selected.relative_to(root)
                 published.add(relative / "package.truss")
-                published.update(relative / path for path, _ in source_files(selected))
+                published.update(relative / path for path in source_paths(selected))
     if (root / ".git").exists():
         names = subprocess.check_output(
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.truss"],

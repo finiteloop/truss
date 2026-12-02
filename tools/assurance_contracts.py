@@ -14,8 +14,8 @@ def target_variants(release):
     return VARIANT.findall((release / "package.truss").read_text())
 
 
-def source_files(root):
-    """Follow the package resolver's source root and nested-package rules."""
+def source_paths(root):
+    """Find sources using the package resolver's root and nested-package rules."""
     pending = [root]
     paths = []
     while pending:
@@ -31,10 +31,15 @@ def source_files(root):
             elif path.suffix == ".truss":
                 if path.is_symlink() or not path.is_file():
                     raise ValueError(f"{path}: expected a regular file")
-                paths.append(path)
+                paths.append(path.relative_to(root).as_posix())
     if not paths:
         raise ValueError(f"{root} contains no package sources")
-    return sorted((path.relative_to(root).as_posix(), path.read_bytes()) for path in paths)
+    return sorted(paths)
+
+
+def source_files(root):
+    """Read the source bytes used by the package replay."""
+    return [(path, (root / path).read_bytes()) for path in source_paths(root)]
 
 
 def library_releases(library):

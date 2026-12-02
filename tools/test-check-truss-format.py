@@ -5,6 +5,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 checkout_sources = runpy.run_path(Path(__file__).with_name("check-truss-format.py"))["checkout_sources"]
@@ -46,6 +47,14 @@ class CheckoutSourcesTests(unittest.TestCase):
             "package truss/memory/bytes/inline 1.0.0\n"
         )
         self.assertEqual(checkout_sources(self.root), sorted(Path(name) for name in maintained))
+
+    def test_inventory_does_not_read_published_source_contents(self):
+        self.write_files("compiler/main.truss", "library/memory/bytes/package.truss",
+                         "library/memory/bytes/bytes.truss")
+        (self.root / "truss.workspace").write_text("package truss/memory/bytes 1.0.0\n")
+
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("published bytes were read")):
+            self.assertEqual(checkout_sources(self.root), [Path("compiler/main.truss")])
 
     def test_git_checkout_checks_present_tracked_and_nonignored_new_files(self):
         def git(*arguments):
