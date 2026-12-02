@@ -24,7 +24,14 @@ class Suite:
         elapsed = time.monotonic() - self.started
         print(f"Suite {self.name} {status} in {elapsed:.2f}s", flush=True)
         with self.log.open("rb") as output:
+            needs_newline = False
+            if output.seek(0, os.SEEK_END):
+                output.seek(-1, os.SEEK_END)
+                needs_newline = output.read(1) != b"\n"
+                output.seek(0)
             shutil.copyfileobj(output, sys.stdout.buffer)
+            if needs_newline:
+                sys.stdout.buffer.write(b"\n")
         sys.stdout.buffer.flush()
 
 
