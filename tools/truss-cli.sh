@@ -65,7 +65,7 @@ case ${1-} in
         ;;
     check|build|run|test|proof|batch)
         case ${2-} in
-            -h|--help) ;;
+            -h|--help) exec "$compiler" --help ;;
             *) "$bin/truss-bootstrap" prepare-build "$@" ;;
         esac
         ;;
