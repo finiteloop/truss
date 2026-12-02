@@ -7,7 +7,7 @@ truss=./compiler/build/aarch64-apple-darwin/truss-compiler
 package=./programs/directory-manifest
 TRUSS_LIBRARY_ROOT="$PWD" ./bootstrap/target/release/truss fetch --offline --locked --target aarch64-apple-darwin "$package"
 "$truss" build "$package"
-manifest="$package/build/aarch64-apple-darwin/directory-manifest"
+manifest="$package/build/aarch64-apple-darwin/workspace/directory-manifest"
 "$manifest" scan ./tree > before.manifest
 "$manifest" scan ./tree > after.manifest
 "$manifest" diff before.manifest after.manifest
