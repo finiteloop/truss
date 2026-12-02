@@ -140,7 +140,11 @@ case "$lean_version" in
     *) printf 'Expected Lean %s, found %s.\n' "$lean_toolchain" "$lean_version" >&2; exit 1 ;;
 esac
 
-{
+model_log="$work/logs/model-inputs.log"
+byte_order="$work/byte-order"
+sha256="$work/sha256"
+printf 'Preparing model inputs. Log %s\n' "$model_log"
+(
     prepare_model clear-span compositional-fill clear_span \
         bbd6ae2f238a4ac26604d655c98f875cd19651044bbe0ac68de9fcfd6a07ad6a
     prepare_model portable-prefix-loop compositional-prefix-loop fill_prefix \
@@ -148,12 +152,10 @@ esac
     prepare_model portable-shifted-store compositional-shifted-store replace \
         03e2ba18f4469e6a553eb54fdf58a87362c115065f9d7a0f1a38859a5697d9ab
 
-    byte_order="$work/byte-order"
     mkdir "$byte_order"
     cp bootstrap/tests/fixtures/byte-order/*.truss "$byte_order/"
     env PATH=/nonexistent "$c0" lock --offline --target aarch64-apple-darwin "$byte_order"
 
-    sha256="$work/sha256"
     mkdir "$sha256"
     cp library/crypto/sha256/tests/canonical-digest/*.truss \
         library/crypto/sha256/tests/canonical-digest/package.lock "$sha256/"
@@ -161,7 +163,7 @@ esac
 
     cp -R "$payload/library/collections/deque" "$work/native-smoke-bootstrap"
     cp -R "$payload/library/collections/deque" "$work/native-smoke-self-hosted"
-} > "$work/logs/model-inputs.log" 2>&1
+) > "$model_log" 2>&1
 
 set -- --suite source-distribution python3 -B tools/source_distribution.py "$install" "$work"
 if [ "$source_archive" = true ]; then set -- "$@" --archive; fi
