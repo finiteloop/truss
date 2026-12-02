@@ -92,10 +92,10 @@ def main():
     parser.add_argument("--logs", type=Path, required=True)
     suites = []
     options = sys.argv[1:]
-    if "--suite" not in options:
-        parser.error("at least one --suite is required")
-    split = options.index("--suite")
+    split = options.index("--suite") if "--suite" in options else len(options)
     arguments = parser.parse_args(options[:split])
+    if split == len(options):
+        parser.error("at least one --suite is required")
     if arguments.jobs < 1:
         parser.error("--jobs must be positive")
 
