@@ -95,10 +95,11 @@ The program exits with status zero after observing each updated byte. In this ca
 
 Sending and receiving return promptly on full and empty queues. The program chooses whether to retry, return backpressure to a producer, or stop. Channel creation and reclamation use `host_io`. The worker can send, receive, and publish close flags within its restricted effects.
 
-Run the parallel pipeline to see both backpressure and cancellation with move-only values.
+Build the parallel pipeline to retain its proof receipt. Run the workspace executable to see both backpressure and cancellation with move-only values, then replay the receipt.
 
 ```sh
-truss run programs/parallel-pipeline
+truss build programs/parallel-pipeline
+programs/parallel-pipeline/build/aarch64-apple-darwin/workspace/parallel-pipeline
 truss check programs/parallel-pipeline --replay-only
 ```
 

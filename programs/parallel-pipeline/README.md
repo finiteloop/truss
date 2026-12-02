@@ -6,10 +6,11 @@ In the first case, the input queue holds two 4 KiB frames. A third send gets its
 
 In the second case, the parent requests cancellation before publishing a frame. The worker checks the token after receiving the frame and returns the same buffer without transforming it. The parent joins the worker, checks the returned bytes, and reclaims both channels. The worker uses a bounded polling loop and reports failure if it spends that budget before a frame arrives.
 
-From the repository root, run the package with the installed Truss toolchain.
+From the repository root on ARM64 macOS, build with the installed Truss toolchain to retain a proof receipt. Run the workspace executable, then replay the receipt.
 
 ```sh
-truss run programs/parallel-pipeline
+truss build programs/parallel-pipeline
+programs/parallel-pipeline/build/aarch64-apple-darwin/workspace/parallel-pipeline
 truss check programs/parallel-pipeline --replay-only
 ```
 
@@ -20,6 +21,6 @@ The compiler checks that each path consumes or transfers its live owners and tha
 After building with the self-hosted compiler, use the bootstrap to check compiler lowering of the linked channel operations and the thread start and join calls. The channel checks cover the typed payload copies, publication order, allocation and reclamation. The checks assume live descriptors and valid stack operands at each operation entry. [Channel operations and linked checks](../../docs/compiler/native-verification.md#scoped-concurrency)
 
 ```sh
-bootstrap/target/release/truss verify programs/parallel-pipeline --host \
-    --image programs/parallel-pipeline/build/aarch64-apple-darwin/parallel-pipeline
+truss-bootstrap verify programs/parallel-pipeline --host \
+    --image programs/parallel-pipeline/build/aarch64-apple-darwin/workspace/parallel-pipeline
 ```
