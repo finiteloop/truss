@@ -65,7 +65,11 @@ case ${1-} in
         ;;
     check|build|run|test|proof|batch)
         case ${2-} in
-            -h|--help) exec "$compiler" --help ;;
+            -h|--help)
+                if [ "$1" = proof ]; then
+                    exec "$compiler" --help
+                fi
+                ;;
             *) "$bin/truss-bootstrap" prepare-build "$@" ;;
         esac
         ;;
