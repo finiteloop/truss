@@ -34,7 +34,6 @@ function run_command(connection: DB.Connection, sql: &Slice<UInt8>, failure: UIn
     run_finish(complete, Applied, failure)
 }
 
-
 function store(connection: DB.Connection) -> Result<DB.Connection, UInt8>
     imports DB = Sql effects { host_io }
 {

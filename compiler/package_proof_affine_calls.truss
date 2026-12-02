@@ -423,8 +423,8 @@ function package_affine_call_contract_with_erased(state: &Slice<UnsignedWord>, p
             let disjoint = if context.local_bytes != 0 and context.local_bytes != slot + 1 { context.local_bytes }
                 else if context.word_loan != 0 and context.word_loan != slot + 1 { context.word_loan }
                 else if native_write != 0 and mutable_borrow(ty) == false
-                    and (refresh or element == PACKAGE_AFFINE_RECORD_SEQUENCE) { native_write }
-                else { 0 }
+                and (refresh or element == PACKAGE_AFFINE_RECORD_SEQUENCE) { native_write }
+            else { 0 }
             if disjoint != 0 {
                 let checked = used
                 used = package_affine_instruction(plan, checked, PACKAGE_AFFINE_DISJOINT_VIEW_ARGUMENT, slot + 1)

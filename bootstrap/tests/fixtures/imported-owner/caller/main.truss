@@ -8,7 +8,6 @@ function holder_isolation() -> Bool imports H = Holder {
     before == 42 and after == 42
 }
 
-
 record Pair { marker: UInt64, left: Cell.Token, right: Cell.Token }
 
 function inspect(left: &mutable I.Token, right: &mutable I.Token) -> Bool

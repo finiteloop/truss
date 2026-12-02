@@ -37,5 +37,5 @@ function main() -> UInt8 imports P = Pipe, W = ProcessWorkers effects { host_io 
     let second_reply_closed = P.close(second_reply)
     let released = W.close(pool)
     if status == 0 and (first_closed != 0 or first_reply_closed != 0
-        or second_closed != 0 or second_reply_closed != 0 or released == false) { 6 } else { status }
+            or second_closed != 0 or second_reply_closed != 0 or released == false) { 6 } else { status }
 }

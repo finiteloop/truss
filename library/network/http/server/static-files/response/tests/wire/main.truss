@@ -7,7 +7,7 @@ function has_field(head: &Slice<UInt8>, name: &Slice<UInt8>, value: &Slice<UInt8
         if field.kind != HeaderField or field.next <= at { return false }
         if field.name_end - field.name_start == name.len and B.starts_with(head, field.name_start, name) {
             return compare_value == false or (field.value_end - field.value_start == value.len
-                and B.starts_with(head, field.value_start, value))
+                    and B.starts_with(head, field.value_start, value))
         }
         at = field.next
     }

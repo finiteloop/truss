@@ -40,7 +40,7 @@ function amd64_sqlite_host_slot(binding: UnsignedWord, profile: UnsignedWord) ->
 function amd64_sqlite_profile_local(slot: UnsignedWord, profile: UnsignedWord) -> Bool {
     slot == AMD64_HOST_ARGC or slot == AMD64_HOST_ARGV
         or (profile == NATIVE_ELF_SQLITE_TOOL
-            and (slot == AMD64_HOST_WRITE or slot == AMD64_HOST_WRITE_DESCRIPTOR))
+                and (slot == AMD64_HOST_WRITE or slot == AMD64_HOST_WRITE_DESCRIPTOR))
         or (profile == NATIVE_ELF_SQLITE_SHARED and amd64_sqlite_shared_local(slot))
 }
 
