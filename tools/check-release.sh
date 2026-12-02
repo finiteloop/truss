@@ -145,6 +145,8 @@ sh tools/install-truss.sh "$install" > "$work/logs/install.log" 2>&1 || {
 candidate_identity > "$work/candidate.json"
 cat "$work/candidate.json"
 
+# The independent suites share these prepared model inputs.
+
 {
     prepare_model clear-span compositional-fill clear_span \
         bbd6ae2f238a4ac26604d655c98f875cd19651044bbe0ac68de9fcfd6a07ad6a
