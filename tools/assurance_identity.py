@@ -45,12 +45,12 @@ def checkout(repo):
     return {"revision": revision, "state": "dirty" if changes else "clean"}
 
 
-def payload_digest(root):
-    """Hash the installed payload tree, including file types and modes."""
+def payload_entries(root):
+    """Enumerate the installed payload directories and regular files."""
     mode = root.lstat().st_mode
     if not stat.S_ISDIR(mode):
         raise ValueError(f"invalid installed payload directory {root}")
-    digest = hashlib.sha256(mode.to_bytes(4, "little"))
+    yield Path("."), mode, b""
 
     def raise_walk_error(error):
         raise error
@@ -61,14 +61,26 @@ def payload_digest(root):
             path = Path(parent) / name
             relative = path.relative_to(root)
             mode = path.lstat().st_mode
-            name_bytes = os.fsencode(relative)
-            digest.update(len(name_bytes).to_bytes(8, "little"))
-            digest.update(name_bytes)
-            digest.update(mode.to_bytes(4, "little"))
             if stat.S_ISREG(mode):
-                digest.update(bytes.fromhex(sha256_file(path)))
-            elif not stat.S_ISDIR(mode):
+                content = bytes.fromhex(sha256_file(path))
+            elif stat.S_ISDIR(mode):
+                content = b""
+            else:
                 raise ValueError(f"invalid installed payload entry {relative}")
+            yield relative, mode, content
+
+
+def payload_digest(root):
+    """Hash the installed payload tree, including file types and modes."""
+    entries = payload_entries(root)
+    _, root_mode, _ = next(entries)
+    digest = hashlib.sha256(root_mode.to_bytes(4, "little"))
+    for relative, mode, content in entries:
+        name_bytes = os.fsencode(relative)
+        digest.update(len(name_bytes).to_bytes(8, "little"))
+        digest.update(name_bytes)
+        digest.update(mode.to_bytes(4, "little"))
+        digest.update(content)
     return digest.hexdigest()
 
 

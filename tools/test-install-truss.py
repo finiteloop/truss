@@ -510,6 +510,32 @@ class InstallTrussTests(unittest.TestCase):
             FIXTURE_PROOF,
         )
 
+    def test_source_distribution_names_the_first_differing_payload_entry(self):
+        source = self.fixture("distribution checkout").resolve()
+        candidate = self.install(source, "release candidate")
+        work = self.root.resolve() / "release work"
+        work.mkdir()
+        readme = candidate / "share/truss/library/README.md"
+        original = readme.read_bytes()
+        with patch.dict(os.environ, self.install_environment()):
+            readme.write_text("different packaged README\n")
+            with self.assertRaisesRegex(
+                ValueError,
+                r"checkout installation differs from candidate \(payload entry 'library/README\.md' has different contents\)",
+            ):
+                source_distribution.check_distribution(source, candidate, work)
+            readme.write_bytes(original)
+            readme.chmod(0o755)
+            with self.assertRaisesRegex(
+                ValueError,
+                r"payload entry 'library/README\.md' has mode 0o100644, expected 0o100755",
+            ):
+                source_distribution.check_distribution(source, candidate, work)
+            readme.chmod(0o644)
+            source_distribution.check_distribution(source, candidate, work, include_archive=True)
+        self.assertTrue((work / "source-distribution.json").is_file())
+        self.assertTrue((work / "truss-source.tar").is_file())
+
     def test_exported_sources_install_without_git_metadata(self):
         checkout = self.fixture("reference checkout")
         archive = self.root / "source.tar"

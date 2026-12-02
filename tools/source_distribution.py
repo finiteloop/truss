@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 from assurance_contracts import library_releases, source_files, target_variants
-from assurance_identity import DARWIN_TARGET, checkout, installation, sha256_file
+from assurance_identity import DARWIN_TARGET, checkout, installation, payload_entries, sha256_file
 
 
 def fetch_published_locks(install, packages, target, environment):
@@ -74,6 +74,21 @@ def replay_library(candidate, work, jobs):
         report.replace(work / report.name)
 
 
+def payload_difference(candidate, rebuilt):
+    actual = {path: (mode, content) for path, mode, content in payload_entries(rebuilt)}
+    for path, mode, content in payload_entries(candidate):
+        entry = actual.pop(path, None)
+        if entry is None:
+            return f"missing payload entry {str(path)!r}"
+        if entry[0] != mode:
+            return f"payload entry {str(path)!r} has mode {entry[0]:#o}, expected {mode:#o}"
+        if entry[1] != content:
+            return f"payload entry {str(path)!r} has different contents"
+    if actual:
+        return f"unexpected payload entry {str(next(iter(actual)))!r}"
+    return "payload changed during comparison"
+
+
 def check_distribution(repo, candidate, work, *, include_archive=False):
     revision = checkout(repo)
     if revision["state"] != "clean":
@@ -87,7 +102,11 @@ def check_distribution(repo, candidate, work, *, include_archive=False):
             subprocess.run(["sh", source / "tools/install-truss.sh", rebuilt], check=True)
             actual = installation(rebuilt)
             if actual != expected:
-                raise ValueError(f"{label} installation differs from candidate: {actual} != {expected}")
+                detail = ""
+                if actual["payload_sha256"] != expected["payload_sha256"]:
+                    difference = payload_difference(candidate / "share/truss", rebuilt / "share/truss")
+                    detail = f" ({difference})"
+                raise ValueError(f"{label} installation differs from candidate{detail}: {actual} != {expected}")
 
         source = scratch / "truss"
         subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", "--", repo, source], check=True)
