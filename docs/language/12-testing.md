@@ -16,7 +16,7 @@ Put one case per line. Names use ASCII letters, digits, hyphens, and underscores
 
 Give each test a distinct name when using expectations or affected selection. The runner skips empty lines and attempts the remaining selected tests after a case fails. It exits nonzero if any selected case fails. Use `--list` to preview the cases without building them. Repeat `--case <name>` to select several exact names. Selected cases run in manifest order, and an unknown name fails before any test runs.
 
-Use `at <directory>` after the case name to select an existing package directory relative to the suite. `--list --paths` prints the selected package directories. A case can also use `with <directory>` before its expectation to compile with that directory's top-level Truss sources. `with .` uses the suite directory. The compiler leaves out the shared `main.truss` and uses the case's own file when both directories have a source with the same path. The merged source participates in affected selection. [HTTP client suite](../../programs/http-client/package.tests)
+Use `at <directory>` after the case name to select an existing package directory relative to the suite. `--list --paths` prints package directories for the complete manifest or for any exact `--case` selections. A case can also use `with <directory>` before its expectation to compile with that directory's top-level Truss sources. `with .` uses the suite directory. The compiler leaves out the shared `main.truss` and uses the case's own file when both directories have a source with the same path. The merged source participates in affected selection. [HTTP client suite](../../programs/http-client/package.tests)
 
 ## Rerun affected cases
 
@@ -51,6 +51,7 @@ for name in wrapped forged-count; do
     cp "$source"/main.truss "$source"/package.truss "$source"/package*.lock "$deque/tests/$name/"
 done
 truss test "$deque" --list
+truss test "$deque" --list --paths --case wrapped
 truss test "$deque"
 ```
 

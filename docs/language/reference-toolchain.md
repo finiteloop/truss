@@ -15,7 +15,7 @@ Use `truss` for day-to-day builds and `truss-bootstrap` for independent executab
 | `truss build [package]` | Check the package and emit a native executable under `build/<target>/`. |
 | `truss batch check\|build [--target <triple>] <package>...` | Check or build several locked packages offline for one target. |
 | `truss run [package] [-- <args>...]` | Build and run the package, forwarding arguments after `--` and returning its exit status. |
-| `truss test [package] [--list [--paths]] [--affected \| --case <name> ...]` | List or execute cases in `package.tests`. Use `--affected` to compare with the last complete passing run. |
+| `truss test [package] [--list] [--affected \| --case <name> ...]` | List or execute cases in `package.tests`. Use `--affected` to compare with the last complete passing run. Use `--list --paths` with the complete manifest or with exact `--case` selections to show package directories. |
 | `truss format [--check \| --stdout] [--] <file.truss>...` | Apply the standard layout to explicit Truss source files. |
 | `truss proof update [package] [--target <triple>]` | Check the supported package and write its text `package.proof`. |
 | `truss proof check [package] [--target <triple>]` | Replay the existing `package.proof` against the package's sources. |
