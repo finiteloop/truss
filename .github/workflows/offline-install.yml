@@ -1,0 +1,37 @@
+name: Offline source install
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/offline-install.yml'
+      - 'LICENSE.md'
+      - 'bootstrap/**'
+      - 'compiler/**'
+      - 'library/**'
+      - 'skills/truss-package-author/SKILL.md'
+      - 'tools/install-truss.sh'
+      - 'tools/truss-cli.sh'
+      - 'truss.workspace'
+      - 'verification/**'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build both compilers offline
+        run: sh tools/install-truss.sh "$RUNNER_TEMP/truss"
+      - name: Check the installed tools and target
+        run: |
+          install="$RUNNER_TEMP/truss"
+          test "$(cat "$install/share/truss/TARGET")" = x86_64-unknown-linux-gnu
+          version=$("$install/bin/truss-bootstrap" --version)
+          test "$("$install/bin/truss" --version)" = "$version"
