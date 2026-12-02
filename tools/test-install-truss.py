@@ -23,6 +23,7 @@ PUBLISHED_PROOF = Path("library/memory/bytes/package.proof")
 FIXTURE_PROOF = b"fixture\x00evidence\xff"
 CARGO = """#!/bin/sh
 set -eu
+triple=${CARGO_BUILD_TARGET:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --manifest-path)
@@ -38,10 +39,18 @@ while [ "$#" -gt 0 ]; do
             ;;
         --target-dir)
             target=$2
+            shift
+            ;;
+        --target)
+            triple=$2
+            shift
             ;;
     esac
     shift
 done
+if [ -n "$triple" ]; then
+    target="$target/$triple"
+fi
 mkdir -p "$target/release"
 cp "$TRUSS_TEST_COMPILER" "$target/release/truss"
 """
@@ -368,6 +377,15 @@ class InstallTrussTests(unittest.TestCase):
         result = self.run_install(source, destination, arguments, umask=umask, environment=environment)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return destination
+
+    def test_install_builds_bootstrap_for_the_host_with_a_cargo_default_target(self):
+        source = self.fixture("checkout with Cargo target default")
+        for default in (DARWIN_TARGET, LINUX_AMD64):
+            with self.subTest(cargo_default=default):
+                destination = self.install(source, f"install-{default}", environment={
+                    "CARGO_BUILD_TARGET": default,
+                })
+                self.assertTrue((destination / "bin/truss-bootstrap").is_file())
 
     def test_unsupported_hosts_are_rejected_before_staging(self):
         source = self.fixture("Unsupported host checkout")
