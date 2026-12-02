@@ -54,11 +54,13 @@ truss-bootstrap build-native ./package ./bundle tls-app
 truss-bootstrap verify-native --bound --package ./package ./bundle tls-app
 ```
 
-On ARM64 and amd64 Linux, use `--linux-tls-engine` and the approved directory for the target. The directory contains the engine, GCC runtime, libc, loader, and native lock. The `--compiler` option selects the self-hosted compiler for both a build and its subsequent verification.
+On ARM64 and amd64 Linux, use `--linux-tls-engine`. Put the approved engine, GCC runtime, libc, loader, and native lock for the selected target and package in `./approved`, then copy the approved files into a fresh bundle directory. The build writes its executable into that bundle. Pass `--compiler` before `--linux-tls-engine` to select the self-hosted compiler for both a build and its subsequent verification.
 
 ```sh
 target=aarch64-unknown-linux-gnu
 truss fetch --offline --locked --target "$target" ./package
+mkdir ./bundle
+cp ./approved/* ./bundle/
 truss-bootstrap build-native --linux-tls-engine --target "$target" ./package ./bundle tls-app
 truss-bootstrap verify-native --linux-tls-engine --target "$target" ./package ./bundle tls-app
 ```
