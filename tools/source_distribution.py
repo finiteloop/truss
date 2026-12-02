@@ -58,10 +58,15 @@ def replay_library(candidate, work, jobs):
         def check(task):
             stage, executable, target, package = task
             label = package.relative_to(scratch).as_posix()
-            process = subprocess.run(
-                [candidate / executable, "proof", "check", package, "--target", target],
-                env=environment, capture_output=True, text=True, timeout=120,
-            )
+            try:
+                process = subprocess.run(
+                    [candidate / executable, "proof", "check", package, "--target", target],
+                    env=environment, capture_output=True, text=True, timeout=120,
+                )
+            except subprocess.TimeoutExpired as error:
+                raise ValueError(
+                    f"{executable} timed out replaying {label} for {target} after {error.timeout}s"
+                ) from error
             if process.returncode:
                 raise ValueError(f"{executable} could not replay {label} for {target}\n{process.stderr}")
             return f"replayed {stage} {target} {label}\n"

@@ -626,6 +626,24 @@ class InstallTrussTests(unittest.TestCase):
                         self.assertEqual(report["installation"], original)
                         self.assertEqual("archive_sha256" in report, archive)
 
+    def test_library_replay_timeout_names_package_stage_and_target(self):
+        source = self.fixture("replay timeout checkout")
+        install = self.install(source, "replay timeout install")
+        work = self.root / "timed out library replay"
+        work.mkdir()
+        run = subprocess.run
+
+        def timeout_replay(command, **options):
+            if command[1:3] == ["proof", "check"]:
+                raise subprocess.TimeoutExpired(command, options["timeout"])
+            return run(command, **options)
+
+        message = rf"truss-bootstrap timed out replaying truss/memory/bytes@1\.0\.0 for {DARWIN_TARGET} after 120s"
+        with patch.object(source_distribution.subprocess, "run", side_effect=timeout_replay):
+            with self.assertRaisesRegex(ValueError, message):
+                source_distribution.replay_library(install, work, jobs=1)
+        self.assertFalse((work / "library-proofs.txt").exists())
+
     def test_library_replay_requires_each_package_evidence_file(self):
         source = self.fixture("replay checkout")
         install = self.install(source, "replay install")
