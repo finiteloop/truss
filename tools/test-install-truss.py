@@ -284,6 +284,30 @@ class InstallTrussTests(unittest.TestCase):
                     dispatch("run", "pkg", "--", "--target"), prepared(*forwarded),
                 )
 
+    def test_wrapper_can_start_through_relative_and_absolute_symlinks(self):
+        install = self.root / "installed toolchain"
+        wrapper = install / "bin/truss"
+        wrapper.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/truss-cli.sh", wrapper)
+        wrapper.chmod(0o755)
+
+        compiler = install / "share/truss/truss-compiler"
+        compiler.parent.mkdir(parents=True)
+        compiler.write_text("#!/bin/sh\n[ \"$1\" = --version ] && printf 'truss fixture\\n'\n")
+        compiler.chmod(0o755)
+
+        intermediate = self.root / "truss-intermediate"
+        intermediate.symlink_to(wrapper)
+        aliases = self.root / "user bin"
+        aliases.mkdir()
+        alias = aliases / "truss"
+        alias.symlink_to("../truss-intermediate")
+        environment = {**os.environ, "PATH": os.pathsep.join([str(aliases), os.environ["PATH"]])}
+        result = subprocess.run(["truss", "--version"], env=environment, cwd=self.root,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "truss fixture\n")
+
     def fixture(self, name, *, linux=False, extra_files=()):
         source = self.root / name
         files = {

@@ -5,6 +5,14 @@ case $0 in
     */*) executable=$0 ;;
     *) executable=$(command -v "$0") ;;
 esac
+# A launcher symlink may live in a user's bin directory.
+while [ -L "$executable" ]; do
+    destination=$(readlink -- "$executable")
+    case $destination in
+        /*) executable=$destination ;;
+        *) executable=${executable%/*}/$destination ;;
+    esac
+done
 bin=$(CDPATH= cd -- "${executable%/*}" && pwd -P)
 payload=$bin/../share/truss
 compiler=$payload/truss-compiler
