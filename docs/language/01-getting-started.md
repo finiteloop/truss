@@ -4,7 +4,7 @@ A Truss package has a manifest and source files. You'll install the toolchain, w
 
 ## Install from source
 
-Use an ARM64 Mac, an ARM64 GNU/Linux host, or an x86-64 GNU/Linux host. Install Rust and Cargo and the host C linker. On macOS, install the Apple command line tools. Run the installer from a checkout or a fresh extraction of the source archive. It uses pinned local inputs to build the Rust bootstrap and the compiler written in Truss. It replays the compiler's retained proofs and compares two consecutive self-hosted builds before installing the tools. [Linux qualification and platform support](reference-toolchain.md#host-and-target-support)
+Use an ARM64 Mac, an ARM64 GNU/Linux host, or an x86-64 GNU/Linux host. Install a current stable Rust toolchain with Cargo and the host C linker. The bootstrap uses Edition 2024 let chains, which require Rust 1.88 or later. On macOS, install the Apple command line tools. Run the installer from a checkout or a fresh extraction of the source archive. It uses pinned local inputs to build the Rust bootstrap and the compiler written in Truss. It replays the compiler's retained proofs and compares two consecutive self-hosted builds before installing the tools. [Linux qualification and platform support](reference-toolchain.md#host-and-target-support)
 
 Run this from the repository root.
 

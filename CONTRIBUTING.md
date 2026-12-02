@@ -4,6 +4,8 @@ Use the [language manual](docs/language/README.md) for writing and testing packa
 
 ## Build the toolchain
 
+Use a current stable Rust toolchain with Cargo and the host C linker. The bootstrap uses Edition 2024 let chains, which require Rust 1.88 or later. [Rust 1.88 release notes](https://blog.rust-lang.org/2025/06/26/Rust-1.88.0/#let-chains)
+
 From the checkout root, build the optimized Rust bootstrap or install both compiler stages offline.
 
 ```sh
