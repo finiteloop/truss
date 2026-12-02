@@ -255,12 +255,13 @@ truss-bootstrap build --target "$target" --offline --locked "$package" -o "$imag
 truss-bootstrap verify --target "$target" "$package" --image "$image"
 ```
 
-To check reproducibility of a self-hosted static image, pass that compiler with `--compiler`. The bootstrap rebuilds using the saved target lock, checks that the inputs still agree, and compares the complete ELF bytes. This check relies on the supplied compiler's checking and lowering. Use `--replay-only` when the build retained a compatible proof receipt.
+To check reproducibility of a self-hosted static image, pass that compiler with `--compiler`. The bootstrap rebuilds using the saved target lock, checks that the inputs still agree, and compares the complete ELF bytes. This check relies on the supplied compiler's checking and lowering. Use `--replay-only` when the build retained a compatible proof receipt. Set `package_name` to the name declared in `package.truss` so the verifier receives the executable from the self-hosted build.
 
 ```sh
 truss build --target "$target" --offline --locked "$package"
+self_hosted_image="$package/build/$target/$package_name"
 truss-bootstrap verify --compiler "$(command -v truss)" --target "$target" \
-    --replay-only "$package" --image "$image"
+    --replay-only "$package" --image "$self_hosted_image"
 ```
 
 Use the managed native commands for the separately supported [Rustls and SQLite profiles](#build-with-pinned-native-libraries). The managed self-hosted check seals a regenerated candidate against the approved bundle and compares the resulting image. The Darwin scope options apply to Mach-O.
