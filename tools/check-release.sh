@@ -57,6 +57,18 @@ clean_revision() {
 }
 revision=$(clean_revision)
 
+lean_toolchain=$(cat verification/lean-toolchain)
+lean=${LEAN:-lean}
+if ! command -v "$lean" >/dev/null 2>&1; then
+    printf 'Expected Lean %s, but executable %s was not found.\n' "$lean_toolchain" "$lean" >&2
+    exit 1
+fi
+lean_version=$("$lean" --version)
+case "$lean_version" in
+    *"version ${lean_toolchain##*:v},"*) ;;
+    *) printf 'Expected Lean %s, found %s.\n' "$lean_toolchain" "$lean_version" >&2; exit 1 ;;
+esac
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/truss-release.XXXXXX")
 suite_runner_pid=
 cleanup() {
@@ -132,13 +144,6 @@ sh tools/install-truss.sh "$install" > "$work/logs/install.log" 2>&1 || {
 }
 candidate_identity > "$work/candidate.json"
 cat "$work/candidate.json"
-
-lean_toolchain=$(cat verification/lean-toolchain)
-lean_version=$("${LEAN:-lean}" --version)
-case "$lean_version" in
-    *"version ${lean_toolchain##*:v},"*) ;;
-    *) printf 'Expected Lean %s, found %s.\n' "$lean_toolchain" "$lean_version" >&2; exit 1 ;;
-esac
 
 {
     prepare_model clear-span compositional-fill clear_span \
