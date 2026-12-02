@@ -51,8 +51,14 @@ def run(suites, jobs, logs):
                 # Groups include the compilers and executables launched by the
                 # test script so a failed batch can cancel the complete suite.
                 with path.open("wb") as output:
-                    process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                               start_new_session=True)
+                    try:
+                        process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
+                                                   start_new_session=True)
+                    except OSError as error:
+                        message = f"Suite {name} could not start: {error}"
+                        output.write((message + "\n").encode("utf-8", errors="backslashreplace"))
+                        print(f"{message}. Log {path}", file=sys.stderr)
+                        return 1
                 active.append(Suite(name, process, path, started))
             if interrupted:
                 return 128 + interrupted
