@@ -1110,6 +1110,16 @@ function valid_native_program(
     entry: UnsignedWord,
 ) -> Bool effects { read(words) }
 {
+    valid_native_functions(words, length, entry, true)
+}
+
+function valid_native_functions(
+    words: &Slice<UnsignedWord>,
+    length: UnsignedWord,
+    entry: UnsignedWord,
+    require_entry: Bool,
+) -> Bool effects { read(words) }
+{
     if length == 0 or length > words.len or length modulo 4 != 0 { return false }
     let mutable cursor: UnsignedWord = 0
     let mutable locals: UnsignedWord = 0
@@ -1153,7 +1163,7 @@ function valid_native_program(
         }
         cursor = cursor + 4
     }
-    found_entry and has_return
+    (found_entry or require_entry == false) and has_return
 }
 
 function emit_native_instruction(

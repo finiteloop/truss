@@ -5,11 +5,13 @@ record MapAssociation<Value> { index: UnsignedWord, value: Value }
 contract Map {
     // The caller supplies initialized slots and the live prefix length. A
     // repeated key resolves to its first position within that prefix.
-    function find<Key: Equatable, Value>(entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
+    function find < Key: Equatable, Value > (entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
         -> Option<UnsignedWord> effects { read(entries) }
         ensures match result {
-            Some(index) => used <= entries.len and index < used,
-            None => true,
+            Some(index) => if index < used and used <= entries.len {
+                entries[index].key == key and forall(prior, index, entries[prior].key != key)
+            } else { false },
+            None => if used <= entries.len { forall(prior, used, entries[prior].key != key) } else { true },
         }
         terminates
 
@@ -65,24 +67,40 @@ contract Map {
         }
         terminates
 
-    function lookup<Key: Equatable, Value>(entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
+    function lookup < Key: Equatable, Value > (entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
         -> Option<Value> effects { read(entries) }
+        ensures match result {
+            Some(value) => 0 < used and used <= entries.len,
+            None => if used <= entries.len { forall(prior, used, entries[prior].key != key) } else { true },
+        }
         terminates
 
-    // Replace the first equal key or append into the next spare slot. A full
-    // or invalid extent preserves the slots and the supplied length.
-    function insert<Key: Equatable, Value>(
+    // Replace the first equal key or append into the next spare slot. A miss
+    // in a full table or an invalid extent preserves all entries.
+    function insert < Key: Equatable, Value > (
         entries: &mutable Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key, value: Value,
     ) -> MapInsertion effects { read(entries), write(entries) }
-        ensures if result.stored {
-            used <= entries.len and result.length <= entries.len
-                and same_elements_except(entries, result.index) and if result.replaced {
-                result.length == used and result.index < used
-            } else {
-                result.length == used + 1 and result.index == used
-            }
+        ensures (if used < entries.len { result.stored } else { true }) and if result.stored {
+            if result.index < entries.len {
+                entries[result.index].key == key
+                    and same_element_value(value, entries[result.index].value)
+                    and forall(prior, result.index, entries[prior].key != key)
+                    and same_elements_except(entries, result.index)
+                    and used <= entries.len and result.length <= entries.len and if result.replaced {
+                        result.length == used and result.index < used
+                            and exists(chosen, used, old(entries[chosen].key) == key, result.index)
+                    } else {
+                        result.length == used + 1 and result.index == used
+                            and forall(prior, used, old(entries[prior].key) != key)
+                    }
+            } else { false }
         } else {
-            result.replaced == false and result.index == 0 and result.length == used and unchanged(entries)
+            result.replaced == false and result.index == 0
+                and result.length == used and unchanged(entries)
+                and if used <= entries.len {
+                    used == entries.len and forall(prior, used, entries[prior].key != key)
+                        and forall(prior, used, old(entries[prior].key) != key)
+                } else { true }
         }
         terminates
 }

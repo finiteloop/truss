@@ -4,9 +4,9 @@ Search strict UTF-8 text for a pattern. Matches are byte ranges at scalar bounda
 
 ## Contract guarantees
 
-Compilation establishes a bounded program extent and diagnostics use byte offsets. Failed compilation can leave partial data in the program buffer. A reported match has ordered endpoints within the input. Program storage and search scratch are caller-owned and have separate capacity errors. Keep the compiled prefix intact for repeated searches and provide eight scratch words per instruction.
+Compilation establishes a bounded program extent and diagnostics use byte offsets. Failed compilation can leave partial data in the program buffer. A reported match has ordered endpoints at an ASCII byte, a valid UTF-8 lead byte, or the end of the input. A malformed UTF-8 diagnostic bounds the offset and identifies a non-ASCII byte. Program storage and search scratch are caller-owned. A scratch-capacity error proves that fewer than eight scratch words per instruction were supplied. Keep the compiled prefix intact for repeated searches.
 
-Native cases check leftmost-longest matching and scalar boundaries. Equivalence of the compiled automaton to the grammar and the per-boundary work bound remain open proof obligations.
+Native cases check leftmost-longest matching and scalar boundaries. Equivalence of the compiled automaton to the grammar, completeness of match and no-match results, whole-input validation, and the per-boundary work bound remain open proof obligations.
 
 ## Pattern syntax
 

@@ -28,8 +28,7 @@ fn both_compilers_replay_and_link_native_stream_relays() {
             package.join("main.truss"),
         )
         .unwrap();
-        compiler_package::copy_dependencies(&package);
-        stage_native_stream(&stream, &package, platform);
+        compiler_package::copy_dependencies_for_target(&package, target);
         for (label, compiler) in ["bootstrap", "self-hosted"].into_iter().zip(compilers) {
             let image = package.join(label);
             succeed(bounded_output(
@@ -77,14 +76,12 @@ fn both_compilers_replay_and_link_native_stream_relays() {
     }
 
     let producer = fixture.0.join("producer");
-    fs::create_dir(&producer).unwrap();
-    stream_release(
-        &stream.join("native/darwin"),
+    compiler_package::copy_published_package(
+        &stream.join("native/system"),
         &producer,
-        "darwin_native_stream.truss",
+        Some("macos"),
     );
     compiler_package::copy_dependencies(&producer);
-    stage_native_stream(&stream, &producer, "darwin");
     check_stream_frame(&producer, compilers);
 
     let rejected = fixture.0.join("closed-owner");
@@ -94,7 +91,6 @@ fn both_compilers_replay_and_link_native_stream_relays() {
         fs::copy(rejected_source.join(file), rejected.join(file)).unwrap();
     }
     compiler_package::copy_dependencies(&rejected);
-    stage_native_stream(&stream, &rejected, "darwin");
     for compiler in compilers {
         assert_rejected(
             &bounded_output(
@@ -108,39 +104,16 @@ fn both_compilers_replay_and_link_native_stream_relays() {
     }
 }
 
-fn stage_native_stream(source: &Path, package: &Path, platform: &str) {
-    let store = package.join("packages/truss/io/stream");
-    for (module, version, body) in [
-        ("pump", "pump/1.0.0", "pump.truss"),
-        (
-            "pump/inline",
-            "pump/inline/1.0.0",
-            "inline_stream_pump.truss",
-        ),
-        ("native", "native/1.0.0", "native_stream.truss"),
-    ] {
-        stream_release(&source.join(module), &store.join(version), body);
-    }
-    stream_release(
-        &source.join("native").join(platform),
-        &store.join("native").join(platform).join("1.0.0"),
-        &format!("{platform}_native_stream.truss"),
-    );
-}
-
-fn stream_release(source: &Path, destination: &Path, body: &str) {
-    fs::create_dir_all(destination).unwrap();
-    for file in ["package.truss", "package.lock", "package.proof", body] {
-        fs::copy(source.join(file), destination.join(file)).unwrap();
-    }
-}
-
 fn check_stream_frame(package: &Path, compilers: [&Path; 2]) {
-    let evidence = package.join("package.proof");
+    let evidence = package.join("macos/package.proof");
     let pinned = fs::read(&evidence).unwrap();
-    let source = package.join("darwin_native_stream.truss");
+    let source = package.join("macos/darwin_native_stream.truss");
     let original = fs::read_to_string(&source).unwrap();
-    let unframed = original.replace("B.copy(&mutable output[0..count]", "B.copy(output");
+    let copy_prefix = "        B.copy(&mutable output[0..count], 0, &scratch, 0, count);\n";
+    let unframed = original.replace(
+        copy_prefix,
+        &format!("{copy_prefix}        if count < output.len {{ output[count] = 0 }}\n"),
+    );
     assert_ne!(original, unframed);
     let invoke = |tool: &Path, operation: &str| {
         bounded_output(

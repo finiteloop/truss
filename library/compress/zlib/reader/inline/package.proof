@@ -13,7 +13,14 @@ claim operation InlineZlibReader.install_dictionary {
 }
 
 claim operation InlineZlibReader.read_step {
-  subject f1179864757c1004377af8ef2d4c4cb93eff93fb7a555e1f589bd649143b70db
+  subject 74bc5da60475c6fc7de5e98f6d9cee5b29e2722f933d539640a36f118603db7e
+  root a09a81029a4d58c6b9657ea3cd2a4347c9d74183235f4f48205c81f699eea8c4
+  root 3a4092665a27762fa832d237bbea1ea17dbe08ee9a001f9f41a5ed7c36bbee2a
+  root 7cd125c8c7f62c9e5af8a6328ebbd65ed1a78660d2df14748b8f343c5649dfb6
+  root 8d7aafc6f2f7026e8844c1ca23d2a4b322aa8bea1a4b807e70c5d113b406011a
+  root 8bb0f8ee012e396993764643e41a1c8cd5cdd220f2021d86deeba12b044083c3
+  root 9b4a911c844d4dc2aea75d039e31f6fdbd004937630677af7c48eaaee51cee01
+  root 2d2f3f7ee286076f9fbfd57f89da8461e789b519efa49e01eaddc46ec361e9c1
 }
 
 claim operation InlineZlibReader.reset {
@@ -26,6 +33,14 @@ claim support InlineZlibReader.seed_history {
   root b8d28307b9ba7144cc17cc105eefef9322f727e5c0f8f47cd923344e651d1e7e
 }
 
+witness affine a09a81029a4d58c6b9657ea3cd2a4347c9d74183235f4f48205c81f699eea8c4 for 493e645d9bb770d564f25c865c1aa455610000d0a8ecf6d703f1a8df8c94beab {
+  premise 6
+  premise 13
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}
+
 witness affine 8d4b9777811a8cd621dddb5938740ff56b15de337f473d85a5483c0a5adf876b for 591c42689dc3a7142e9b0addfcb601b16670329763896f5457d04012ae589ed4 {
   premise 3
   premise 8
@@ -34,10 +49,62 @@ witness affine 8d4b9777811a8cd621dddb5938740ff56b15de337f473d85a5483c0a5adf876b 
   combine 1 * @1 + 1 * @3
 }
 
+witness affine 3a4092665a27762fa832d237bbea1ea17dbe08ee9a001f9f41a5ed7c36bbee2a for 679090a7cb9f13f2bd036997adb6bba8daeb87ef507f4b37350f5d7123fc5f3c {
+  premise 7
+  premise 13
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}
+
 witness affine b8d28307b9ba7144cc17cc105eefef9322f727e5c0f8f47cd923344e651d1e7e for 7c73e26334b93469e3f223f62a4a0aedce0609cf6d20d552ee2d3fdf89b2ad9c {
   premise 1
   premise 10
   negated-goal
   combine 1 * @2 + 1 * @1
   combine 1 * @3 + 1 * @0
+}
+
+witness affine 7cd125c8c7f62c9e5af8a6328ebbd65ed1a78660d2df14748b8f343c5649dfb6 for 92ab5f32cb411c13362172d44981d7073c0a4403cf196b8baa502354c374e5d9 {
+  premise 6
+  premise 12
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}
+
+witness affine 8d7aafc6f2f7026e8844c1ca23d2a4b322aa8bea1a4b807e70c5d113b406011a for 9655f6ad4d1c3ea03ff9222532be9ebeab18b718084e2ead4d9682cd5eb8e4f5 {
+  premise 0
+  premise 22
+  premise 50
+  negated-goal
+  combine 1 * @3 + 1 * @2
+  combine 1 * @0 + 1 * @4
+  combine 1 * @1 + 1 * @5
+}
+
+witness affine 8bb0f8ee012e396993764643e41a1c8cd5cdd220f2021d86deeba12b044083c3 for f8f1ed6dac23ebdc54ab75dae04c8296a4fb31ce3c13ca3e21c11bb3bfbf315c {
+  premise 8
+  premise 14
+  negated-goal
+  combine 1 * @1 + 1 * @2
+  combine 1 * @0 + 1 * @3
+}
+
+witness affine 9b4a911c844d4dc2aea75d039e31f6fdbd004937630677af7c48eaaee51cee01 for f99ebfba290488bf9201ce01aa024c92b31e5e383448de1ae16d51ad2ce9069e {
+  premise 0
+  premise 16
+  negated-goal
+  combine 1 * @0 + 1 * @2
+  combine 1 * @3 + 1 * @1
+}
+
+witness affine 2d2f3f7ee286076f9fbfd57f89da8461e789b519efa49e01eaddc46ec361e9c1 for ff01eeafe0e81a91cc1786fb10b9f4e845f58047a88169a30d66274bf54e26e5 {
+  premise 0
+  premise 23
+  premise 51
+  negated-goal
+  combine 1 * @0 + 1 * @3
+  combine 1 * @4 + 1 * @2
+  combine 1 * @1 + 1 * @5
 }

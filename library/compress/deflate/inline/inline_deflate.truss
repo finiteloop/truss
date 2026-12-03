@@ -327,11 +327,22 @@ implementation InlineDeflate of Deflate {
     private function copy_match(output: &mutable Slice<UInt8>, written: UnsignedWord, count: UnsignedWord, back: UnsignedWord)
         -> () effects { read(output), write(output) }
         requires 0 < back and back <= written and written <= output.len and count <= output.len - written
+        ensures same_bytes(output, 0, old(output), 0, written)
+            and same_bytes(output, written, output, written - back, count)
         terminates
     {
         let mutable at: UnsignedWord = 0
-        while at < count invariant at <= count decreases count - at {
-            output[written + at] = output[written + at - back]
+        while at < count
+            invariant at <= count
+            invariant same_bytes(output, 0, old(output), 0, written)
+            invariant same_bytes(output, written, output, written - back, at)
+            decreases count - at
+        {
+            let destination = written + at
+            let source = destination - back
+            let byte = output[source]
+            output[destination] = byte
+            proof { assert same_bytes(output, written, output, written - back, at + 1) }
             at = at + 1
         }
     }
@@ -572,10 +583,10 @@ implementation InlineDeflate of Deflate {
             and (if result.event == INFLATE_NEED_INPUT or result.event == INFLATE_NEED_OUTPUT or result.event == INFLATE_INVALID {
                 result.consumed == 0 and result.written == 0
             } else { true })
-            and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
-            and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
-            and result.consumed == result.written
-            and same_bytes(output, 0, input, 0, result.written)
+        and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
+        and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
+        and result.consumed == result.written
+        and same_bytes(output, 0, input, 0, result.written)
         terminates
     {
         let remaining = cursor.remaining
@@ -596,19 +607,29 @@ implementation InlineDeflate of Deflate {
         StreamStep { event: INFLATE_ADVANCE, consumed: count, written: count }
     }
 
-    private function history_index(at: UnsignedWord, back: UnsignedWord) -> UnsignedWord
-        requires at < HISTORY_SIZE and 1 <= back and back <= HISTORY_SIZE
-        ensures result < HISTORY_SIZE
+    private function copy_seed(output: &mutable Slice<UInt8>, history: &Slice<UInt8>,
+        start: UnsignedWord, count: UnsignedWord) -> ()
+        effects { write(output), read(history) }
+        requires start <= history.len and count <= history.len - start and count <= output.len
+        ensures same_bytes(output, 0, history, start, count)
         terminates
     {
-        if at >= back { at - back } else { HISTORY_SIZE - (back - at) }
+        let mutable index: UnsignedWord = 0
+        while index < count
+            invariant index <= count
+            invariant same_bytes(output, 0, history, start, index)
+            decreases count - index
+        {
+            output[index] = history[start + index]
+            proof { assert same_bytes(output, 0, history, start, index + 1) }
+            index = index + 1
+        }
     }
 
-    private function append_match(output: &mutable Slice<UInt8>, history: &mutable Slice<UInt8>,
-        next: UnsignedWord, back: UnsignedWord, count: UnsignedWord) -> UnsignedWord
-        effects { write(output), read(history), write(history) }
-        requires history.len == HISTORY_SIZE and count <= output.len
-            and next < HISTORY_SIZE and 1 <= back and back <= HISTORY_SIZE
+    private function update_match_history(output: &Slice<UInt8>, history: &mutable Slice<UInt8>,
+        next: UnsignedWord, count: UnsignedWord) -> UnsignedWord
+        effects { read(output), write(history) }
+        requires history.len == HISTORY_SIZE and count <= output.len and next < HISTORY_SIZE
         ensures result < HISTORY_SIZE
         terminates
     {
@@ -618,24 +639,89 @@ implementation InlineDeflate of Deflate {
             invariant index <= count and at < HISTORY_SIZE
             decreases count - index
         {
-            let behind = history_index(at, back)
-            let byte = history[behind]
-            output[index] = byte
-            at = ring_write(history, at, byte)
+            at = ring_write(history, at, output[index])
             index = index + 1
         }
         at
     }
 
+    private function append_match(output: &mutable Slice<UInt8>, history: &mutable Slice<UInt8>,
+        next: UnsignedWord, back: UnsignedWord, count: UnsignedWord) -> UnsignedWord
+        effects { read(output), write(output), read(history), write(history) }
+        requires history.len == HISTORY_SIZE and count <= output.len
+            and next < HISTORY_SIZE and 1 <= back and back <= HISTORY_SIZE
+        ensures result < HISTORY_SIZE
+            and (if next >= back {
+                if count <= back {
+                    same_bytes(output, 0, old(history), next - back, count)
+                } else { same_bytes(output, 0, old(history), next - back, back) }
+            } else {
+                if count <= back - next {
+                    same_bytes(output, 0, old(history), HISTORY_SIZE - (back - next), count)
+                } else {
+                    same_bytes(output, 0, old(history), HISTORY_SIZE - (back - next), back - next)
+                        and (if count <= back {
+                            same_bytes(output, back - next, old(history), 0, count - (back - next))
+                        } else { same_bytes(output, back - next, old(history), 0, next) })
+                }
+            })
+            and (if back < count { same_bytes(output, back, output, 0, count - back) } else { true })
+        terminates
+    {
+        // The first distance of output reads the entry ring. Bytes beyond
+        // that distance read the output already produced by this match.
+        let seed = if count <= back { count } else { back }
+        if next >= back {
+            copy_seed(&mutable output[0..seed], &history, next - back, seed)
+            proof { assert same_bytes(output, 0, old(history), next - back, seed) }
+        } else {
+            let until_wrap = back - next
+            if seed <= until_wrap {
+                copy_seed(&mutable output[0..seed], &history, HISTORY_SIZE - until_wrap, seed)
+                proof { assert same_bytes(output, 0, old(history), HISTORY_SIZE - until_wrap, seed) }
+            } else {
+                copy_seed(&mutable output[0..until_wrap], &history, HISTORY_SIZE - until_wrap, until_wrap)
+                proof { assert same_bytes(output, 0, old(history), HISTORY_SIZE - until_wrap, until_wrap) }
+                copy_seed(&mutable output[until_wrap..seed], &history, 0, seed - until_wrap)
+                proof { assert same_bytes(output, until_wrap, old(history), 0, seed - until_wrap) }
+            }
+        }
+        if back < count {
+            copy_match(output, back, count - back, back)
+            proof { assert same_bytes(output, back, output, 0, count - back) }
+        }
+        // Commit the completed match to the ring in its original order.
+        update_match_history(&output, history, next, count)
+    }
+
     private function match_step(output: &mutable Slice<UInt8>, cursor: &mutable InflateCursor,
         history: &mutable Slice<UInt8>) -> StreamStep
-        effects { write(output), read(cursor), write(cursor), read(history), write(history) }
+        effects { read(output), write(output), read(cursor), write(cursor), read(history), write(history) }
         requires cursor.next < HISTORY_SIZE and cursor.history <= HISTORY_SIZE and history.len == HISTORY_SIZE
             and 1 <= cursor.back and cursor.back <= cursor.history and cursor.remaining > 0
         ensures result.consumed == 0 and result.written <= output.len
-            and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
             and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
-            and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
+            and (if result.event == INFLATE_ADVANCE {
+                0 < result.written
+                    and to_natural(cursor.remaining) + to_natural(result.written) == to_natural(old(cursor.remaining))
+                    and (if old(cursor.next) >= old(cursor.back) {
+                        if result.written <= old(cursor.back) {
+                            same_bytes(output, 0, old(history), old(cursor.next) - old(cursor.back), result.written)
+                        } else { same_bytes(output, 0, old(history), old(cursor.next) - old(cursor.back), old(cursor.back)) }
+                    } else {
+                        if result.written <= old(cursor.back) - old(cursor.next) {
+                            same_bytes(output, 0, old(history), HISTORY_SIZE - (old(cursor.back) - old(cursor.next)), result.written)
+                        } else {
+                            same_bytes(output, 0, old(history), HISTORY_SIZE - (old(cursor.back) - old(cursor.next)), old(cursor.back) - old(cursor.next))
+                                and (if result.written <= old(cursor.back) {
+                                    same_bytes(output, old(cursor.back) - old(cursor.next), old(history), 0, result.written - (old(cursor.back) - old(cursor.next)))
+                                } else { same_bytes(output, old(cursor.back) - old(cursor.next), old(history), 0, old(cursor.next)) })
+                        }
+                    })
+                    and (if old(cursor.back) < result.written {
+                        same_bytes(output, old(cursor.back), output, 0, result.written - old(cursor.back))
+                    } else { true })
+            } else { result.written == 0 })
         terminates
     {
         if output.len == 0 { return idle_chunk(INFLATE_NEED_OUTPUT) }
@@ -663,8 +749,8 @@ implementation InlineDeflate of Deflate {
             and (if result.event == INFLATE_NEED_INPUT or result.event == INFLATE_NEED_OUTPUT or result.event == INFLATE_INVALID {
                 result.consumed == 0 and result.written == 0
             } else { true })
-            and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
-            and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
+        and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
+        and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
         terminates
     {
         let value = token(input, cursor.bit, literals, distances)
@@ -702,6 +788,9 @@ implementation InlineDeflate of Deflate {
         history: &mutable Slice<UInt8>, literals: &mutable Slice<UInt16>, distances: &mutable Slice<UInt16>) -> StreamStep
         effects { read(input), write(output), read(cursor), write(cursor), read(history), write(history),
             read(literals), write(literals), read(distances), write(distances) }
+        requires input.len <= MAX_INPUT and history.len == HISTORY_SIZE and literals.len == 304 and distances.len == 304
+            and cursor.bit < 8 and 0 < cursor.window and cursor.window <= 32768
+            and cursor.next < HISTORY_SIZE and cursor.history <= HISTORY_SIZE
         ensures result.consumed <= input.len and result.written <= output.len
             and same_bytes(output, result.written, old(output), result.written, output.len - result.written)
             and (if result.event != INFLATE_ADVANCE { result.written == 0 } else { true })
@@ -710,18 +799,10 @@ implementation InlineDeflate of Deflate {
             } else { true })
         terminates
     {
-        if input.len > MAX_INPUT or history.len != HISTORY_SIZE or literals.len != 304 or distances.len != 304
-            or cursor.bit >= 8 or cursor.window == 0 or cursor.window > 32768
-            or cursor.next >= HISTORY_SIZE or cursor.history > HISTORY_SIZE { return idle_chunk(INFLATE_INVALID) }
         if cursor.phase == STREAM_DONE { return idle_chunk(INFLATE_FINISHED) }
         if cursor.phase == STREAM_STORED {
             if cursor.bit != 0 or cursor.remaining > 65535 { return idle_chunk(INFLATE_INVALID) }
             return stored_step(input, output, cursor, history)
-        }
-        if cursor.phase == STREAM_MATCH {
-            if cursor.remaining == 0 or cursor.remaining > 258 or cursor.back == 0
-                or cursor.back > cursor.history or cursor.back > UInt64(cursor.window) { return idle_chunk(INFLATE_INVALID) }
-            return match_step(output, cursor, history)
         }
         if cursor.bit > input.len * 8 { return idle_chunk(INFLATE_NEED_INPUT) }
         if cursor.phase == STREAM_HEADER { return begin_block(input, cursor, literals, distances) }
@@ -731,6 +812,18 @@ implementation InlineDeflate of Deflate {
 
     function inflate_step(input: &Slice<UInt8>, output: &mutable Slice<UInt8>, cursor: &mutable InflateCursor,
         history: &mutable Slice<UInt8>, literals: &mutable Slice<UInt16>, distances: &mutable Slice<UInt16>) -> InflateChunk {
+        if input.len > MAX_INPUT or history.len != HISTORY_SIZE or literals.len != 304 or distances.len != 304
+            or cursor.bit >= 8 or cursor.window == 0 or cursor.window > 32768
+            or cursor.next >= HISTORY_SIZE or cursor.history > HISTORY_SIZE { return InflateInvalid }
+        if cursor.phase == STREAM_MATCH {
+            if cursor.remaining == 0 or cursor.remaining > 258 or cursor.back == 0
+                or cursor.back > cursor.history or cursor.back > UInt64(cursor.window) { return InflateInvalid }
+            let step = match_step(output, cursor, history)
+            if step.event == INFLATE_ADVANCE {
+                return InflateAdvance(DeflateExtent { consumed: step.consumed, written: step.written })
+            }
+            return InflateNeedOutput
+        }
         let step = stream_step(input, output, cursor, history, literals, distances)
         if step.event == INFLATE_ADVANCE {
             return InflateAdvance(DeflateExtent { consumed: step.consumed, written: step.written })

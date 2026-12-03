@@ -88,7 +88,7 @@ function package_affine_record_observation(rows: &mutable Slice<UnsignedWord>, s
         package_affine_fresh_range(rows, symbols, world, frame,
             integer_lower_bound(SIGNED_INTEGER_BASE + 64), integer_upper_bound(64))
     } else if ty == PACKAGE_AFFINE_ABSTRACT_COPY {
-        package_affine_fresh_range(rows, symbols, world, frame, proof_integer(0), proof_integer(0))
+        package_affine_fresh(rows, symbols, world, frame, 64)
     } else { package_affine_fresh(rows, symbols, world, frame, ty) }
     if fresh == 0 { return 0 }
     let read = frame + PACKAGE_AFFINE_READS + PACKAGE_AFFINE_READ_WORDS * count

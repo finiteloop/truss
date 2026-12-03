@@ -14,7 +14,7 @@ enum Zip64Directory { Zip64Opened(Zip64Cursor), Zip64DirectoryMissing, Zip64Dire
 record Zip64Item { entry: Zip64Entry, rest: Zip64Cursor }
 enum Zip64Next { Zip64EntryReady(Zip64Item), Zip64End, Zip64EntryMalformed, Zip64EntryUnsupported }
 enum Zip64Decode { Zip64Decoded(UnsignedWord), Zip64ShortOutput, Zip64BadEntry, Zip64BadData, Zip64CrcMismatch }
-
+record Zip64LocalStart { found: Bool, offset: UnsignedWord }
 
 contract Zip64 {
     // Locate a single-volume directory and check its extents and entry count bounds.
@@ -38,6 +38,14 @@ contract Zip64 {
             Zip64End => cursor.remaining == 0 and cursor.at == cursor.end,
             Zip64EntryMalformed => true, Zip64EntryUnsupported => true,
         }
+        terminates
+
+    // Retrieve the local-file-header offset of the central entry at `at` on
+    // the same unchanged input and directory returned by open.
+    function local_record_start(input: &Slice<UInt8>, at: UnsignedWord, directory: Zip64Cursor)
+        -> Zip64LocalStart effects { read(input) }
+        ensures if result.found { result.offset < directory.start and directory.start <= input.len }
+    else { result.offset == 0 }
         terminates
 
     // Decode an entry from next. Only Zip64Decoded publishes a complete, CRC-checked result.

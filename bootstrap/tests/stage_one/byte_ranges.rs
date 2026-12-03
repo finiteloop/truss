@@ -412,26 +412,23 @@ function main() -> UInt8 {
         );
     }
 
-    let provider = package.join("packages/truss/memory/bytes/inline/1.0.0/inline_bytes.truss");
+    let fresh = fresh_provider(&fixture, "memory/bytes/inline");
+    let provider = fresh.join("inline_bytes.truss");
     let source = fs::read_to_string(&provider).unwrap();
     let weakened = source.replace(
         "source[offset + index] != pattern[index]",
         "source[offset + index] > pattern[index]",
     );
     assert_ne!(source, weakened);
-    fs::write(provider, weakened).unwrap();
-    succeed(provider_cli(&package, "lock", &[]));
     for compiler in compilers {
-        let rejected = invoke(compiler, "check", &[]);
-        assert!(
-            !rejected.status.success(),
-            "{} accepted a false prefix invariant",
-            compiler.display()
-        );
-        assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("invariant"),
-            "{rejected:?}"
-        );
+        fs::write(&provider, &source).unwrap();
+        succeed(check_provider_source(compiler, &fresh));
+        fs::write(&provider, &weakened).unwrap();
+        let expected = [
+            "proof.loop-invariant-back",
+            "could not derive a required package.proof witness",
+        ];
+        assert_rejected(&check_provider_source(compiler, &fresh), &expected);
     }
 }
 
@@ -937,18 +934,11 @@ fn both_compilers_check_equal_fingerprint_windows() {
     )
     .unwrap();
     compiler_package::copy_dependencies(&package);
-    let provider =
-        include_str!("../../../library/collections/word-counts/hash/hash_word_counts.truss");
-    let (_, rest) = provider
-        .split_once("    private function fingerprint(")
-        .unwrap();
-    let (fingerprint, _) = rest.split_once("    private function advance(").unwrap();
-    assert!(fingerprint.contains(
-        "hash = wrapping_multiply(bitwise_xor(hash, UInt64(key[index])), 1099511628211)"
-    ));
-    assert!(fingerprint.contains("let mutable hash: UInt64 = 14695981039346656037"));
-    let body = include_str!("../fixtures/fingerprint-windows/main.truss");
-    let source = format!("function fingerprint({fingerprint}\n{body}");
+    let source = concat!(
+        include_str!("../fixtures/fingerprint-windows/fingerprint.truss"),
+        "\n",
+        include_str!("../fixtures/fingerprint-windows/main.truss")
+    );
     let entry = package.join("main.truss");
     fs::write(&entry, &source).unwrap();
     succeed(provider_cli(&package, "lock", &[]));
@@ -1003,27 +993,11 @@ fn both_compilers_compose_independent_fingerprint_calls() {
     )
     .unwrap();
     compiler_package::copy_dependencies(&package);
-    let provider =
-        include_str!("../../../library/collections/word-counts/hash/hash_word_counts.truss");
-    let (_, rest) = provider
-        .split_once("    private function fingerprint(")
-        .unwrap();
-    let (fingerprint, _) = rest.split_once("    private function advance(").unwrap();
-    let effects = "effects { read(key) }";
-    let invariant = "invariant index <= key.len";
-    assert_eq!(fingerprint.matches(effects).count(), 1);
-    assert_eq!(fingerprint.matches(invariant).count(), 1);
-    let fingerprint = fingerprint
-        .replace(
-            effects,
-            "effects { read(key) }\n        ensures fnv1a64_fold(key, 0, key.len, result)",
-        )
-        .replace(
-            invariant,
-            "invariant index <= key.len and fnv1a64_fold(key, 0, index, hash)",
-        );
-    let body = include_str!("../fixtures/fingerprint-windows/independent.truss");
-    let source = format!("function fingerprint({fingerprint}\n{body}");
+    let source = concat!(
+        include_str!("../fixtures/fingerprint-windows/fingerprint.truss"),
+        "\n",
+        include_str!("../fixtures/fingerprint-windows/independent.truss")
+    );
     let entry = package.join("main.truss");
     fs::write(&entry, &source).unwrap();
     succeed(provider_cli(&package, "lock", &[]));

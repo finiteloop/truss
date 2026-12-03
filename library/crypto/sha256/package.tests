@@ -17,3 +17,4 @@ erased-stream run tracked
 erased-stream-replay at tests/erased-stream replay
 erased-stream-wrong-history reject proof.call-precondition
 erased-stream-missing-binding reject proof.call-precondition
+erased-pair-reversed reject proof.assertion

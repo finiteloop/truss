@@ -22,30 +22,6 @@ fixture="$scratch/bootstrap"
 cp "$package/tests/partition/"*.truss "$package/tests/partition/package.lock" "$fixture/"
 "$bootstrap" fetch --locked --offline "$fixture"
 
-# Unwrap the exact methods selected by the fixture lock. Keep their bodies
-# and contracts verbatim so the ordinary source checker sees the shipping fold.
-provider="$fixture/packages/truss/hash/crc32/inline/1.0.0/inline_crc32.truss"
-awk '
-    /^    private function (fold_step|fold_window|complement)[(]/ {
-        if (copying) exit 1
-        copying = 1
-        sub(/^    private /, "")
-        print
-        next
-    }
-    copying {
-        closing = ($0 == "    }")
-        sub(/^    /, "")
-        print
-        if (closing) {
-            copying = 0
-            complete++
-            print ""
-        }
-    }
-    END { if (copying || complete != 3) exit 1 }
-' "$provider" > "$fixture/fold.truss"
-
 cp -R "$fixture" "$scratch/self-hosted"
 "$bootstrap" build --locked --offline "$fixture"
 "$fixture/build/aarch64-apple-darwin/crc32-partition-tests"

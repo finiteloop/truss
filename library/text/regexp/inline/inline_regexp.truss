@@ -532,7 +532,7 @@ implementation InlineRegexp of Regexp {
             let word = load(program, index)
             if valid_edge(word, (program.len / 2)) == false { return false }
             if (word.op == RANGE or word.op == NOT_RANGE) and
-                (word.lower > word.upper or word.upper > 1114111) { return false }
+            (word.lower > word.upper or word.upper > 1114111) { return false }
             index = index + 1
         }
         true
@@ -723,9 +723,15 @@ implementation InlineRegexp of Regexp {
         input: &Slice<UInt8>, scratch: &mutable Slice<UnsignedWord>) -> RegexpSearch
         imports U = Utf8 effects { read(program), read(input), read(scratch), write(scratch) }
         ensures match result {
-            RegexpMatched(span) => span.start <= span.end and span.end <= input.len,
-            RegexpInvalidUtf8(offset) => offset < input.len,
-            RegexpNoMatch => true, RegexpInvalidProgram => true, RegexpScratchCapacity => true,
+            RegexpMatched(span) => span.start <= span.end and span.end <= input.len
+                and (if span.start < input.len {
+                    input[span.start] < 128 or (194 <= input[span.start] and input[span.start] <= 244)
+                } else { true })
+                and (if span.end < input.len {
+                    input[span.end] < 128 or (194 <= input[span.end] and input[span.end] <= 244)
+                } else { true }),
+            RegexpInvalidUtf8(offset) => offset < input.len and input[offset] >= 128,
+            RegexpNoMatch => true, RegexpInvalidProgram => true, RegexpScratchCapacity => false,
         }
     {
         let mutable turn = SearchTurn { valid: true, found: false, first: 0, end: 0, origin: 0, pending: 0, next_count: 0, remaining: 0 }
@@ -746,6 +752,14 @@ implementation InlineRegexp of Regexp {
         if turn.valid == false { return RegexpInvalidProgram }
         if turn.found == false { return RegexpNoMatch }
         if turn.first > turn.end or turn.end > input.len { return RegexpInvalidProgram }
+        if turn.first < input.len {
+            let first = input[turn.first]
+            if first >= 128 and (first < 194 or first > 244) { return RegexpInvalidProgram }
+        }
+        if turn.end < input.len {
+            let end_byte = input[turn.end]
+            if end_byte >= 128 and (end_byte < 194 or end_byte > 244) { return RegexpInvalidProgram }
+        }
         RegexpMatched(RegexpSpan { start: turn.first, end: turn.end })
     }
 

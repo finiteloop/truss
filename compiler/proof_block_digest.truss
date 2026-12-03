@@ -70,9 +70,26 @@ function parse_proof_block_digest(input: &Slice<UInt8>, tokens: &Slice<UnsignedW
     ParsedProof { node: node, sort: PROOF_BYTES_SORT }
 }
 
+record DigestMessage {
+    bytes: HistoryMessage,
+    length: UnsignedWord,
+}
+
+function proof_single_digest_message(span: &HistorySpan) -> DigestMessage effects { read(span) } {
+    let absent = SequenceAddress { root: 0, index: 0 }
+    DigestMessage { bytes: HistoryMessage { first: span.start, split: 0, tail: absent }, length: span.length }
+}
+
+function proof_same_digest_message(a: &DigestMessage, b: &DigestMessage, flow: &Slice<UnsignedWord>,
+    engine: &mutable Slice<UnsignedWord>) -> Bool effects { read(a), read(b), read(flow), read(engine), write(engine) } {
+    if a.length == 0 or b.length == 0 or proof_bytes_compare(30, a.length, b.length, flow, engine) == false { return false }
+    let zero = proof_term_constant(0, engine)
+    zero != 0 and proof_history_messages_equal(&a.bytes, &b.bytes, zero, zero, a.length, flow, engine)
+}
+
 record BlockDigestTarget {
     output: HistorySpan,
-    input: HistorySpan,
+    input: DigestMessage,
     config: UnsignedWord,
     operation: UnsignedWord,
 }
@@ -145,10 +162,11 @@ function proof_block_digest_matches_history(target: &BlockDigestTarget, fact: &P
         or proof_same_block_operation(engine[history] + 1, target.operation, engine[history + 18], parser[config]) == false
         or proof_frame_guard(fact.guard, flow, engine) == false { return false }
     let known_output = HistorySpan { start: SequenceAddress { root: fact.destination, index: fact.start }, length: fact.length }
-    let known_input = HistorySpan { start: SequenceAddress { root: engine[history + 6], index: engine[history + 7] },
+    let message = HistorySpan { start: SequenceAddress { root: engine[history + 6], index: engine[history + 7] },
         length: engine[history + 13] }
+    let known_input = proof_single_digest_message(&message)
     if proof_digest_window_matches(&target.output, &known_output, flow, engine) == false
-        or proof_digest_window_matches(&target.input, &known_input, flow, engine) == false { return false }
+        or proof_same_digest_message(&target.input, &known_input, flow, engine) == false { return false }
     let min_bytes = proof_term_arithmetic(20, target.input.length, proof_term_constant(trailer + 1, engine), engine)
     let max_bytes = proof_term_arithmetic(20, min_bytes, proof_term_constant(width - 1, engine), engine)
     let encoded = proof_term_arithmetic(22, target.input.length, proof_term_constant(parser[layout_row + 3], engine), engine)
@@ -176,8 +194,9 @@ function proof_block_digest_holds(target: &BlockDigestTarget, parser: &Slice<Uns
             if proof_block_digest_config_equal(target.config, target.operation, engine[context], engine[context + 1], parser) {
                 let input = HistorySpan { start: SequenceAddress { root: engine[context + 2], index: engine[context + 3] },
                     length: engine[context + 4] }
+                let message = proof_single_digest_message(&input)
                 let output = HistorySpan { start: SequenceAddress { root: fact.destination, index: fact.start }, length: fact.length }
-                if proof_digest_window_matches(&target.input, &input, flow, engine)
+                if proof_same_digest_message(&target.input, &message, flow, engine)
                     and proof_digest_window_matches(&target.output, &output, flow, engine) { return true }
             }
         }
@@ -188,6 +207,7 @@ function proof_block_digest_holds(target: &BlockDigestTarget, parser: &Slice<Uns
 function proof_block_digest_add(target: &BlockDigestTarget, parser: &Slice<UnsignedWord>,
     flow: &mutable Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>, guard: UnsignedWord) -> Bool
     effects { read(target), read(parser), read(flow), write(flow), read(engine), write(engine) } {
+    if target.input.bytes.split != 0 { return false }
     let used = engine[PROOF_BLOCK_DIGEST_CONTEXTS]
     if used == PROOF_BLOCK_DIGEST_CONTEXT_LIMIT { proof_budget_exhausted(engine); return false }
     let expected = proof_term_constant(proof_block_digest_width(target.config, parser), engine)
@@ -197,8 +217,8 @@ function proof_block_digest_add(target: &BlockDigestTarget, parser: &Slice<Unsig
     let row = PROOF_BLOCK_DIGEST_CONTEXTS + 1 + PROOF_BLOCK_DIGEST_CONTEXT_WORDS * used
     engine[row] = target.config
     engine[row + 1] = target.operation
-    engine[row + 2] = target.input.start.root
-    engine[row + 3] = target.input.start.index
+    engine[row + 2] = target.input.bytes.first.root
+    engine[row + 3] = target.input.bytes.first.index
     engine[row + 4] = target.input.length
     engine[PROOF_BLOCK_DIGEST_CONTEXTS] = used + 1
     let fact = ProofByteRange { destination: target.output.start.root, start: target.output.start.index,
@@ -214,7 +234,7 @@ function proof_block_digest_formula(row: UnsignedWord, parser: &Slice<UnsignedWo
     let output = proof_history_window(proof_node_row(parser, parser[windows + 1]), parser, flow, engine, guard)
     let input = proof_history_window(proof_node_row(parser, parser[windows + 2]), parser, flow, engine, guard)
     if output.length == 0 or input.length == 0 { return false }
-    let target = BlockDigestTarget { output: output, input: input,
+    let target = BlockDigestTarget { output: output, input: proof_single_digest_message(&input),
         config: proof_node_row(parser, parser[windows + 3]), operation: parser[row + 1] }
     if guard != 0 { return proof_block_digest_add(&target, parser, flow, engine, guard) }
     proof_block_digest_holds(&target, parser, &flow, engine)

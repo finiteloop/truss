@@ -34,8 +34,7 @@ fn both_compilers_observe_and_restore_shutdown_signals() {
             package.join("main.truss"),
         )
         .unwrap();
-        compiler_package::copy_dependencies(&package);
-        stage_signals(&source, &package, platform);
+        compiler_package::copy_dependencies_for_target(&package, target);
         for (name, compiler) in ["bootstrap", "self-hosted"].into_iter().zip(compilers) {
             let image = package.join(name);
             succeed(bounded_output(
@@ -71,27 +70,6 @@ fn both_compilers_observe_and_restore_shutdown_signals() {
             }
         } else {
             audit_linux_signals(&package, target);
-        }
-    }
-}
-
-fn stage_signals(source: &Path, workspace: &Path, platform: &str) {
-    let store = workspace.join("packages/truss/system/signal");
-    for (from, release, body) in [
-        (
-            source.to_path_buf(),
-            store.join("1.0.0"),
-            "signal.truss".to_owned(),
-        ),
-        (
-            source.join(platform),
-            store.join(platform).join("1.0.0"),
-            format!("{platform}_signal.truss"),
-        ),
-    ] {
-        fs::create_dir_all(&release).unwrap();
-        for item in ["package.truss", "package.lock", "package.proof", &body] {
-            fs::copy(from.join(item), release.join(item)).unwrap();
         }
     }
 }

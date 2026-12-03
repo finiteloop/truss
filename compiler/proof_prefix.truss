@@ -223,14 +223,27 @@ function proof_prefix_view(
 function proof_prefix_valid(prefix: &ProofPrefix, engine: &Slice<UnsignedWord>) -> Bool
     effects { read(prefix), read(engine) }
 {
+    let comparison = proof_prefix_comparison(prefix.range.kind)
+    let boolean_field = prefix.record_field and prefix.selection modulo PROOF_RECORD_FIELD_STRIDE == 2
+        and (comparison == 30 or comparison == 31)
     prefix.range.kind != 0
         and (prefix.range.kind < PROOF_LEX_KIND_BASE or proof_prefix_lex_context(prefix.range.kind) != 0)
         and (proof_prefix_mask_row(prefix.range.kind, engine) == 0 or prefix.mask_bounds != 0)
         and (proof_prefix_heap_window(prefix.range.kind) == false or proof_value_term_valid(prefix.range.source, engine))
         and (if proof_lookup_kind(prefix.range.kind) { proof_lookup_row(prefix.range.offset, engine) != 0 }
-            else { proof_value_term_valid(prefix.range.offset, engine) })
+            else { proof_value_term_valid(prefix.range.offset, engine)
+                    or boolean_field and prefix.range.offset > PROOF_BOOL_BASE
+                    and proof_value_predicate_valid(prefix.range.offset - PROOF_BOOL_BASE, engine) })
         and proof_value_term_valid(prefix.range.length, engine)
         and proof_value_term_valid(prefix.extent, engine)
+}
+
+function proof_prefix_same_threshold(left: UnsignedWord, right: UnsignedWord, engine: &Slice<UnsignedWord>)
+    -> Bool effects { read(engine) } {
+    if left > PROOF_BOOL_BASE and right == left {
+        return proof_value_predicate_valid(left - PROOF_BOOL_BASE, engine)
+    }
+    proof_term_same(left, right, engine)
 }
 
 function proof_heap_exclusion(range: &ProofByteRange, engine: &Slice<UnsignedWord>) -> Bool
@@ -278,7 +291,7 @@ function proof_prefix_threshold_implies(
     flow: &Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>,
 ) -> Bool effects { read(known), read(requested), read(flow), read(engine), write(engine) } {
     if proof_lookup_kind(requested.kind) { return known.offset == requested.offset }
-    if proof_prefix_heap_child(requested.kind) != 0 or proof_term_same(known.offset, requested.offset, &engine) { return true }
+    if proof_prefix_heap_child(requested.kind) != 0 or proof_prefix_same_threshold(known.offset, requested.offset, &engine) { return true }
     if proof_prefix_strided(requested.kind) == false and requested.source >= PROOF_PREFIX_RELATIVE_KEY { return false }
     let comparison = proof_prefix_comparison(requested.kind)
     if comparison == 32 or comparison == 33 {
@@ -684,7 +697,7 @@ function proof_exact_prefix_known(range: &ProofByteRange, flow: &Slice<UnsignedW
             and proof_term_same(known.start, range.start, engine)
             and proof_term_same(known.length, range.length, engine)
             and (if proof_lookup_kind(range.kind) { known.offset == range.offset }
-                else { proof_term_same(known.offset, range.offset, engine) })
+                else { proof_prefix_same_threshold(known.offset, range.offset, engine) })
         {
             if known.guard == 0 { return true }
             let guard = proof_value_predicate_row(known.guard)
@@ -902,7 +915,12 @@ function proof_existing_prefix_coverage(
                     proof_term_arithmetic(operation, engine[observed + 3], second, engine)
                 }
             } else { engine[observed + 3] }
-            if value != 0 and threshold != 0 and proof_bytes_compare(proof_prefix_comparison(range.kind), value, threshold, flow, engine) {
+            let comparison = proof_prefix_comparison(range.kind)
+            let established = value != 0 and threshold != 0 and (if lane >= PROOF_RECORD_FIELD_STRIDE
+                    and lane modulo PROOF_RECORD_FIELD_STRIDE == 2 {
+                proof_establish(flow, proof_comparison(comparison, value, threshold, engine), true, engine)
+            } else { proof_bytes_compare(comparison, value, threshold, flow, engine) })
+            if established {
                 let equal = proof_compare(30, index, position, engine)
                 covered = proof_predicate_combine(41, covered, equal, engine)
                 if covered == 0 { return false }
@@ -1064,7 +1082,7 @@ function proof_prefix_instance(
         proof_heap_child_observe(&prefix, next, &flow, engine)
     } else if prefix.relative { index } else { prefix.range.offset }
     flow[3] = saved
-    let comparison = proof_compare(proof_prefix_comparison(prefix.range.kind), value, threshold, engine)
+    let comparison = proof_comparison(proof_prefix_comparison(prefix.range.kind), value, threshold, engine)
     let mask = proof_prefix_mask_row(prefix.range.kind, &engine)
     let condition = if mask == 0 { comparison } else {
         let absolute = proof_term_arithmetic(20, prefix.range.start, index, engine)

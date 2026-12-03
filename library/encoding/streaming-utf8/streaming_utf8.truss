@@ -51,14 +51,14 @@ contract StreamingUtf8 {
 
     model lemma append_offer(visited: UnsignedWord, delivered: UnsignedWord, offers: UnsignedWord,
         examined: UnsignedWord, offered: UnsignedWord) {
-        requires visited <= delivered and examined <= offered
-        ensures work_bound(visited, offers) + to_natural(examined) + 1
-            <= work_bound(delivered, offers) + to_natural(offered) + 1
-        proof {
-            assert work_bound(visited, offers) + to_natural(examined) + 1
+            requires visited <= delivered and examined <= offered
+            ensures work_bound(visited, offers) + to_natural(examined) + 1
                 <= work_bound(delivered, offers) + to_natural(offered) + 1
+            proof {
+                assert work_bound(visited, offers) + to_natural(examined) + 1
+                    <= work_bound(delivered, offers) + to_natural(offered) + 1
+            }
         }
-    }
 
     // Examined includes the rejected byte when the first malformed byte stops a chunk.
     function accept_chunk(cursor: Utf8Cursor, input: &Slice<UInt8>) -> Utf8ChunkStep
@@ -68,10 +68,21 @@ contract StreamingUtf8 {
             and (if result.malformed {
                 result.examined > 0 and result.cursor.remaining == 0 and result.cursor.lower == 128 and result.cursor.upper == 191
             } else { result.examined == input.len })
-            and calls(accept) == to_natural(result.examined)
-            and calls(accept) + 1 <= to_natural(input.len) + 1
-            and (if input.len == 0 { result.cursor.remaining == cursor.remaining
+        and calls(accept) == to_natural(result.examined)
+        and calls(accept) + 1 <= to_natural(input.len) + 1
+        and (if input.len == 0 { result.cursor.remaining == cursor.remaining
                 and result.cursor.lower == cursor.lower and result.cursor.upper == cursor.upper } else { true })
+        and (if result.examined > 0 {
+            (result.cursor.lower == 128 and result.cursor.upper == 191)
+                or (result.cursor.lower == 144 and result.cursor.upper == 191
+                        and input[result.examined - 1] == 240 and result.cursor.remaining == 3)
+                or (result.cursor.lower == 160 and result.cursor.upper == 191
+                        and input[result.examined - 1] == 224 and result.cursor.remaining == 2)
+                or (result.cursor.lower == 128 and result.cursor.upper == 143
+                        and input[result.examined - 1] == 244 and result.cursor.remaining == 3)
+                or (result.cursor.lower == 128 and result.cursor.upper == 159
+                        and input[result.examined - 1] == 237 and result.cursor.remaining == 2)
+        } else { true })
         terminates
 
     // At a scalar boundary, accept an ASCII byte or a strict UTF-8 lead.
@@ -105,7 +116,6 @@ contract StreamingUtf8 {
                 and next.lower == 128 and next.upper == 191,
         }
         terminates
-
 
     // The lead lies outside the continuation byte range. Every byte of
     // the delivered fragment after the lead lies in that range.

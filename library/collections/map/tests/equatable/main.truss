@@ -1,0 +1,87 @@
+enum Phase { Idle, Queued, Active }
+record Payload { first: UInt8, second: UInt16 }
+
+function boolean_keys(key: Bool, other: Bool) -> UInt8 imports M = Map
+    requires key != other
+{
+    let payload = Payload { first: 17, second: 1700 }
+    let replacement = Payload { first: 23, second: 2300 }
+    let mutable rows: [M.MapEntry<Bool, Payload>; 3] = [
+        M.MapEntry { key: other, value: payload },
+        M.MapEntry { key: key, value: payload },
+        M.MapEntry { key: key, value: payload },
+    ]
+    match M.find<Bool, Payload>(&rows, 3, key) {
+        Some(at) => {
+            proof {
+                assert rows[at].key == key
+                assert forall(prior, at, rows[prior].key != key)
+            }
+            if at != 1 { return 1 }
+        },
+        None => { return 2 },
+    }
+    match M.lookup<Bool, Payload>(&rows, 1, key) {
+        Some(_) => { return 3 },
+        None => { proof { assert forall(prior, 1, rows[prior].key != key) } },
+    }
+    let changed = M.insert<Bool, Payload>(&mutable rows, 3, key, replacement)
+    if changed.stored {
+        proof {
+            assert rows[changed.index].key == key
+            assert forall(prior, changed.index, rows[prior].key != key)
+        }
+        if changed.replaced == false or changed.index != 1 or changed.length != 3 { return 4 }
+    } else { return 5 }
+    match M.lookup<Bool, Payload>(&rows, 3, key) {
+        Some(value) => if value.first == 23 and value.second == 2300 { 0 } else { 6 },
+        None => 7,
+    }
+}
+
+function enum_keys(key: Phase, other: Phase) -> UInt8 imports M = Map
+    requires key != other
+{
+    let payload = Payload { first: 17, second: 1700 }
+    let replacement = Payload { first: 23, second: 2300 }
+    let mutable rows: [M.MapEntry<Phase, Payload>; 3] = [
+        M.MapEntry { key: other, value: payload },
+        M.MapEntry { key: key, value: payload },
+        M.MapEntry { key: key, value: payload },
+    ]
+    match M.find<Phase, Payload>(&rows, 3, key) {
+        Some(at) => {
+            proof {
+                assert rows[at].key == key
+                assert forall(prior, at, rows[prior].key != key)
+            }
+            if at != 1 { return 10 }
+        },
+        None => { return 11 },
+    }
+    match M.lookup<Phase, Payload>(&rows, 1, key) {
+        Some(_) => { return 12 },
+        None => { proof { assert forall(prior, 1, rows[prior].key != key) } },
+    }
+    let changed = M.insert<Phase, Payload>(&mutable rows, 3, key, replacement)
+    if changed.stored {
+        proof {
+            assert rows[changed.index].key == key
+            assert forall(prior, changed.index, rows[prior].key != key)
+        }
+        if changed.replaced == false or changed.index != 1 or changed.length != 3 { return 13 }
+    } else { return 14 }
+    match M.lookup<Phase, Payload>(&rows, 3, key) {
+        Some(value) => if value.first == 23 and value.second == 2300 { 0 } else { 15 },
+        None => 16,
+    }
+}
+
+function main() -> UInt8 {
+    let boolean = boolean_keys(true, false)
+    if boolean != 0 { return boolean }
+    let key: Phase = Active
+    let other: Phase = Queued
+    if key != other { return enum_keys(key, other) }
+    17
+}

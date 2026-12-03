@@ -1058,7 +1058,7 @@ fn both_compilers_check_the_allocation_template_before_any_type_is_selected() {
 }
 
 #[test]
-fn both_compilers_check_published_declaration_only_contracts() {
+fn both_compilers_check_published_contracts() {
     let fixture = Fixture::new();
     let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));
     let self_hosted = fixture.stage_one();
@@ -1102,7 +1102,12 @@ fn both_compilers_check_published_declaration_only_contracts() {
         assert_eq!(fs::read(author.join("package.lock")).unwrap(), lock);
         let proof = author.join("package.proof");
         let published = fs::read(source.join("package.proof")).unwrap();
-        assert_eq!(published, empty_proof);
+        if package == "encoding/utf8" {
+            assert_eq!(proof_claim_count(&published), 8);
+            assert!(proof_text(&published).contains("claim lemma Utf8.append_covered_byte"));
+        } else {
+            assert_eq!(published, empty_proof);
+        }
         for compiler in compilers {
             succeed(command(compiler, &author, &["check"]));
             assert!(!proof.exists());
@@ -2468,8 +2473,8 @@ fn both_compilers_replay_opaque_storage_lookup() {
     let proof = author.join("package.proof");
     let consumer = fixture.0.join("consumer");
     let store = consumer.join("packages/example");
-    let imported_contract = store.join("collections/owning-map/1.0.0");
-    let imported_provider = store.join("collections/owning-map/linear/1.0.0");
+    let imported_contract = store.join("owning-map/1.0.0");
+    let imported_provider = store.join("linear-owning-map/1.0.0");
     fs::create_dir_all(&imported_contract).unwrap();
     fs::create_dir_all(&imported_provider).unwrap();
     for name in [
@@ -4318,7 +4323,10 @@ fn both_compilers_replay_published_memory_reader() {
         "io/reader/memory",
         "memory_reader.truss",
         None,
-        ("&mutable output[0..count]", "output"),
+        (
+            "        ReadStep { count: count, ended: false, status: ReadProgress, error: 0 }",
+            "        output[0] = 0\n        ReadStep { count: count, ended: false, status: ReadProgress, error: 0 }",
+        ),
     );
 }
 
@@ -7290,8 +7298,8 @@ fn both_compilers_replay_two_distinct_foreign_owners() {
         author.join("package.truss"),
         r#"package "example/foreign-pair-provider" {
     requires ForeignPair from "example/foreign-pair" version "1.0.0"
-    requires TlsBackend from "truss/network/tls-stream/engine/backend" version "1.0.0"
-    bind TlsBackend to provider "truss/network/tls-stream/engine/backend/rustls" version "1.0.0"
+    requires TlsBackend from "truss/network/tls-stream/engine/backend" version "1.1.0"
+    bind TlsBackend to provider "truss/network/tls-stream/engine/backend/rustls" version "1.1.0"
     requires TcpTurn from "truss/network/tcp/turn" version "1.0.0"
     bind TcpTurn to provider "truss/network/tcp/turn/system" version "1.0.0"
 }
@@ -11802,7 +11810,7 @@ fn both_compilers_replay_published_sha256_and_journal_frame() {
             "inline-sha256",
             "crypto/sha256/inline",
             "inline_sha256.truss",
-            49,
+            52,
         ),
         (
             "inline-journal-frame",
@@ -11911,14 +11919,10 @@ fn both_compilers_replay_published_owning_set() {
         (".", "owning-set/linear", "linear_owning_set.truss"),
         (
             "packages/truss/collections/owning-set/1.0.0",
-            "collections/owning-set",
+            "owning-set",
             "owning_set.truss",
         ),
-        (
-            "packages/truss/collections/vec/1.0.0",
-            "collections/vec",
-            "vec.truss",
-        ),
+        ("packages/truss/collections/vec/1.0.0", "vec", "vec.truss"),
         (
             "packages/truss/collections/vec/inline/1.0.0",
             "vec/inline",
@@ -16166,6 +16170,18 @@ fn both_compilers_replay_packed_history_through_call_frames() {
     let source = r#"implementation InlineFoldAgreement of FoldAgreement {
     function ready() -> UInt8 { 7 }
 
+    private function packed_agreement(left: &Slice<UInt8>, right: &mutable Slice<UInt8>,
+        seed: &Slice<UInt32>, alternate: &Slice<UInt32>, input: &Slice<UInt8>, count: UInt64) -> ()
+        effects { read(left), read(right), write(right), read(seed), read(alternate), read(input) }
+        requires left.len == 8 and right.len == 8 and seed.len == 2 and alternate.len == 2 and count <= input.len
+        requires block_history(step, left, seed, input, count, 1, packed_bytes(0))
+        requires block_history(step, right, seed, input, count, 1, packed_bytes(0))
+        ensures same_bytes(left, 0, right, 0, 8)
+        terminates
+    {
+        proof { assert same_bytes(left, 0, right, 0, 8) }
+    }
+
     private function equal_transcript(workspace: &mutable Slice<UInt8>, scratch: &mutable Slice<UInt8>, count: UInt64, extent: UInt64) -> ()
         effects { read(workspace), write(workspace), write(scratch) }
         requires workspace.len == 24 and scratch.len == 1 and extent <= 8 and count <= extent and count > 0
@@ -16274,6 +16290,24 @@ fn both_compilers_replay_packed_history_through_call_frames() {
             assert_rejected(
                 &command(compiler, &author, &["proof", "update"]),
                 &["package.proof", "write_first"],
+            );
+            assert_eq!(fs::read(&proof).unwrap(), bytes);
+        }
+        for (before, after) in [
+            (
+                "block_history(step, right, seed, input, count, 1, packed_bytes(0))",
+                "block_history(step, right, alternate, input, count, 1, packed_bytes(0))",
+            ),
+            (
+                "proof { assert same_bytes(left, 0, right, 0, 8) }",
+                "right[0] = 12\n        proof { assert same_bytes(left, 0, right, 0, 8) }",
+            ),
+        ] {
+            assert_eq!(source.matches(before).count(), 1);
+            fs::write(&provider, source.replacen(before, after, 1)).unwrap();
+            assert_rejected(
+                &command(compiler, &author, &["proof", "update"]),
+                &["package.proof", "packed_agreement"],
             );
             assert_eq!(fs::read(&proof).unwrap(), bytes);
         }
@@ -18031,12 +18065,12 @@ fn both_compilers_replay_full_scalar_map_releases() {
     };
     let shared = [
         (
-            "collections/scalar-map",
+            "scalar-map",
             "truss/collections/scalar-map",
             "scalar_map.truss",
         ),
         (
-            "collections/scalar-keys",
+            "scalar-keys",
             "truss/collections/scalar-keys",
             "scalar_keys.truss",
         ),
@@ -18050,7 +18084,7 @@ fn both_compilers_replay_full_scalar_map_releases() {
             "truss/collections/scalar-keys/ordered",
             "ordered_scalar_keys.truss",
         ),
-        ("collections/vec", "truss/collections/vec", "vec.truss"),
+        ("vec", "truss/collections/vec", "vec.truss"),
         (
             "vec/inline",
             "truss/collections/vec/inline",

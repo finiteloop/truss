@@ -87,6 +87,15 @@ implementation ProtectedPostgres of Sql {
     model predicate row_ready(connection: &Connection) {
         connection.session.len > 1 and connection.session[1].phase == 2
     }
+    model predicate can_step(connection: &Connection) {
+        connection.session.len >= 2
+            and connection.session[1].phase >= 1 and connection.session[1].phase <= 2
+    }
+
+    model predicate same_progress(next: &Connection, before: &Connection) {
+        same_elements(next.session, before.session)
+    }
+
     model predicate complete(connection: &Connection) {
         connection.session.len > 1 and connection.session[1].phase == 3
     }
@@ -98,7 +107,7 @@ implementation ProtectedPostgres of Sql {
     }
     model predicate transaction_active(connection: &Connection) {
         connection.session.len > 1 and
-            (connection.session[1].transaction == 1 or connection.session[1].transaction == 3)
+        (connection.session[1].transaction == 1 or connection.session[1].transaction == 3)
     }
     model predicate transaction_unknown(connection: &Connection) {
         connection.session.len > 1 and connection.session[1].transaction == 2
@@ -1480,7 +1489,6 @@ implementation ProtectedPostgres of Sql {
         proof { assert state[1].phase == IDLE and state[1].transaction == AUTO }
         SqlApplied(Connection { session: state, channel: owner.channel })
     }
-
 
     private function session_cancel_key(state: &Slice<Session>) -> Option<UInt64>
         effects { read(state) } terminates

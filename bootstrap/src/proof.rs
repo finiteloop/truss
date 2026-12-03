@@ -255,6 +255,7 @@ pub enum Predicate {
         local: usize,
         offset: usize,
     },
+    BooleanTerm(Box<Term>),
     Unchanged(usize),
     StableFile(usize),
     CaptureBytes {
@@ -456,6 +457,7 @@ impl Predicate {
             Self::Compare(_, left, right) => {
                 left.contains_record_index() || right.contains_record_index()
             }
+            Self::BooleanTerm(term) => term.contains_record_index(),
             Self::CaptureExtent { length, .. } => length.contains_record_index(),
             Self::CaptureArgument { length, .. } | Self::CaptureResult { length, .. } => {
                 length.as_ref().is_some_and(Term::contains_record_index)
@@ -567,6 +569,7 @@ impl Predicate {
             | Self::BytePatternAbsent(_)
             | Self::ResultMatch { .. } => true,
             Self::Compare(_, left, right) => left.contains_index() || right.contains_index(),
+            Self::BooleanTerm(term) => term.contains_index(),
             Self::Old(predicate) => predicate.needs_path_evaluation(),
             Self::And(left, right) | Self::Or(left, right) | Self::EqualBool(left, right, _) => {
                 left.needs_path_evaluation() || right.needs_path_evaluation()
@@ -1234,7 +1237,7 @@ impl Sequence {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Prop {
     Truth(bool),
     Unknown,
@@ -1926,33 +1929,9 @@ impl Checker<'_> {
                 let index = self.bound_sequence_index(state, &view, index, old)?;
                 self.read_projected_storage_point(state, &view, index, element.ty(), old)
             }
-            Term::RecordIndex {
-                local,
-                storage_offset,
-                index,
-                record,
-                offset,
-                ty,
-            } => {
-                let (view, index) = if let Some(offset) = storage_offset {
-                    let place = ProofStorage {
-                        local: *local,
-                        offset: Some(*offset),
-                        old,
-                    };
-                    let Ty::Aggregate { id, words } = *record else {
-                        return Err("invalid proof storage element".into());
-                    };
-                    let element = Element::Record { id, words };
-                    let view = state.storage_owner(place, element)?.initialized;
-                    let index = self.bound_sequence_index(state, &view, index, old)?;
-                    (view, index)
-                } else {
-                    self.bounded_index(state, *local, index, old, old)?
-                };
-                let words = self.read_record_sequence(state, &view, index, *record, old)?;
-                let word = words.get(*offset).ok_or("proof field exceeds its record")?;
-                state.integer_word(word.clone(), *ty)
+            Term::RecordIndex { ty, .. } => {
+                let word = self.proof_indexed_field(state, term, old)?;
+                state.integer_word(word, *ty)
             }
             Term::LexRank { view, index } => self.lex_rank_at(state, *view, index, old),
             Term::EntryIndex {
@@ -1989,6 +1968,78 @@ impl Checker<'_> {
                 self.proof_term(state, right, old)?,
             )?
             .ok_or_else(|| "proof multiplication requires a constant factor".into()),
+        }
+    }
+
+    fn proof_indexed_field(&mut self, state: &mut State, term: &Term, old: bool) -> Check<Word> {
+        let (local, storage, index, record, lane, entry_view) = match term {
+            Term::RecordIndex {
+                local,
+                storage_offset,
+                index,
+                record,
+                offset,
+                ..
+            } => {
+                let Ty::Aggregate { id, words } = *record else {
+                    return Err("invalid proof record element".into());
+                };
+                (
+                    local,
+                    storage_offset.map(|field| (field, Element::Record { id, words })),
+                    index,
+                    record,
+                    offset,
+                    old,
+                )
+            }
+            Term::EntryIndex {
+                local,
+                storage,
+                index,
+                projection: PrefixProjection::Record { record, offset, .. },
+            } => (local, *storage, index, record, offset, true),
+            _ => return Err("expected a proof record index".into()),
+        };
+        let (view, index) = if let Some((field, element)) = storage {
+            let place = ProofStorage {
+                local: *local,
+                offset: Some(field),
+                old: entry_view,
+            };
+            let view = state.storage_owner(place, element)?.initialized;
+            let index = self.bound_sequence_index(state, &view, index, old)?;
+            (view, index)
+        } else {
+            self.bounded_index(state, *local, index, entry_view, old)?
+        };
+        let words = self.read_record_sequence(state, &view, index, *record, entry_view)?;
+        words
+            .get(*lane)
+            .cloned()
+            .ok_or_else(|| "proof field exceeds its record".into())
+    }
+
+    fn proof_boolean_term(&mut self, state: &mut State, term: &Term, old: bool) -> Check<Prop> {
+        match term {
+            Term::Constant(0) => Ok(Prop::Truth(false)),
+            Term::Constant(1) => Ok(Prop::Truth(true)),
+            Term::Local(local) => state.local_at(*local, old)?.boolean(),
+            Term::Field {
+                local,
+                offset,
+                ty: Ty::Bool,
+            } => state.boolean_word(state.field_word(*local, *offset, old)?),
+            Term::RecordIndex { ty: Ty::Bool, .. }
+            | Term::EntryIndex {
+                projection: PrefixProjection::Record { ty: Ty::Bool, .. },
+                ..
+            } => {
+                let word = self.proof_indexed_field(state, term, old)?;
+                state.boolean_word(word)
+            }
+            Term::Old(term) => self.proof_boolean_term(state, term, true),
+            _ => Err("expected a typed boolean proof operand".into()),
         }
     }
 
@@ -2046,6 +2097,7 @@ impl Checker<'_> {
             Predicate::BooleanField { local, offset } => {
                 state.boolean_word(state.field_word(*local, *offset, old)?)?
             }
+            Predicate::BooleanTerm(term) => self.proof_boolean_term(state, term, old)?,
             Predicate::Unchanged(id) => {
                 let frame = state
                     .frames
@@ -2359,6 +2411,10 @@ impl Checker<'_> {
             Predicate::Compare(op, left, right) => {
                 let comparison = self.comparison_at(&mut state, *op, left, right, old)?;
                 self.assume(state, &comparison, truth)
+            }
+            Predicate::BooleanTerm(term) => {
+                let boolean = self.proof_boolean_term(&mut state, term, old)?;
+                self.assume(state, &boolean, truth)
             }
             Predicate::Old(predicate) => self.assume_predicate(state, predicate, truth, true),
             Predicate::And(left, right) | Predicate::Or(left, right) => {

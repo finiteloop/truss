@@ -240,8 +240,8 @@ contract Utf8 {
             and 128 <= output[1] and output[1] <= 191
             and 128 <= output[2] and output[2] <= 191
             and to_natural(scalar) == (to_natural(output[0]) - 224) * 4096
-                + (to_natural(output[1]) - 128) * 64
-                + to_natural(output[2]) - 128
+            + (to_natural(output[1]) - 128) * 64
+            + to_natural(output[2]) - 128
             and same_bytes(output, 3, old(output), 3, output.len - 3)
         terminates
 
@@ -270,9 +270,9 @@ contract Utf8 {
             and 128 <= output[2] and output[2] <= 191
             and 128 <= output[3] and output[3] <= 191
             and to_natural(scalar) == (to_natural(output[0]) - 240) * 262144
-                + (to_natural(output[1]) - 128) * 4096
-                + (to_natural(output[2]) - 128) * 64
-                + to_natural(output[3]) - 128
+            + (to_natural(output[1]) - 128) * 4096
+            + (to_natural(output[2]) - 128) * 64
+            + to_natural(output[3]) - 128
             and same_bytes(output, 4, old(output), 4, output.len - 4)
         terminates
 
@@ -302,18 +302,46 @@ contract Utf8 {
                 }
             }
         } else { result.valid == false })
-            and (if result.valid {
-                offset < result.next and result.next <= input.len
-                    and to_natural(result.next) <= to_natural(offset) + 4
-                    and result.scalar <= 1114111 and (result.scalar < 55296 or result.scalar > 57343)
-            } else { result.next == offset and result.scalar == 0 })
-            and (if offset < input.len and input[offset] >= 128 { forall(index, result.next - offset, input[offset + index] >= 128) } else { true })
-            and (if offset < input.len { offset <= result.next and result.next <= input.len } else { true })
+        and (if result.valid {
+            offset < result.next and result.next <= input.len
+                and to_natural(result.next) <= to_natural(offset) + 4
+                and result.scalar <= 1114111 and (result.scalar < 55296 or result.scalar > 57343)
+        } else { result.next == offset and result.scalar == 0 })
+        and (if offset < input.len and input[offset] >= 128 { forall(index, result.next - offset, input[offset + index] >= 128) } else { true })
+        and (if offset < input.len { offset <= result.next and result.next <= input.len } else { true })
         terminates
 
     // Report the prefix before the first malformed or truncated sequence.
+    // Successful reads cover one to four bytes each. A rejection takes one
+    // additional read at the end of the reported prefix.
     function validate(input: &Slice<UInt8>) -> Utf8Validation effects { read(input) }
-        ensures if result.valid { result.prefix == input.len } else { result.prefix < input.len }
+        ensures (if result.valid { calls(next_scalar) <= to_natural(result.prefix) }
+            else { calls(next_scalar) <= to_natural(result.prefix) + 1 })
+        and (if result.valid { to_natural(result.prefix) <= 4 * calls(next_scalar) }
+            else { to_natural(result.prefix) + 4 <= 4 * calls(next_scalar) })
+        and (if result.valid { result.prefix == input.len } else {
+            result.prefix < input.len and input[result.prefix] >= 128
+                and (if 194 <= input[result.prefix] and input[result.prefix] <= 223
+                        and to_natural(result.prefix) + 2 <= input.len {
+                    input[result.prefix + 1] < 128 or input[result.prefix + 1] > 191
+                } else { true })
+                and (if 224 <= input[result.prefix] and input[result.prefix] <= 239
+                        and to_natural(result.prefix) + 3 <= input.len {
+                    input[result.prefix + 1] < 128 or input[result.prefix + 1] > 191
+                        or input[result.prefix + 2] < 128 or input[result.prefix + 2] > 191
+                        or (input[result.prefix] == 224 and input[result.prefix + 1] < 160)
+                        or (input[result.prefix] == 237 and input[result.prefix + 1] > 159)
+                } else { true })
+                and (if 240 <= input[result.prefix] and input[result.prefix] <= 244
+                        and to_natural(result.prefix) + 4 <= input.len {
+                    input[result.prefix + 1] < 128 or input[result.prefix + 1] > 191
+                        or input[result.prefix + 2] < 128 or input[result.prefix + 2] > 191
+                        or input[result.prefix + 3] < 128 or input[result.prefix + 3] > 191
+                        or (input[result.prefix] == 240 and input[result.prefix + 1] < 144)
+                        or (input[result.prefix] == 244 and input[result.prefix + 1] > 143)
+                } else { true })
+        })
+        and forall(index, result.prefix, covered_utf8(snapshot(input), index))
         terminates
 
     // Encode one Unicode scalar. Return the bytes written or zero on failure.

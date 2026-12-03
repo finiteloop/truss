@@ -1,7 +1,7 @@
 function matches(input: &Slice<UInt8>, expected: UInt64) -> Bool
     imports N = Numbers effects { read(input) }
 {
-    match N.parse_hex(input) {
+    match N.parse_hex_exact(input) {
         NumberParsed(value) => {
             proof { assert radix_fold(input, 0, input.len, 0, 16, ascii_hex, value) }
             value == expected

@@ -1,0 +1,11 @@
+function main() -> UInt8 imports Hash = Sha256 {
+    let mutable forward: [UInt8; 32] = [0; 32]
+    let mutable reversed: [UInt8; 32] = [0; 32]
+    let wrote_forward = Hash.digest_pair(&"first", &"second", &mutable forward)
+    let wrote_reversed = Hash.digest_pair(&"second", &"first", &mutable reversed)
+    proof {
+        assert wrote_forward and wrote_reversed
+        assert same_bytes(forward, 0, reversed, 0, 32)
+    }
+    0
+}

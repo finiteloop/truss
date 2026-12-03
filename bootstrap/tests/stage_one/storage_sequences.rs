@@ -2417,8 +2417,8 @@ fn both_compilers_export_ranked_heap_frontiers() {
             1,
         );
         let wrong_orientation = source.replacen(
-            &format!("and (if result.hole < right {{\n            result.hole == 2 * to_natural(result.predecessor) + {sibling}"),
-            &format!("and (if result.hole < right {{\n            result.hole == 2 * to_natural(result.predecessor) + {child}"),
+            &format!("result.hole == 2 * to_natural(result.predecessor) + {sibling}"),
+            &format!("result.hole == 2 * to_natural(result.predecessor) + {child}"),
             1,
         );
         let image = package.join("build/aarch64-apple-darwin/ranked-heap-sift");
@@ -2521,6 +2521,9 @@ fn both_compilers_check_byte_map_ordered_compaction() {
 
     let fixture = Fixture::new();
     let stage_one = fixture.stage_one();
+    let author = fresh_provider(&fixture, "collections/byte-map/linear");
+    let authored = author.join("linear_byte_map.truss");
+    let source = fs::read_to_string(&authored).unwrap();
     for (stage, compiler) in [Path::new(env!("CARGO_BIN_EXE_truss")), stage_one.as_path()]
         .into_iter()
         .enumerate()
@@ -2548,7 +2551,16 @@ fn both_compilers_check_byte_map_ordered_compaction() {
 
         let provider =
             package.join("packages/truss/collections/byte-map/linear/1.0.0/linear_byte_map.truss");
-        let source = fs::read_to_string(&provider).unwrap();
+        let check_source = || {
+            bounded_output(
+                Command::new(compiler)
+                    .env("PATH", "/nonexistent")
+                    .current_dir(&author)
+                    .args(["check", "--diagnostic-format=json"]),
+            )
+        };
+        fs::write(&authored, &source).unwrap();
+        succeed(check_source());
         let row = "offset: at, length: row.length, hash: row.hash, value: row.value";
         let copied = "copy_window(&mutable packed_bytes, at, arena, row.offset, row.length)";
         for (before, after) in [
@@ -2558,15 +2570,21 @@ fn both_compilers_check_byte_map_ordered_compaction() {
             (row, row.replace("offset: at", "offset: 0")),
         ] {
             assert_eq!(source.matches(before).count(), 1);
-            fs::write(&provider, source.replacen(before, &after, 1)).unwrap();
+            let changed = source.replacen(before, &after, 1);
+            fs::write(&provider, &changed).unwrap();
             succeed(provider_cli(&package, "lock", &[]));
             assert!(!run(&["check", "--replay-only"]).status.success());
-            assert_rejected(
-                &run(&["check", "--diagnostic-format=json"]),
-                &["proof.loop-invariant-back"],
-            );
+            fs::write(&authored, changed).unwrap();
+            let rejected = check_source();
+            if stage == 0 {
+                assert_rejected(&rejected, &["\"code\":\"proof.loop-invariant-back\""]);
+            } else {
+                assert_rejected(&rejected, &["\"code\":\"source.209\""]);
+                let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+                assert!(diagnostic.contains("\"goal\":\"pack\""), "{diagnostic}");
+            }
         }
-        fs::write(&provider, source).unwrap();
+        fs::write(&provider, &source).unwrap();
         succeed(provider_cli(&package, "lock", &[]));
         let selected = "same_bytes(new_arena, new_rows[rank].offset, old(arena), old(rows[rank].offset), old(rows[rank].length)), selected";
         assert_eq!(SOURCE.matches(selected).count(), 1);

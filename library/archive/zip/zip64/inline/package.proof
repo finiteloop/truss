@@ -1,28 +1,32 @@
 truss-proof-v1
 
 claim operation InlineZip64.decode {
-  subject 66f8de5a01c04aa17590d7733b7ad5f0cd9ebf641ae71c6353b51620a335e3cc
+  subject e22c829441174ca6bd499455511036a1b93d0e255b033d952447950adca275a1
   root 186ae2c7f2b7f288edda9c6704b8eb0ed9733fa2763003c5fad3b3d7389e41d8
 }
 
+claim operation InlineZip64.local_record_start {
+  subject abee359fc1cce28c91abd441b512bf10aff65a5e371e2b6eb1ee3f5841f9d188
+}
+
 claim operation InlineZip64.next {
-  subject 27b049c9893eeeb3f661cecbe0140b6823a97ef435f060494bc9ec9ea3b867b1
+  subject dedb910b1f54b25f85ddd8b4af8349f133c162c21d3a8452e8aa444886031371
 }
 
 claim operation InlineZip64.open {
-  subject 29b566aec07617fbb2ab6411113a3f572180a1f55821ede22131c600df248332
+  subject 2549295ed42f6445c764747400ffe8b11e4ebbf0790bcbe04c3a2f45873e1063
 }
 
 claim support InlineZip64.agrees_sizes {
-  subject 629c1174245b7a27a8bfc13e5dd8ebe888ab37ad3cd596fcae55e1c067fe83cc
+  subject 96f2607541bab00eed56a67c09cb37fc5c0ebf602937168f4d9b44c6f8507cb1
 }
 
 claim support InlineZip64.central_data {
-  subject 63c473053c4f16705290e775b0e167fdca326ec145a01b722087a6e2da65e8d5
+  subject b05d48824f4c28a1311720749a2b51408c3e8702c666715276df87dfa1a42005
 }
 
 claim support InlineZip64.central_extent {
-  subject a4ea267ad6ece0f285a5d00fcc40c674301c4a8f46b75357d386478a029f3a30
+  subject e71797168c498ba9ac3781fd3147c96f128a5568d1e24ea9a1e2cd20d3fc8b45
   root 40aaeacd1abffdb981362c8d84eaafdd11ec4242709b927d94391d9f6db5f4be
   root d07fb49e3a62c94323249c55f087cd788f7c856b2c7b7cc581fc7f953c08f579
   root 62f9733752760da42a8e55392fdf5952339dfcb9edc942a71fc91bb5ad30949a
@@ -31,40 +35,40 @@ claim support InlineZip64.central_extent {
 }
 
 claim support InlineZip64.classic_directory {
-  subject 632a60a89c85669d02859618b78b7c387109e733813e368027b8e28968585514
+  subject ce3a298e8ed7ba342f2b90a7d43a4275b47c6c651a668d219513741612271031
 }
 
 claim support InlineZip64.classic_fields {
-  subject 2b2df7b81dd899bf1bffa7164191b6ed0e8db4bada78d5583a39a713161e42f6
+  subject 44e52781b70c9a06f360ac41c30cd0ba40f724a7b942cd03247db5f9e61f3c74
 }
 
 claim support InlineZip64.compatible_directory {
-  subject 1ea32f7a5a0fb8451e6a172eca791d692970b9cd1e77353b68aa15891fa63f25
+  subject c4a7b6ada92283f7b97344728f01254b1f346e604f0a6d8ade1feb78a1bb7114
 }
 
 claim support InlineZip64.directory {
-  subject 067b325227a6a6121f0e24991ac561b462e572e0380d73472974f74aa69fe47d
+  subject 15ed39e2ecaef1e27b1c543d47ad06a0ce954b3b924f4f638df2d1cb6a120ce1
   root 07a8eb00680fc2a4ec86d35c6a3f0e90b92a1394e9cb77c3c37b3969d44fb7be
 }
 
 claim support InlineZip64.end_directory {
-  subject 4f3a02d36a67bf6cc66d770e493c1e692ba03b16fb01fa3e8bbfb86b4ac57f8b
+  subject 227ed022526238852f5708db3e31702c9b0dc4c5ba37b7ff43ef9c40adbc3508
 }
 
 claim support InlineZip64.extended_central {
-  subject a0edf98d8223f6a3dba7d8352cf1903f32598c44c1cc1fa4c4f584ba3fdbc518
+  subject bfb16c2032bc1ad597013c930f6078c4fec7553a22b3ad7837c9502161ca5e74
 }
 
 claim support InlineZip64.extended_directory {
-  subject a60bc0c0d3324525b01b024950af6270be7d996cf1891e1bf8ec54835e143027
+  subject 4281601a4b81419f77cfdddb9eedf7779e82379fab7604e66fc19e0d38a07caf
 }
 
 claim support InlineZip64.extended_fields {
-  subject 1243862b10657f9230bc003bf72559ce987ee919291f97c242aeb0720d3a8310
+  subject c7599d43daaba845590de0596186a0a428913e8639aca5f33a72a98d4723756c
 }
 
 claim support InlineZip64.find_zip64 {
-  subject 5293c99cdc2b4bb8b29453e50d1b5b6ccccd7501b5bd99879248923131405506
+  subject 25546e885390c927e71d9704a56526e9ede0920551a44f5aa27978135cb1de4d
   root 1805d5a92eef82b2242e3f9471d77220f582e3708afed5cd1bc264df5634fcc0
   root 2164e5c54785621b4b4ae6a15f0aa9f933c2ae5667d8c5cb8d2e27b39735fad4
   root cbda83d56a9877bf6e5309cfb43f51c783f195afbf6020fd1ba14462cf468079
@@ -72,7 +76,7 @@ claim support InlineZip64.find_zip64 {
 }
 
 claim support InlineZip64.local_data {
-  subject f40eeaad605743f35b9c6d19731c6f87b838d886bce24d9311f7c2180d476544
+  subject e1af0548e0ec3744ad1d7d71571e0efc65976176d14210234092cac45af5f989
   root a392ba46b40aff90023d395fdecfd812c4ac5a2a5bdd4ea40d451e1bc99af77e
   root 5612203432495c16073edac69196451d7d41042065c49309c652e9f133caded4
   root 2ab50ee66c045cf4feb0b82069a3b7cdbe74b4f9102903aa0cd0f0ea036f373f
@@ -83,19 +87,19 @@ claim support InlineZip64.local_data {
 }
 
 claim support InlineZip64.mirror {
-  subject 86e847dbd6691c61e09572a3d570b1e7f7638297e28d3643fdf1d7594346cda8
+  subject 38a465f7626c87c47a3f5b6bac47b577242b059ae6622f9ee519d016c15a0899
 }
 
 claim support InlineZip64.raw_central {
-  subject e5ad44e657303b08819ab5a7c1315d0afcd80ee9ef9a87359ee7d75a32c2f8ed
+  subject 104e4bcdf045fade09cfbf74fc9e1a7439eb7ed7e392d2549aa1be5b66820938
 }
 
 claim support InlineZip64.supported {
-  subject 514087a96b89003e5554638039d2d443bee35d1a2c42cd3504c5e00e8ef605f5
+  subject d8aaa722fcb5b5add50c144f98b831e721214081cb5080681500fd7379232d2c
 }
 
 claim support InlineZip64.wide_fields {
-  subject b32047abc58def8c5a4da60b863246249cabb71ed74c459bfad311b11a301119
+  subject 6034301901a055eb1522a587c6d8ed7042b8dc529c0197bb50c8f3f5c7dc314e
 }
 
 witness affine a392ba46b40aff90023d395fdecfd812c4ac5a2a5bdd4ea40d451e1bc99af77e for 0af6d9bf4bc754e80e9ac1293c5b425d3fce2258a35ba99c2090300921e8ef63 {

@@ -1,5 +1,7 @@
 enum Crc32Polynomial { Crc32Ieee, Crc32Castagnoli }
 
+record Crc32Partition { continuous: UInt32, segmented: UInt32 }
+
 contract Crc32 {
     // The checksum of an empty prefix is zero. Continue with the previously
     // returned checksum when the next chunk arrives.
@@ -20,4 +22,12 @@ contract Crc32 {
         ensures if input.len == 0 { result == previous } else { true }
         terminates
         deterministic_bytes
+
+    // Compare the same bytes as one offer and as an ordered partition. An
+    // out-of-order or out-of-range cut is ignored. The final suffix is always offered.
+    function compare_partition(previous: UInt32, input: &Slice<UInt8>, cuts: &Slice<UnsignedWord>, polynomial: Crc32Polynomial)
+        -> Crc32Partition effects { read(input), read(cuts) }
+        ensures result.continuous == result.segmented
+            and (if input.len == 0 { result.continuous == previous } else { true })
+        terminates
 }

@@ -42,13 +42,14 @@ implementation InlineMap of Map {
         }
     }
 
-    function find<Key: Equatable, Value>(entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
+    function find < Key: Equatable, Value > (entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
         -> Option<UnsignedWord>
     {
         if used > entries.len { return None }
         let mutable index: UnsignedWord = 0
         while index < used
             invariant index <= used
+            invariant forall(prior, index, entries[prior].key != key)
             decreases used - index
         {
             if entries[index].key == key { return Some(index) }
@@ -57,7 +58,7 @@ implementation InlineMap of Map {
         None
     }
 
-    function lookup<Key: Equatable, Value>(entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
+    function lookup < Key: Equatable, Value > (entries: &Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key)
         -> Option<Value>
     {
         match find<Key, Value>(entries, used, key) {
@@ -66,7 +67,7 @@ implementation InlineMap of Map {
         }
     }
 
-    function insert<Key: Equatable, Value>(
+    function insert < Key: Equatable, Value > (
         entries: &mutable Slice<MapEntry<Key, Value>>, used: UnsignedWord, key: Key, value: Value,
     ) -> MapInsertion {
         let failure = MapInsertion { stored: false, replaced: false, length: used, index: 0 }

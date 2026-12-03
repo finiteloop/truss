@@ -116,7 +116,8 @@ implementation InlineSha256 of Sha256 {
     private function digest_admitted_pair(first: &Slice<UInt8>, second: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Bool
         effects { read(first), read(second), write(output) }
         requires to_natural(first.len) + second.len <= MAX_MESSAGE_BYTES and output.len >= DIGEST_BYTES
-        ensures result and same_bytes(output, DIGEST_BYTES, old(output), DIGEST_BYTES, output.len - DIGEST_BYTES)
+        ensures result and digest_pair_prefix(output, first, second)
+            and same_bytes(output, DIGEST_BYTES, old(output), DIGEST_BYTES, output.len - DIGEST_BYTES)
         terminates
     {
         let mutable workspace: [UInt8; WORKSPACE_BYTES] = [0; WORKSPACE_BYTES]

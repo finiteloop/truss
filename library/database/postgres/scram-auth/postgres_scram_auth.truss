@@ -45,8 +45,10 @@ contract PostgresScramAuth {
     function verify_server(expected: &Slice<UInt8>, verifier: &Slice<UInt8>) -> ScramVerification
         effects { read(expected), read(verifier) }
         ensures match result {
-            ScramVerified => expected.len == SCRAM_AUTH_KEY_BYTES and verifier.len == SCRAM_AUTH_PROOF_BYTES,
-            ScramSignatureMismatch => expected.len == SCRAM_AUTH_KEY_BYTES and verifier.len == SCRAM_AUTH_PROOF_BYTES,
+            ScramVerified => expected.len == SCRAM_AUTH_KEY_BYTES and verifier.len == SCRAM_AUTH_PROOF_BYTES
+                and verifier[SCRAM_AUTH_PROOF_BYTES - 2] != '=' and verifier[SCRAM_AUTH_PROOF_BYTES - 1] == '=',
+            ScramSignatureMismatch => expected.len == SCRAM_AUTH_KEY_BYTES and verifier.len == SCRAM_AUTH_PROOF_BYTES
+                and verifier[SCRAM_AUTH_PROOF_BYTES - 2] != '=' and verifier[SCRAM_AUTH_PROOF_BYTES - 1] == '=',
             InvalidScramVerifier => true,
         }
         terminates

@@ -2,7 +2,7 @@
 
 const PROOF_COMPUTED_BYTES: UnsignedWord = 120
 const PROOF_RANGE_COMPUTED: UnsignedWord = 7
-const PROOF_COMPUTED_CONTEXT_WORDS: UnsignedWord = 4
+const PROOF_COMPUTED_CONTEXT_WORDS: UnsignedWord = 7
 const PROOF_COMPUTED_CONTEXT_LIMIT: UnsignedWord = 48
 
 function computed_definition_matches(
@@ -66,10 +66,16 @@ function parse_proof_computed_bytes(
     if out_window == 0 or dest.last.source != 0 or accept(tokens, state, ',') == false { return proof_invalid(state) }
     let source = parse_proof_byte_parts(input, tokens, state)
     let in_window = add_proof_history_window(state, &source.first)
-    if in_window == 0 or source.last.source != 0 { return proof_invalid(state) }
+    if in_window == 0 { return proof_invalid(state) }
     let extended = accept(tokens, state, ',')
     let summary = if extended { parse_computed_proof_source(input, tokens, owner, state) } else { 0 }
     if extended and summary == 0 or accept(tokens, state, ')') == false { return proof_invalid(state) }
+    let tail = if source.last.source != 0 {
+        if summary == 0 { return proof_invalid(state) }
+        let window = add_proof_history_window(state, &source.last)
+        if window == 0 { return proof_invalid(state) }
+        window
+    } else { 0 }
     state[PARSER_HAS_COMPUTED_MODEL] = 1
     let mutable peer: UnsignedWord = 1
     while peer <= state[SCOPE_BINDING_COUNT] {
@@ -88,7 +94,7 @@ function parse_proof_computed_bytes(
             state[info + PROOF_COMPUTED_FAMILY] = definition
         }
     }
-    let windows = add_proof_node(state, 0, out_window, in_window, summary)
+    let windows = add_proof_node(state, tail, out_window, in_window, summary)
     let node = add_proof_node(state, PROOF_COMPUTED_BYTES, reference, windows, binding)
     if node == 0 or windows == 0 { return proof_invalid(state) }
     if state[PARSER_PROOF_MODEL_VALIDATING] == 0 {
@@ -268,7 +274,7 @@ function proof_computed_extent_requirement(node: UnsignedWord, parser: &Slice<Un
 }
 
 function proof_matches_computed_summary(reference: UnsignedWord, summary: UnsignedWord, output: HistorySpan,
-    input: HistorySpan, parser: &Slice<UnsignedWord>, flow: &Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>) -> Bool
+    input: DigestMessage, parser: &Slice<UnsignedWord>, flow: &Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>) -> Bool
     effects { read(parser), read(flow), read(engine), write(engine) } {
     let id = parser[summary]
     let guarantee = parser[summary + 3]
@@ -284,7 +290,7 @@ function proof_matches_computed_summary(reference: UnsignedWord, summary: Unsign
 }
 
 function proof_computed_add(
-    reference: UnsignedWord, output: &HistorySpan, input: &HistorySpan, guard: UnsignedWord,
+    reference: UnsignedWord, output: &HistorySpan, input: &DigestMessage, guard: UnsignedWord,
     flow: &mutable Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>,
 ) -> Bool effects { read(output), read(input), read(flow), write(flow), read(engine), write(engine) } {
     let used = engine[PROOF_COMPUTED_CONTEXTS]
@@ -292,22 +298,34 @@ function proof_computed_add(
     let mutable found = false
     while i < used and found == false {
         let row = PROOF_COMPUTED_CONTEXTS + 1 + PROOF_COMPUTED_CONTEXT_WORDS * i
-        found = engine[row] == reference and engine[row + 1] == input.start.root and engine[row + 2] == input.start.index
-            and engine[row + 3] == input.length
+        found = engine[row] == reference and engine[row + 1] == input.bytes.first.root
+            and engine[row + 2] == input.bytes.first.index and engine[row + 3] == input.length
+            and engine[row + 4] == input.bytes.split and engine[row + 5] == input.bytes.tail.root
+            and engine[row + 6] == input.bytes.tail.index
         if found == false { i = i + 1 }
     }
     if i >= PROOF_COMPUTED_CONTEXT_LIMIT { proof_budget_exhausted(engine); return false }
     let row = PROOF_COMPUTED_CONTEXTS + 1 + PROOF_COMPUTED_CONTEXT_WORDS * i
     if i == used {
         engine[row] = reference
-        engine[row + 1] = input.start.root
-        engine[row + 2] = input.start.index
+        engine[row + 1] = input.bytes.first.root
+        engine[row + 2] = input.bytes.first.index
         engine[row + 3] = input.length
+        engine[row + 4] = input.bytes.split
+        engine[row + 5] = input.bytes.tail.root
+        engine[row + 6] = input.bytes.tail.index
         engine[PROOF_COMPUTED_CONTEXTS] = used + 1
     }
     let fact = ProofByteRange { destination: output.start.root, start: output.start.index, source: row,
         offset: 0, length: output.length, kind: PROOF_RANGE_COMPUTED, guard: guard }
     proof_bytes_add(&fact, flow, engine)
+}
+
+function proof_computed_message(row: UnsignedWord, engine: &Slice<UnsignedWord>) -> DigestMessage
+    effects { read(engine) } {
+    let first = SequenceAddress { root: engine[row + 1], index: engine[row + 2] }
+    let tail = SequenceAddress { root: engine[row + 5], index: engine[row + 6] }
+    DigestMessage { bytes: HistoryMessage { first: first, split: engine[row + 4], tail: tail }, length: engine[row + 3] }
 }
 
 function proof_record_computed_bytes(
@@ -326,7 +344,8 @@ function proof_record_computed_bytes(
     let attempted = ProofByteRange { destination: before.root, start: before.index, source: 8,
         offset: zero, length: output.length, kind: 30, guard: 0 }
     if proof_literal_byte_prefix(&attempted, &flow, engine) == false { return true }
-    proof_computed_add(wire, &output, &input, 0, flow, engine)
+    let message = proof_single_digest_message(&input)
+    proof_computed_add(wire, &output, &message, 0, flow, engine)
 }
 
 function proof_computed_bytes_formula(
@@ -335,8 +354,16 @@ function proof_computed_bytes_formula(
 ) -> Bool effects { host_io, read(parser), read(flow), write(flow), read(engine), write(engine) } {
     let windows = proof_node_row(parser, parser[row + 2])
     let output = proof_history_window(proof_node_row(parser, parser[windows + 1]), parser, flow, engine, guard)
-    let input = proof_history_window(proof_node_row(parser, parser[windows + 2]), parser, flow, engine, guard)
-    if output.length == 0 or input.length == 0 { return false }
+    let first = proof_history_window(proof_node_row(parser, parser[windows + 2]), parser, flow, engine, guard)
+    if output.length == 0 or first.length == 0 { return false }
+    let tail_node = parser[windows]
+    let input = if tail_node == 0 { proof_single_digest_message(&first) } else {
+        let tail = proof_history_window(proof_node_row(parser, tail_node), parser, flow, engine, guard)
+        if tail.length == 0 { return false }
+        let length = proof_term_arithmetic(20, first.length, tail.length, engine)
+        if length == 0 { return false }
+        DigestMessage { bytes: HistoryMessage { first: first.start, split: first.length, tail: tail.start }, length: length }
+    }
     let reference = parser[row + 1]
     if guard != 0 { return proof_computed_add(reference, &output, &input, guard, flow, engine) }
     let proof_source = parser[windows + 3]
@@ -350,13 +377,12 @@ function proof_computed_bytes_formula(
         let c = known.source
         if known.kind == PROOF_RANGE_COMPUTED and engine[c] == reference
             and proof_frame_guard(known.guard, &flow, engine)
-            and proof_bytes_compare(30, known.length, output.length, &flow, engine)
-            and proof_bytes_compare(30, engine[c + 3], input.length, &flow, engine) {
-            let verify_input = ProofByteRange { destination: input.start.root, start: input.start.index,
-                source: engine[c + 1], offset: engine[c + 2], length: input.length, kind: PROOF_RANGE_BYTES, guard: 0 }
+            and proof_bytes_compare(30, known.length, output.length, &flow, engine) {
+            let observed = proof_computed_message(c, &engine)
             let verify_output = ProofByteRange { destination: output.start.root, start: output.start.index,
                 source: known.destination, offset: known.start, length: output.length, kind: PROOF_RANGE_BYTES, guard: 0 }
-            if proof_history_bytes(&verify_input, &flow, engine) and proof_history_bytes(&verify_output, &flow, engine) { return true }
+            if proof_same_digest_message(&input, &observed, &flow, engine)
+                and proof_history_bytes(&verify_output, &flow, engine) { return true }
         }
     }
     false
@@ -389,12 +415,10 @@ function proof_computed_results_equal(query: &ProofByteRange, flow: &Slice<Unsig
                 second = second - 1
                 if proof_computed_output_matches(&right, query.source, query.offset, query.length, flow, engine) {
                     let right_context = right.source
-                    if engine[left_context] == engine[right_context] and proof_bytes_compare(
-                        30, engine[left_context + 3], engine[right_context + 3], flow, engine) {
-                        let input = ProofByteRange { destination: engine[left_context + 1], start: engine[left_context + 2],
-                            source: engine[right_context + 1], offset: engine[right_context + 2], length: engine[left_context + 3],
-                            kind: PROOF_RANGE_BYTES, guard: 0 }
-                        if proof_history_bytes(&input, flow, engine) { return true }
+                    if engine[left_context] == engine[right_context] {
+                        let a = proof_computed_message(left_context, &engine)
+                        let b = proof_computed_message(right_context, &engine)
+                        if proof_same_digest_message(&a, &b, flow, engine) { return true }
                     };
                 };
             }

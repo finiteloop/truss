@@ -86,7 +86,8 @@ function package_model_tree(state: &Slice<UnsignedWord>, plan: &mutable Slice<Un
         }
         return package_model_node(plan, first, PROOF_QUANTIFIED_INDEX, 0, scope.binders - a)
     }
-    if package_affine_readonly_model_views(state, scope.ghost.id)
+    if (package_affine_readonly_model_views(state, scope.ghost.id)
+            or package_affine_readonly_byte_scope(state, scope.ghost.id))
         and (kind == PROOF_RECORD_INDEX or kind == PROOF_ENTRY_RECORD_INDEX or kind == PROOF_INDEX or kind == PROOF_ENTRY_INDEX) {
         let slot = a modulo PROOF_ENTRY_SLOT
         let direct = package_affine_parameter_at_slot(state, scope.ghost.id, slot)

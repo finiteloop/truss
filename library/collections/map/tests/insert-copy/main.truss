@@ -1,0 +1,46 @@
+enum Phase { Idle, Busy, Done }
+record Child { count: Int16, active: Bool }
+record Payload { first: UInt8, phase: Phase, child: Child }
+
+function store(rows: &mutable Slice<M.MapEntry<Bool, Payload>>, key: Bool, used: UnsignedWord, value: Payload) -> UInt8
+    imports M = Map effects { read(rows), write(rows) }
+{
+    let change = M.insert<Bool, Payload>(rows, used, key, value)
+    if change.stored {
+        proof { assert same_element_value(value, rows[change.index].value) }
+        return rows[change.index].value.first
+    }
+    0
+}
+
+function scalar_copies(left: Bool, right: Bool) -> UInt8 imports M = Map {
+    let mutable flags: [M.MapEntry<Bool, Bool>; 1] = [M.MapEntry { key: false, value: true }]
+    let value = left and right
+    let appended = M.insert<Bool, Bool>(&mutable flags, 0, true, value)
+    if appended.stored {
+        proof { assert same_element_value(value, flags[appended.index].value) }
+        if flags[appended.index].value != value { return 2 }
+    } else { return 3 }
+
+    let next: Phase = Busy
+    let mutable phases: [M.MapEntry<Int16, Phase>; 1] = [M.MapEntry { key: -3, value: Idle }]
+    let replaced = M.insert<Int16, Phase>(&mutable phases, 1, -3, next)
+    if replaced.stored {
+        proof { assert same_element_value(next, phases[replaced.index].value) }
+        if phases[replaced.index].value != next { return 4 }
+    } else { return 5 }
+    0
+}
+
+function main() -> UInt8 imports M = Map {
+    let scalar = scalar_copies(true, false)
+    if scalar != 0 { return scalar }
+    let first = Payload { first: 10, phase: Idle, child: Child { count: -6, active: false } }
+    let second = Payload { first: 20, phase: Done, child: Child { count: 67, active: true } }
+    let mutable rows: [M.MapEntry<Bool, Payload>; 3] = [
+        M.MapEntry { key: false, value: first },
+        M.MapEntry { key: true, value: first },
+        M.MapEntry { key: true, value: first },
+    ]
+    if store(&mutable rows, true, 1, second) == 20 { 0 } else { 1 }
+}

@@ -108,7 +108,8 @@ implementation InlineDnsExchange of DnsExchange {
     private function request_view(query: &Slice<UInt8>) -> QueryView
         imports W = DnsWire effects { read(query) }
         ensures if result.valid {
-            12 < result.name_end and result.name_end <= query.len
+            17 <= query.len and result.name_end == query.len - 4
+                and to_natural(result.id) == 256 * to_natural(query[0]) + to_natural(query[1])
                 and (result.kind == 1 or result.kind == 28)
         } else { true }
         terminates {
@@ -265,10 +266,27 @@ implementation InlineDnsExchange of DnsExchange {
         Section { status: VALID, end: answers }
     }
 
+    private function echoed_footer(query: &Slice<UInt8>, packet: &Slice<UInt8>, end: UnsignedWord) -> Bool
+        imports B = Bytes effects { read(query), read(packet) }
+        requires 17 <= end and end == query.len and end <= packet.len
+        ensures if result { same_bytes(packet, end - 4, query, end - 4, 4) } else { true }
+        terminates {
+        B.starts_with(packet, end - 4, &query[end - 4..end])
+    }
+
     private function response_view(query: &Slice<UInt8>, packet: &Slice<UInt8>) -> ResponseView
         imports W = DnsWire effects { read(query), read(packet) }
         ensures if result.status == VALID {
-            17 <= result.start and result.start <= packet.len and (result.kind == 1 or result.kind == 28)
+            17 <= result.start and result.start <= packet.len and result.start == query.len
+                and (result.kind == 1 or result.kind == 28) and matching_transaction(query, packet)
+                and (if 17 <= result.start and result.start <= packet.len {
+                    256 * to_natural(packet[result.start - 2]) + to_natural(packet[result.start - 1]) == 1
+                } else { false })
+                and echoed_question_footer(query, packet)
+                and (if 17 <= result.start and result.start <= packet.len {
+                    to_natural(result.kind) == 256 * to_natural(packet[result.start - 4]) + to_natural(packet[result.start - 3])
+                } else { false })
+                and (if 17 <= query.len { to_natural(result.id) == 256 * to_natural(query[0]) + to_natural(query[1]) } else { false })
         } else { true }
         terminates {
         let ignored = ResponseView { status: UNMATCHED, start: 0, answers: 0, other: 0, kind: 0, flags: 0, id: 0 }
@@ -281,7 +299,8 @@ implementation InlineDnsExchange of DnsExchange {
             return ignored
         }
         let question = match W.question(packet, 12) { Some(value) => value, None => { return ignored } }
-        if question.kind != request.kind or question.class != 1
+        if question.next != query.len or question.kind != request.kind or question.class != 1
+            or echoed_footer(query, packet, question.next) == false
             or label_equal(&query[12..request.name_end], &packet[12..question.next - 4]) == false {
             return ignored
         }
@@ -392,7 +411,8 @@ implementation InlineDnsExchange of DnsExchange {
 
     private function address(bytes: &Slice<UInt8>, ttl: UInt32) -> Option<DnsAddress>
         imports E = ByteOrder effects { read(bytes) }
-        ensures match result { Some(value) => value.family == 4 or value.family == 6, None => true }
+        ensures match result { Some(value) => (if bytes.len == 4 { value.family == 4 and value.high == 0 }
+            else { bytes.len == 16 and value.family == 6 }), None => true }
         terminates {
         if bytes.len == 4 {
             return Some(DnsAddress { family: 4, high: 0, low: UInt64(E.read_big_32(bytes)), ttl: ttl })
@@ -410,7 +430,7 @@ implementation InlineDnsExchange of DnsExchange {
         imports W = DnsWire effects { read(packet) }
         requires 12 <= cursor and cursor <= end and end <= packet.len
         ensures match result {
-            Some(item) => cursor < item.next and item.next <= end and (item.address.family == 4 or item.address.family == 6),
+            Some(item) => cursor < item.next and item.next <= end and (if kind == 1 { item.address.family == 4 and item.address.high == 0 } else { item.address.family == 6 }),
             None => true,
         }
         terminates {

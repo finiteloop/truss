@@ -5654,6 +5654,14 @@ fn evaluate_predicate(
         }
         Predicate::Quantified(claim)
             if !old
+                && matches!(claim.action, crate::proof::QuantifiedAction::Claim)
+                && model_facts::readonly_byte_scope(&path, entry)
+                && !model_facts::source_bounded(&claim.formula) =>
+        {
+            model_facts::readonly_byte_statement(path, entry, claim, remaining, roots)
+        }
+        Predicate::Quantified(claim)
+            if !old
                 && record_writes::quantified::readonly_witness(
                     &mut path, entry, claim, remaining, roots,
                 )? =>

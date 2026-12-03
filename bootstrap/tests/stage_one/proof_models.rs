@@ -461,7 +461,7 @@ fn check_published_bytes(fixture: &Fixture, c0: &Path, c1: &Path) {
             .join(coordinate)
             .join("1.0.0");
         fs::create_dir_all(&target).unwrap();
-        for file in ["package.truss", source] {
+        for file in ["package.truss", "package.proof", source] {
             fs::copy(published.join(directory).join(file), target.join(file)).unwrap();
         }
     }

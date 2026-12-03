@@ -1,3 +1,11 @@
+function remove(cursor: &mutable H.HeapCursor, cells: &mutable Slice<H.HeapEntry>) -> Option<H.HeapEntry> imports H = Heap
+    effects { read(cursor), write(cursor), read(cells), write(cells) }
+    ensures permuted_elements(cells)
+    terminates
+{
+    H.pop(cursor, cells)
+}
+
 function same(item: H.HeapEntry, priority: UInt64, value: UInt64) -> Bool imports H = Heap
 {
     item.priority == priority and item.value == value
@@ -76,7 +84,11 @@ function main() -> UInt8 imports H = Heap {
     let mutable cursor = H.empty()
     if H.push(&mutable cursor, &mutable cells[0..0], unused) { return 13 }
     if H.push(&mutable cursor, &mutable cells[0..1], unused) == false { return 14 }
-    match H.pop(&mutable cursor, &mutable cells[0..1]) {
+    proof {
+        assert cells[0].priority == unused.priority
+        assert cells[0].value == unused.value
+    }
+    match remove(&mutable cursor, &mutable cells[0..1]) {
         Some(item) => if cursor.count == 0 and same(item, 41, 42) { 0 } else { 15 },
         None => 16,
     }

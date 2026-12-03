@@ -153,7 +153,13 @@ fn both_compilers_replay_the_map_frame_and_reject_an_unrelated_write() {
     }
     let manifest = package.join("package.truss");
     let authored = fs::read_to_string(&manifest).unwrap();
-    fs::write(manifest, authored.replace("truss/", "fixtures/")).unwrap();
+    fs::write(
+        manifest,
+        authored
+            .replace("truss/collections/map/inline", "fixtures/inline-map")
+            .replace("truss/collections/map", "fixtures/map"),
+    )
+    .unwrap();
     fs::write(
         entry,
         r#"

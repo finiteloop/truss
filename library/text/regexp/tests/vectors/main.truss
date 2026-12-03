@@ -3,6 +3,19 @@ const SEARCH_WORDS: UnsignedWord = 768
 
 function run_regexp(pattern: &Slice<UInt8>, input: &Slice<UInt8>) -> R.RegexpSearch
     imports R = Regexp effects { read(pattern), read(input) }
+    ensures match result {
+        RegexpMatched(span) => span.start <= span.end and span.end <= input.len
+            and (if span.start < input.len {
+                input[span.start] < 128 or (194 <= input[span.start] and input[span.start] <= 244)
+            } else { true })
+            and (if span.end < input.len {
+                input[span.end] < 128 or (194 <= input[span.end] and input[span.end] <= 244)
+            } else { true }),
+        RegexpInvalidUtf8(offset) => offset < input.len and input[offset] >= 128,
+        RegexpInvalidProgram => true,
+        RegexpScratchCapacity => true,
+        RegexpNoMatch => true,
+    }
 {
     let mutable program: [UnsignedWord; PROGRAM_WORDS] = [0; PROGRAM_WORDS]
     let mutable scratch: [UnsignedWord; SEARCH_WORDS] = [0; SEARCH_WORDS]

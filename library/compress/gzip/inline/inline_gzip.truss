@@ -96,7 +96,9 @@ implementation InlineGzip of Gzip {
         imports C = Crc32, B = Bytes effects { read(footer), read(bytes), write(output) }
         requires footer.len == TRAILER_BYTES and bytes.len <= output.len and consumed >= 20
         ensures match result {
-            GzipMember(extent) => extent.consumed == consumed and extent.written == bytes.len,
+            GzipMember(extent) => extent.consumed == consumed and extent.written == bytes.len
+                and same_bytes(output, 0, bytes, 0, bytes.len)
+                and same_bytes(output, bytes.len, old(output), bytes.len, output.len - bytes.len),
             GzipInputEnd => unchanged(output), GzipHeaderLimit => unchanged(output), GzipBadHeader => unchanged(output),
             GzipBadHeaderChecksum => unchanged(output), GzipBadDeflate => unchanged(output), GzipOutputLimit => unchanged(output),
             GzipBadChecksum => unchanged(output), GzipBadSize => unchanged(output),
@@ -119,7 +121,9 @@ implementation InlineGzip of Gzip {
         requires HEADER_BYTES <= start and start <= input.len
         ensures match result {
             GzipMember(extent) => 20 <= extent.consumed and extent.consumed <= input.len
-                and extent.written <= scratch.len and extent.written <= output.len,
+                and extent.written <= scratch.len and extent.written <= output.len
+                and same_bytes(output, 0, scratch, 0, extent.written)
+                and same_bytes(output, extent.written, old(output), extent.written, output.len - extent.written),
             GzipInputEnd => unchanged(output), GzipHeaderLimit => unchanged(output), GzipBadHeader => unchanged(output),
             GzipBadHeaderChecksum => unchanged(output), GzipBadDeflate => unchanged(output), GzipOutputLimit => unchanged(output),
             GzipBadChecksum => unchanged(output), GzipBadSize => unchanged(output),

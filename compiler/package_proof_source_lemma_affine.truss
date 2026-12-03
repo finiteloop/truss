@@ -175,10 +175,11 @@ function scoped_lemma_natural_row(nodes: &Slice<UnsignedWord>, rows: &Slice<Unsi
 }
 
 function scoped_lemma_emit(rows: &Slice<UnsignedWord>, symbols: UnsignedWord, path: &Slice<UnsignedWord>,
-    goal: UnsignedWord, leaves: &mutable Slice<UInt8>, roots: &mutable Slice<UnsignedWord>, mixed: Bool) -> Bool
+    goal: UnsignedWord, leaves: &mutable Slice<UInt8>, roots: &mutable Slice<UnsignedWord>, view_profile: UnsignedWord) -> Bool
     effects { read(rows), read(path), read(leaves), write(leaves), read(roots), write(roots) } {
     scoped_lemma_direct_row(rows, symbols, path, goal)
-        or package_affine_collect_rows_in(rows, symbols, path, goal, leaves, roots, mixed)
+        or view_profile == SCOPED_RUNTIME_BYTE_SEQUENCE_PROFILE and package_affine_covers_goal(rows, symbols, path, goal)
+        or package_affine_collect_rows_in(rows, symbols, path, goal, leaves, roots, view_profile == 2)
 }
 
 function scoped_lemma_live_column(rows: &Slice<UnsignedWord>, path: &Slice<UnsignedWord>,
@@ -328,9 +329,9 @@ function scoped_lemma_affine_construct(nodes: &Slice<UnsignedWord>, facts: &Slic
         or wanted.second != 0 and scoped_lemma_clear_tail(rows, wanted.second, count) == false {
         return false
     }
-    let mixed = nodes.len > SCOPED_RUNTIME_VIEW_PROFILE and nodes[SCOPED_RUNTIME_VIEW_PROFILE] == 2
-    scoped_lemma_emit(&rows, count, &path[0..used], wanted.first, leaves, roots, mixed)
-        and (wanted.second == 0 or scoped_lemma_emit(&rows, count, &path[0..used], wanted.second, leaves, roots, mixed))
+    let view_profile = if nodes.len > SCOPED_RUNTIME_VIEW_PROFILE { nodes[SCOPED_RUNTIME_VIEW_PROFILE] } else { 0 }
+    scoped_lemma_emit(&rows, count, &path[0..used], wanted.first, leaves, roots, view_profile)
+        and (wanted.second == 0 or scoped_lemma_emit(&rows, count, &path[0..used], wanted.second, leaves, roots, view_profile))
 }
 
 function scoped_lemma_defined(nodes: &mutable Slice<UnsignedWord>, facts: &Slice<UnsignedWord>, id: UnsignedWord,

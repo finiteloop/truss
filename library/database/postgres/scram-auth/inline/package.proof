@@ -1,15 +1,15 @@
 truss-proof-v1
 
 claim operation InlinePostgresScramAuth.derive {
-  subject 2b7fe816b95a50f6b8a47703b51df6b91ebcc07b9aa4b0358688c1c7979a0eb1
+  subject 6b54ae6d75942e74390c244007b8079e4ab3bbe91c4ab11eb9f6ff41a8ac944f
 }
 
 claim operation InlinePostgresScramAuth.verify_server {
-  subject bbee72bd1249a6fdeecc87eea41348e7ed6d76448bc9c79444e7e5b339e36b2b
+  subject 9775c0aec4d28b1f358975d4365931e5520162d6f517e4ba58fce68a932ee554
 }
 
 claim support InlinePostgresScramAuth.byte_difference {
-  subject 0e24678589c7d968fb230961dcc39333f94dba6c76c86afbcbc82a9ff1d8ecab
+  subject 4dd56367b3c93a9321a341a17f9bbc650ed1b55c36ac13a3bead4233f5dfdef6
   root 607a3ceea72cb40371c57bae65cf8f04e93c6ff110ab072b97eaa692bc8f8518
   root e63c3c8c12ba7ab7547d261de9db86d456d960504ed998d7fb3f705d6704f719
   root a4562629172034bf56fd64cab24c7e6b6499b1197f51c4f4dd658a6a343606e1
@@ -33,7 +33,7 @@ claim support InlinePostgresScramAuth.byte_difference {
 }
 
 claim support InlinePostgresScramAuth.compare_signatures {
-  subject 56b33421501a8c4581a0f5613c821eb24d66f0c2c9f35521e95d35e2bb53a196
+  subject c65dde1b93ad3036773d7a04bac2010c4a391f663d0041b586f843d57f801283
   root b45395c922c458b7eb7247e89446381d4f2a87d4e02a682b4e283d354b4e1519
   root 1001353942d090d4f35cac087d6b8b353cd772482a85bc1143ebb925583670e7
   root ba13bfe9cb5acdd77faf4d2dccb30a60c70a658387930851726b3c13b20c138f
@@ -54,11 +54,11 @@ claim support InlinePostgresScramAuth.compare_signatures {
 }
 
 claim support InlinePostgresScramAuth.derive_keys {
-  subject 813382a73d7734c61a926a7e511f91898ac3180a686542fcc387cb07f23d31ef
+  subject 4c97cd9d82f0769380cbb45959c6480832fc4936d7b45d76f84953a93c733752
 }
 
 claim support InlinePostgresScramAuth.xor_proof {
-  subject 6452605f4a889a7443c5607316ddb24f5b4edfbc52221e0d8fc74f09f098ddc8
+  subject 6575e6bca5244d673e2f52544b0c9ab5594da095773bdf5edca84265abc587d7
 }
 
 witness affine b45395c922c458b7eb7247e89446381d4f2a87d4e02a682b4e283d354b4e1519 for 04c63bbffb819b5a1ba7894ec179ba058238448cfa9b264389338f1c0edd390d {

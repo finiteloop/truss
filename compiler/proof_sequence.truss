@@ -219,9 +219,10 @@ function proof_record_field_value(
     flow: &Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>,
 ) -> UnsignedWord effects { read(flow), read(engine), write(engine) } {
     let ty = selection modulo PROOF_RECORD_FIELD_STRIDE
-    if integer_type(ty) == false { return 0 }
+    if integer_type(ty) == false and ty != 2 { return 0 }
+    let width = if ty == 2 { 1 } else { ty }
     if address.root < PROOF_IMMUTABLE_SEQUENCE_BASE or address.index == 0 {
-        return if stored == 0 { proof_term_symbol(ty, engine) } else { stored }
+        return if stored == 0 { proof_term_symbol(width, engine) } else { stored }
     }
     // Record lanes use keys outside the scalar type range. The stored value
     // and fresh symbols still use the actual declared integer width.
@@ -231,7 +232,7 @@ function proof_record_field_value(
         let known = proof_observed_sequence(content, address.index, key, &engine)
         if known != 0 { return known }
     }
-    let value = if stored == 0 { proof_term_symbol(ty, engine) } else { stored }
+    let value = if stored == 0 { proof_term_symbol(width, engine) } else { stored }
     if value == 0 or proof_remember_sequence(content, address.index, key, value, engine) == false { return 0 }
     value
 }

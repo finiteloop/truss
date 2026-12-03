@@ -1,0 +1,4 @@
+package "map-equatable" {
+    requires Map from "truss/collections/map" version "1.0.0"
+    bind Map to provider "truss/collections/map/inline" version "1.0.0"
+}

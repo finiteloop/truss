@@ -1,183 +1,9 @@
-// This fixture compiles alongside the exact core staged from the locked provider
-// by check-partition.sh. The packed bridge carries both words of the fold state.
-record Comparison { continuous: UInt32, segmented: UInt32 }
-
-function encode_big_endian(output: &mutable Slice<UInt8>, value: UInt64) -> ()
-    effects { write(output) }
-    requires radix_fits(value, output.len, 256)
-    ensures radix_fold(output, 0, output.len, 0, 256, 0, value)
-    terminates
-{
-    let mutable at = output.len
-    let mutable remaining = value
-    while at > 0
-        invariant at <= output.len
-        invariant radix_fits(remaining, at, 256)
-        invariant radix_fold(output, at, output.len, remaining, 256, 0, value)
-        decreases at
-    {
-        let quotient = remaining / 256
-        let digit = remaining - 256 * quotient
-        remaining = quotient
-        at = at - 1
-        output[at] = UInt8(digit)
-    }
-    proof { assert radix_fits(remaining, 0, 256) }
-}
-
-function store_word(output: &mutable Slice<UInt8>, at: UnsignedWord, word: UInt32) -> ()
-    effects { write(output) }
-    requires at + 4 <= output.len
-    ensures radix_fold(output, at, at + 4, 0, 256, 0, word)
-        and same_bytes(output, 0, old(output), 0, at)
-        and same_bytes(output, at + 4, old(output), at + 4, output.len - at - 4)
-    terminates
-{
-    proof {
-        assert same_bytes(output, 0, old(output), 0, at)
-        assert same_bytes(output, at + 4, old(output), at + 4, output.len - at - 4)
-    }
-    let value = UInt64(word)
-    proof { assert radix_fits(value, 4, 256) }
-    encode_big_endian(&mutable output[at..at + 4], value)
-}
-
-function pack_state(output: &mutable Slice<UInt8>, state: &Slice<UInt32>) -> ()
-    effects { read(state), write(output) }
-    requires output.len == 8 and state.len == 2
-    ensures forall(rank, 2, radix_fold(output, 4 * rank, 4 * rank + 4, 0, 256, 0, state[rank]))
-    terminates
-{
-    let mutable rank: UnsignedWord = 0
-    while rank < 2
-        invariant rank <= 2
-        invariant forall(word, rank, radix_fold(output, 4 * word, 4 * word + 4, 0, 256, 0, state[word]))
-        decreases 2 - rank
-    {
-        store_word(output, 4 * rank, state[rank])
-        rank = rank + 1
-    }
-}
-
-function pack_pair(left: &mutable Slice<UInt8>, right: &mutable Slice<UInt8>,
-    whole: &Slice<UInt32>, split: &Slice<UInt32>, seed: &Slice<UInt32>, input: &Slice<UInt8>) -> ()
-    effects { read(whole), read(split), read(seed), read(input), write(left), write(right), read(left), read(right) }
-    requires whole.len == 2 and split.len == 2 and seed.len == 2 and left.len == 8 and right.len == 8
-    requires block_history(fold_step, whole, seed, input, input.len, 1, 0)
-    requires block_history(fold_step, split, seed, input, input.len, 1, 0)
-    ensures same_bytes(left, 0, right, 0, 8)
-    terminates
-{
-    pack_state(left, whole)
-    pack_state(right, split)
-    proof {
-        assert block_history(fold_step, left, seed, input, input.len, 1, packed_bytes(0))
-        assert block_history(fold_step, right, seed, input, input.len, 1, packed_bytes(0))
-        assert same_bytes(left, 0, right, 0, 8)
-    }
-}
-
-function compare_packed(left: &Slice<UInt8>, right: &Slice<UInt8>) -> Comparison
-    effects { read(left), read(right) }
-    requires left.len == 8 and right.len == 8
-    requires same_bytes(left, 0, right, 0, 8)
-    ensures result.continuous == result.segmented
-    terminates
-{
-    proof {
-        assert same_bytes(left, 0, right, 0, 1)
-        assert left[0] == right[0]
-        assert same_bytes(left, 1, right, 1, 1)
-        assert left[1] == right[1]
-        assert same_bytes(left, 2, right, 2, 1)
-        assert left[2] == right[2]
-        assert same_bytes(left, 3, right, 3, 1)
-        assert left[3] == right[3]
-    }
-    let continuous = complement(16777216 * UInt32(left[0]) + 65536 * UInt32(left[1]) + 256 * UInt32(left[2]) + UInt32(left[3]))
-    let segmented = complement(16777216 * UInt32(right[0]) + 65536 * UInt32(right[1]) + 256 * UInt32(right[2]) + UInt32(right[3]))
-    proof { assert continuous == segmented }
-    Comparison { continuous: continuous, segmented: segmented }
-}
-
-function compare_finalized(left: &mutable Slice<UInt8>, right: &mutable Slice<UInt8>,
-    whole: &Slice<UInt32>, split: &Slice<UInt32>, seed: &Slice<UInt32>, input: &Slice<UInt8>) -> Comparison
-    effects { read(whole), read(split), read(seed), read(input), write(left), write(right), read(left), read(right) }
-    requires whole.len == 2 and split.len == 2 and seed.len == 2 and left.len == 8 and right.len == 8
-    requires block_history(fold_step, whole, seed, input, input.len, 1, 0)
-    requires block_history(fold_step, split, seed, input, input.len, 1, 0)
-    ensures result.continuous == result.segmented
-    terminates
-{
-    pack_pair(left, right, whole, split, seed, input)
-    compare_packed(&left, &right)
-}
-
-function complement_round_trip(raw: UInt32) -> ()
-    terminates
-{
-    let saved = complement(raw)
-    let resumed = complement(saved)
-    proof { assert resumed == raw }
-}
-
-function fold_offers(state: &mutable Slice<UInt32>, seed: &Slice<UInt32>,
-    input: &Slice<UInt8>, cuts: &Slice<UnsignedWord>) -> ()
-    effects { read(state), write(state), read(seed), read(input), read(cuts) }
-    requires state.len == 2 and seed.len == 2
-    requires block_history(fold_step, state, seed, input, 0, 1, 0)
-    ensures block_history(fold_step, state, seed, input, input.len, 1, 0)
-    terminates
-{
-    let mutable at: UnsignedWord = 0
-    let mutable before: UnsignedWord = 0
-    while at < cuts.len
-        invariant at <= cuts.len and before <= input.len
-        invariant block_history(fold_step, state, seed, input, before, 1, 0)
-        decreases cuts.len - at
-    {
-        let cut = cuts[at]
-        // Ignore offers outside the unconsumed window. Valid cuts are used as given.
-        if cut >= before and cut <= input.len {
-            fold_window(state, seed, input, before, cut)
-            before = cut
-        }
-        at = at + 1
-    }
-    fold_window(state, seed, input, before, input.len)
-}
-
-function compare_partition(previous: UInt32, reflected: UInt32, input: &Slice<UInt8>, cuts: &Slice<UnsignedWord>) -> Comparison
-    effects { read(input), read(cuts) }
-    ensures result.continuous == result.segmented
-    terminates
-{
-    complement_round_trip(previous)
-    let initial = complement(previous)
-    let seed: [UInt32; 2] = [initial, reflected]
-    let mutable whole: [UInt32; 2] = [0; 2]
-    let mutable split: [UInt32; 2] = [0; 2]
-    whole[0] = seed[0]
-    whole[1] = seed[1]
-    split[0] = seed[0]
-    split[1] = seed[1]
-    proof {
-        assert block_history(fold_step, whole, seed, input, 0, 1, 0)
-        assert block_history(fold_step, split, seed, input, 0, 1, 0)
-    }
-    fold_window(&mutable whole, &seed, input, 0, input.len)
-    fold_offers(&mutable split, &seed, input, cuts)
-    let mutable left: [UInt8; 8] = [0; 8]
-    let mutable right: [UInt8; 8] = [0; 8]
-    compare_finalized(&mutable left, &mutable right, &whole, &split, &seed, input)
-}
-
 function check_provider(previous: UInt32, input: &Slice<UInt8>, cuts: &Slice<UnsignedWord>,
-    polynomial: C.Crc32Polynomial, reflected: UInt32, expected: UInt32) -> Bool
+    polynomial: C.Crc32Polynomial, expected: UInt32) -> Bool
     imports C = Crc32 effects { read(input), read(cuts) }
     terminates
 {
-    let observed = compare_partition(previous, reflected, input, cuts)
+    let observed = C.compare_partition(previous, input, cuts, polynomial)
     proof { assert observed.continuous == observed.segmented }
     if observed.continuous != expected or C.update(previous, input, polynomial) != expected { return false }
     let mutable checksum = previous
@@ -198,15 +24,18 @@ function check_provider(previous: UInt32, input: &Slice<UInt8>, cuts: &Slice<Uns
 
 function main() -> UInt8 imports C = Crc32 {
     let cuts: [UnsignedWord; 6] = [0, 1, 2, 2, 8, 9]
-    if check_provider(0, &"123456789", &cuts, Crc32Ieee, 3988292384, 3421780262) == false { return 1 }
-    if check_provider(0, &"123456789", &cuts, Crc32Castagnoli, 2197175160, 3808858755) == false { return 2 }
+    if check_provider(0, &"123456789", &cuts, Crc32Ieee, 3421780262) == false { return 1 }
+    if check_provider(0, &"123456789", &cuts, Crc32Castagnoli, 3808858755) == false { return 2 }
 
     let ieee_seed = C.update_ieee(0, &"1234")
     let castagnoli_seed = C.update_castagnoli(0, &"1234")
     let short_cuts: [UnsignedWord; 3] = [0, 2, 3]
-    if check_provider(ieee_seed, &"56789", &short_cuts, Crc32Ieee, 3988292384, 3421780262) == false { return 3 }
-    if check_provider(castagnoli_seed, &"56789", &short_cuts, Crc32Castagnoli, 2197175160, 3808858755) == false { return 4 }
+    if check_provider(ieee_seed, &"56789", &short_cuts, Crc32Ieee, 3421780262) == false { return 3 }
+    if check_provider(castagnoli_seed, &"56789", &short_cuts, Crc32Castagnoli, 3808858755) == false { return 4 }
     let empty: [UnsignedWord; 1] = [0]
-    if check_provider(2779096485, &"", &empty, Crc32Ieee, 3988292384, 2779096485) == false { return 5 }
+    if check_provider(2779096485, &"", &empty, Crc32Ieee, 2779096485) == false { return 5 }
+    let invalid_cuts: [UnsignedWord; 3] = [9, 1, 100]
+    let normalized = C.compare_partition(0, &"123456789", &invalid_cuts, Crc32Ieee)
+    if normalized.segmented != 3421780262 { return 6 }
     0
 }

@@ -174,7 +174,8 @@ function main() -> UInt8 {
 "#;
     fs::write(&client, source).unwrap();
     compiler_package::copy_dependencies(&package);
-    let provider = package.join("packages/truss/memory/bytes/inline/1.0.0/inline_bytes.truss");
+    let fresh = fresh_provider(&fixture, "memory/bytes/inline");
+    let provider = fresh.join("inline_bytes.truss");
     let implementation = fs::read_to_string(&provider).unwrap();
     let invoke = |compiler: &Path, action: &str, flags: &[&str]| {
         bounded_output(
@@ -211,14 +212,17 @@ function main() -> UInt8 {
             assert_rejected(&invoke(compiler, "check", &["--replay-only"]), &[]);
         }
         fs::write(&client, source).unwrap();
+        fs::write(&provider, &implementation).unwrap();
+        succeed(check_provider_source(compiler, &fresh));
         let wrong_witness = implementation.replace("return Some(at)", "return Some(at + 1)");
         assert_ne!(wrong_witness, implementation);
         fs::write(&provider, wrong_witness).unwrap();
-        succeed(invoke(compiler, "lock", &[]));
         assert_rejected(
-            &invoke(compiler, "check", &[]),
-            &["source verification failed"],
+            &check_provider_source(compiler, &fresh),
+            &[
+                "source verification failed",
+                "could not derive a required package.proof witness",
+            ],
         );
-        fs::write(&provider, &implementation).unwrap();
     }
 }

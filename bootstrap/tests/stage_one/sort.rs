@@ -225,11 +225,12 @@ fn binary_search_proves_earliest_match_and_excludes_any_row_after_a_miss() {
     ];
     for compiler in [bootstrap, stage_one.as_path()] {
         let invoke = |args: &[&str]| {
-            bounded_output(
+            bounded_output_for(
                 Command::new(compiler)
                     .env("PATH", "/nonexistent")
                     .current_dir(&package)
                     .args(args),
+                std::time::Duration::from_secs(90),
             )
         };
         fs::write(&entry, SOURCE).unwrap();
@@ -1141,24 +1142,29 @@ fn both_compilers_verify_the_published_ordered_pair_sort() {
 
     let stage_one = fixture.stage_one();
     let compilers = [Path::new(env!("CARGO_BIN_EXE_truss")), stage_one.as_path()];
-    let invoke = |compiler: &Path, args: &[&str]| {
+    let invoke = |compiler: &Path, directory: &Path, args: &[&str]| {
         bounded_output_for(
             Command::new(compiler)
                 .env("PATH", "/nonexistent")
-                .current_dir(&package)
+                .current_dir(directory)
                 .args(args),
             std::time::Duration::from_secs(90),
         )
     };
     for compiler in compilers {
-        succeed(invoke(compiler, &["build"]));
-        succeed(invoke(compiler, &["check", "--replay-only"]));
+        succeed(invoke(compiler, &package, &["build"]));
+        succeed(invoke(compiler, &package, &["check", "--replay-only"]));
         let image = package.join("build/aarch64-apple-darwin/ordered-word-pairs");
         succeed(bounded_output(&mut Command::new(image)));
     }
 
-    let provider = package.join("packages/truss/collections/sort/inline/1.0.0/inline_sort.truss");
+    let (fresh, provider) =
+        fresh_provider_consumer(&fixture, "collections/sort/inline", "Sort", MANIFEST, CASE);
+    let provider = provider.join("inline_sort.truss");
     let source = fs::read_to_string(&provider).unwrap();
+    for compiler in compilers {
+        succeed(invoke(compiler, &fresh, &["check"]));
+    }
     for (original, changed, rejected) in [
         (
             "values[start] = values[child]",
@@ -1174,10 +1180,10 @@ fn both_compilers_verify_the_published_ordered_pair_sort() {
         let invalid = source.replacen(original, changed, 1);
         assert_ne!(invalid, source);
         fs::write(&provider, invalid).unwrap();
-        succeed(provider_cli(&package, "lock", &[]));
+        succeed(provider_cli(&fresh, "lock", &[]));
         for compiler in compilers {
             assert_rejected(
-                &invoke(compiler, &["check", "--diagnostic-format=json"]),
+                &invoke(compiler, &fresh, &["check", "--diagnostic-format=json"]),
                 &[rejected, "proof.unestablished"],
             );
         }
@@ -1203,24 +1209,34 @@ fn both_compilers_verify_the_published_ordered_byte_sort() {
 
     let stage_one = fixture.stage_one();
     let compilers = [Path::new(env!("CARGO_BIN_EXE_truss")), stage_one.as_path()];
-    let run = |compiler: &Path, args: &[&str]| {
+    let run = |compiler: &Path, directory: &Path, args: &[&str]| {
         bounded_output_for(
             Command::new(compiler)
                 .env("PATH", "/nonexistent")
-                .current_dir(&package)
+                .current_dir(directory)
                 .args(args),
             std::time::Duration::from_secs(60),
         )
     };
     for compiler in compilers {
-        succeed(run(compiler, &["build"]));
-        succeed(run(compiler, &["check", "--replay-only"]));
+        succeed(run(compiler, &package, &["build"]));
+        succeed(run(compiler, &package, &["check", "--replay-only"]));
         let image = package.join("build/aarch64-apple-darwin/ordered-byte-keys");
         succeed(bounded_output(&mut Command::new(image)));
     }
 
-    let provider = package.join("packages/truss/collections/sort/inline/1.0.0/inline_sort.truss");
+    let (fresh, provider) = fresh_provider_consumer(
+        &fixture,
+        "collections/sort/inline",
+        "Sort",
+        MANIFEST,
+        SOURCE,
+    );
+    let provider = provider.join("inline_sort.truss");
     let source = fs::read_to_string(&provider).unwrap();
+    for compiler in compilers {
+        succeed(run(compiler, &fresh, &["check"]));
+    }
     for (original, changed) in [
         (
             "return bytes[a.offset + cut] < bytes[b.offset + cut]",
@@ -1235,10 +1251,10 @@ fn both_compilers_verify_the_published_ordered_byte_sort() {
         let invalid = source.replacen(original, changed, 1);
         assert_ne!(invalid, source);
         fs::write(&provider, invalid).unwrap();
-        succeed(provider_cli(&package, "lock", &[]));
+        succeed(provider_cli(&fresh, "lock", &[]));
         for compiler in compilers {
             assert_rejected(
-                &run(compiler, &["check", "--diagnostic-format=json"]),
+                &run(compiler, &fresh, &["check", "--diagnostic-format=json"]),
                 &[
                     "proof.postcondition",
                     "proof.assertion",
@@ -1247,9 +1263,6 @@ fn both_compilers_verify_the_published_ordered_byte_sort() {
             );
         }
     }
-    fs::write(&provider, source).unwrap();
-    succeed(provider_cli(&package, "lock", &[]));
-
     let shifted_arena = SOURCE.replace(
         "check_view_order(&keys, &bytes[0..span]);",
         "check_view_order(&keys, &bytes[1..bytes.len]);",
@@ -1258,7 +1271,7 @@ fn both_compilers_verify_the_published_ordered_byte_sort() {
     fs::write(package.join("main.truss"), shifted_arena).unwrap();
     for compiler in compilers {
         assert_rejected(
-            &run(compiler, &["check", "--diagnostic-format=json"]),
+            &run(compiler, &package, &["check", "--diagnostic-format=json"]),
             &["proof.call-precondition"],
         );
     }

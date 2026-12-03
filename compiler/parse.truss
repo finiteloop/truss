@@ -1525,6 +1525,7 @@ function compile_package_program(
 
 const COMPILE_PROOF_ORDINARY: UnsignedWord = 0
 const COMPILE_PROOF_AUDIT: UnsignedWord = 1
+const COMPILE_PROOF_CHECK: UnsignedWord = 2
 const COMPILE_PROOF_PACKAGE: UnsignedWord = 10
 
 function package_interface_capacity(input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, count: UnsignedWord)
@@ -1710,8 +1711,9 @@ function compile_package_attempt(
     write(state), read(selection), read(portable_identities), read(hints), write(hints) } {
     let count = state[1]
     let core_capacity = words.len
-    let require_entry = proof_mode != COMPILE_PROOF_PACKAGE
-        or hints.len != 0 and hints[0] == PACKAGE_PROOF_MODE_NATIVE
+    let require_entry = if proof_mode == COMPILE_PROOF_PACKAGE {
+        hints.len != 0 and hints[0] == PACKAGE_PROOF_MODE_NATIVE
+    } else { proof_mode != COMPILE_PROOF_CHECK }
     if parse_typed_core(&input, tokens, &mutable words[0..core_capacity], state, require_entry) == false
         or resolve_proof_map_operations(&input, tokens, state) == false
         or resolve_proof_call_counts(&input, tokens, state) == false
@@ -1733,7 +1735,8 @@ function compile_package_attempt(
         save_compile_error(tokens, count, words, error, state[16], 0)
         return 0
     }
-    if evidence != 0 and (proof_mode == COMPILE_PROOF_ORDINARY or proof_mode == COMPILE_PROOF_PACKAGE) {
+    if evidence != 0 and (proof_mode == COMPILE_PROOF_ORDINARY
+            or proof_mode == COMPILE_PROOF_CHECK or proof_mode == COMPILE_PROOF_PACKAGE) {
         if state[PARSER_CAPACITY_ERROR] != 0 { return 0 }
         let first = state[PARSER_PACKAGE_FRAME_START]
         let checked = package_proof_import_replay(state, &words, &input, tokens, &input[first..first + evidence])
@@ -1814,7 +1817,7 @@ function compile_package_attempt(
         }
         return 0
     }
-    if proof_mode == COMPILE_PROOF_ORDINARY {
+    if proof_mode == COMPILE_PROOF_ORDINARY or proof_mode == COMPILE_PROOF_CHECK {
         seal_checked_definition_stubs(words, state)
     }
     state[2]

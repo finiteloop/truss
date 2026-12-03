@@ -128,9 +128,9 @@ impl ProjectionType {
                 Some((i128::from(i64::MIN), i128::from(u64::MAX)))
             }
             Self::Formal(_, GenericDomain::UnsignedInteger) => Some((0, i128::from(u64::MAX))),
-            // The planner cannot inspect a copied opaque payload. One
-            // abstract inhabitant is enough for this control-flow proof.
-            Self::OpaqueCopy(_) => Some((0, 0)),
+            // Each input or independently observed copy has an arbitrary
+            // token. These tokens support only the checked copy relation.
+            Self::OpaqueCopy(_) => Some((0, i128::from(u64::MAX))),
             _ => None,
         }
     }
@@ -1572,6 +1572,9 @@ impl Projector<'_> {
                     unreachable!()
                 };
                 let (offset, ty) = self.result_record.as_ref().ok_or(OUTSIDE)?.field(field)?;
+                if ty.equatable() || ty.opaque() {
+                    return Err(OUTSIDE.into());
+                }
                 Term::Field {
                     local: payloads[name.as_str()],
                     offset: 1 + offset,
@@ -1599,6 +1602,9 @@ impl Projector<'_> {
                 let (local, offset, ty) = self
                     .direct_result_field(base, field, scope)
                     .ok_or(OUTSIDE)?;
+                if ty.equatable() || ty.opaque() {
+                    return Err(OUTSIDE.into());
+                }
                 Term::Field {
                     local,
                     offset,
@@ -1723,6 +1729,118 @@ impl Projector<'_> {
         })
     }
 
+    fn equatable_term(
+        &self,
+        source: &Expr,
+        scope: &Scope<'_>,
+        payloads: &BTreeMap<&str, usize>,
+    ) -> Check<(Term, ProjectionType)> {
+        let (term, ty) = match source {
+            Expr::Name(name) => {
+                let &(slot, ty) = scope.get(name.as_str()).ok_or(OUTSIDE)?;
+                (Term::Local(slot), ty)
+            }
+            Expr::Field(base, field) if self.direct_result_field(base, field, scope).is_some() => {
+                let (local, offset, ty) = self
+                    .direct_result_field(base, field, scope)
+                    .ok_or(OUTSIDE)?;
+                (
+                    Term::Field {
+                        local,
+                        offset,
+                        ty: ty.carrier(),
+                    },
+                    ty,
+                )
+            }
+            Expr::Field(..) => {
+                let (local, record, index, offset, ty) = self.field(source, scope)?;
+                (
+                    Term::RecordIndex {
+                        local,
+                        storage_offset: None,
+                        index: Box::new(self.term(index, scope, payloads)?),
+                        record,
+                        offset,
+                        ty: ty.carrier(),
+                    },
+                    ty,
+                )
+            }
+            Expr::Call {
+                path,
+                type_arguments,
+                args,
+                ..
+            } if self.postcondition && type_arguments.is_empty() && path == &["old"] => {
+                let [operand] = args.as_slice() else {
+                    return Err(OUTSIDE.into());
+                };
+                let (term, ty) = self.equatable_term(operand, scope, payloads)?;
+                (Term::Old(Box::new(term)), ty)
+            }
+            _ => return Err(OUTSIDE.into()),
+        };
+        if !ty.equatable() {
+            return Err(OUTSIDE.into());
+        }
+        Ok((term, ty))
+    }
+
+    fn comparison_term(
+        &self,
+        source: &Expr,
+        expected: ProjectionType,
+        comparison: Comparison,
+        scope: &Scope<'_>,
+        payloads: &BTreeMap<&str, usize>,
+    ) -> Check<Term> {
+        if !expected.equatable() {
+            return self.term(source, scope, payloads);
+        }
+        if !matches!(comparison, Comparison::Equal | Comparison::NotEqual) {
+            return Err(OUTSIDE.into());
+        }
+        let (term, actual) = self.equatable_term(source, scope, payloads)?;
+        if actual != expected {
+            return Err(OUTSIDE.into());
+        }
+        Ok(term)
+    }
+
+    fn copy_identity_term(
+        &self,
+        source: &Expr,
+        scope: &Scope<'_>,
+        payloads: &BTreeMap<&str, usize>,
+    ) -> Check<(Term, ProjectionType)> {
+        let (term, ty) = match source {
+            Expr::Name(name) => {
+                let &(local, ty) = scope.get(name.as_str()).ok_or(OUTSIDE)?;
+                (Term::Local(local), ty)
+            }
+            Expr::Field(..) => {
+                let (local, record, index, offset, ty) = self.field(source, scope)?;
+                (
+                    Term::RecordIndex {
+                        local,
+                        storage_offset: None,
+                        index: Box::new(self.term(index, scope, payloads)?),
+                        record,
+                        offset,
+                        ty: ty.carrier(),
+                    },
+                    ty,
+                )
+            }
+            _ => return Err(OUTSIDE.into()),
+        };
+        if !ty.opaque() {
+            return Err(OUTSIDE.into());
+        }
+        Ok((term, ty))
+    }
+
     fn predicate<'b>(
         &self,
         source: &'b Expr,
@@ -1764,6 +1882,10 @@ impl Projector<'_> {
                     Op::GreaterEqual => Comparison::GreaterEqual,
                     _ => return Err(OUTSIDE.into()),
                 };
+                if let Ok((left, ty)) = self.equatable_term(left, scope, payloads) {
+                    let right = self.comparison_term(right, ty, comparison, scope, payloads)?;
+                    return Ok(Predicate::Compare(comparison, left, right));
+                }
                 match (
                     self.term(left, scope, payloads),
                     self.term(right, scope, payloads),
@@ -1777,6 +1899,25 @@ impl Projector<'_> {
                     ),
                     _ => return Err(OUTSIDE.into()),
                 }
+            }
+            Expr::Call {
+                path,
+                type_arguments,
+                args,
+                ..
+            } if self.postcondition
+                && type_arguments.is_empty()
+                && path == &["same_element_value"] =>
+            {
+                let [left, right] = args.as_slice() else {
+                    return Err(OUTSIDE.into());
+                };
+                let (left, left_ty) = self.copy_identity_term(left, scope, payloads)?;
+                let (right, right_ty) = self.copy_identity_term(right, scope, payloads)?;
+                if left_ty != right_ty {
+                    return Err(OUTSIDE.into());
+                }
+                Predicate::Compare(Comparison::Equal, left, right)
             }
             Expr::Call {
                 path,
@@ -1965,7 +2106,7 @@ impl Projector<'_> {
                     value => (false, value),
                 };
                 let (slot, record, index, offset, field) = self.field(selected, scope)?;
-                if field.equatable() || field.opaque() {
+                if field.opaque() {
                     return Err(OUTSIDE.into());
                 }
                 if !matches!(index, Expr::Name(name) if *name == *binder) {
@@ -2000,7 +2141,9 @@ impl Projector<'_> {
                     {
                         PrefixRhs::Index
                     } else {
-                        PrefixRhs::Fixed(self.term(right, scope, payloads)?)
+                        PrefixRhs::Fixed(
+                            self.comparison_term(right, field, comparison, scope, payloads)?,
+                        )
                     },
                     lower: None,
                     excluded: None,
@@ -2342,7 +2485,7 @@ impl<'a> Projector<'a> {
             selected => (false, selected),
         };
         let (local, record, index, offset, field) = self.field(selected, scope)?;
-        if field.equatable() || field.opaque() {
+        if field.opaque() {
             return Err(OUTSIDE.into());
         }
         if !matches!(index, Expr::Name(name) if name == binder) {
@@ -2371,7 +2514,7 @@ impl<'a> Projector<'a> {
                 ty: field.carrier(),
             }
         };
-        let value = self.term(right, scope, payloads)?;
+        let value = self.comparison_term(right, field, Comparison::Equal, scope, payloads)?;
         Ok(Predicate::And(
             Box::new(crate::elaborate::index_bounds(&bound, &witness)),
             Box::new(Predicate::Compare(Comparison::Equal, point, value)),

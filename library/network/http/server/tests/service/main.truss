@@ -1,4 +1,30 @@
+function exact_field(input: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord) -> UnsignedWord
+    imports H = HttpService effects { read(input) }
+{
+    match H.next_field(input, start, end) {
+        ServiceFieldReady(item) => {
+            proof { assert item.field.name_end == item.field.value_start }
+            proof { assert to_natural(item.field.name_start) == to_natural(start) + 4 }
+            item.next
+        },
+        ServiceFieldEnd => end,
+        ServiceFieldInvalid => 0,
+    }
+}
+
+function check_admissions(work: &mutable Slice<UInt8>) -> Bool
+    imports H = HttpService effects { read(work), write(work) }
+{
+    if H.workspace(work) == false { return false }
+    proof { assert if H.admissions_closed(work) { false } else { true } }
+    H.drain(work)
+    proof { assert H.admissions_closed(work) }
+    true
+}
+
 function main() -> UInt8 imports H = HttpService {
+    let mutable work: [UInt8; 508754] = [0; 508754]
+    if check_admissions(&mutable work) == false { return 12 }
     let input = [0, 6, 0, 3, 'x', '-', 'm', 'o', 'd', 'e', 'o', 'n', 'e',
         0, 6, 0, 3, 'x', '-', 'm', 'o', 'd', 'e', 't', 'w', 'o']
     let prior = match H.next_field(&input, 0, 26) {
@@ -24,6 +50,7 @@ function main() -> UInt8 imports H = HttpService {
         ServiceFieldReady(_) => { return 7 },
         ServiceFieldInvalid => { return 8 },
     }
+    if exact_field(&input, prior, 26) != 26 { return 11 }
     match H.next_field(&input, 13, 25) {
         ServiceFieldInvalid => 0,
         ServiceFieldReady(_) => 9,

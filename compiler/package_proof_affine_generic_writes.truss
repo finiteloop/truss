@@ -150,7 +150,9 @@ function package_bounded_exists(input: &Slice<UInt8>, tokens: &Slice<UnsignedWor
     if observed == 0 { return package_bounded_bad() }
     plan[selected.used + 2] = if old { 1 } else { 0 }
     let right = package_bounded_part(part, predicate.split + 1, second, observed)
-    let wanted = package_bounded_expression(input, tokens, state, scope, plan, &right, field.ty)
+    let domain = package_bounded_domain(&state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], field.ty)
+    let expected = if domain == GENERIC_DOMAIN_EQUATABLE { PACKAGE_BOUNDED_EQUALITY_OPERAND } else { field.ty }
+    let wanted = package_bounded_expression(input, tokens, state, scope, plan, &right, expected)
     if wanted.ty != field.ty { return package_bounded_bad() }
     let value = package_bounded_value(plan, wanted.used, 30, 0, 2)
     if value.used != 0 {

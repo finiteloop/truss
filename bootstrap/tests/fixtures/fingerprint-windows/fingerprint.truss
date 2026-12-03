@@ -1,0 +1,16 @@
+function fingerprint(key: &Slice<UInt8>) -> UInt64
+    effects { read(key) }
+    ensures fnv1a64_fold(key, 0, key.len, result)
+    terminates
+{
+    let mutable hash: UInt64 = 14695981039346656037
+    let mutable index: UInt64 = 0
+    while index < key.len
+        invariant index <= key.len and fnv1a64_fold(key, 0, index, hash)
+        decreases key.len - index
+    {
+        hash = wrapping_multiply(bitwise_xor(hash, UInt64(key[index])), 1099511628211)
+        index = index + 1
+    }
+    hash
+}

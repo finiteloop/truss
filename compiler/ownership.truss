@@ -289,6 +289,12 @@ function proof_reads_owned_slot(
         let windows = proof_node_row(state, second)
         let output = proof_node_row(state, state[windows + 1])
         let input = proof_node_row(state, state[windows + 2])
+        if kind == PROOF_COMPUTED_BYTES and state[windows] != 0 {
+            let tail = proof_node_row(state, state[windows])
+            if proof_reads_owned_slot(state, region, state[tail + 1], depth + 1)
+                or proof_reads_owned_slot(state, region, state[tail + 2], depth + 1)
+                or proof_reads_owned_slot(state, region, state[tail + 3], depth + 1) { return true }
+        }
         return proof_reads_owned_slot(state, region, state[output + 1], depth + 1)
             or proof_reads_owned_slot(state, region, state[output + 2], depth + 1)
             or proof_reads_owned_slot(state, region, state[output + 3], depth + 1)

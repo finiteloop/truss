@@ -288,6 +288,60 @@ function package_affine_evaluate_packed_history(rows: &mutable Slice<UnsignedWor
     PackageAffineHistoryDecision { status: 1, fact: wanted }
 }
 
+function package_affine_packed_span_matches(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, packed: &PackageAffineHistorySpan,
+    wanted: &PackageAffineHistorySpan) -> Bool effects { read(rows), write(rows), read(world), read(packed), read(wanted) } {
+    if packed.origin != wanted.origin { return false }
+    let checkpoint = rows[PACKAGE_AFFINE_COUNT]
+    let lower = package_affine_history_difference(rows, symbols, packed.length, wanted.length)
+    let upper = package_affine_history_difference(rows, symbols, wanted.length, packed.length)
+    let matches = package_affine_exact_equality(rows, symbols, world, frame, packed.start, wanted.start)
+        and package_affine_known_history_bound(&rows, symbols, world, frame, lower)
+        and package_affine_known_history_bound(&rows, symbols, world, frame, upper)
+    rows[PACKAGE_AFFINE_COUNT] = checkpoint
+    matches
+}
+
+// Only exact windows of current packed states can use the history rule.
+// With the same encoding and encoded length, the seed spans have equal lengths.
+function package_affine_packed_histories_equal(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, wanted: &PackageAffineWindow)
+    -> Bool effects { read(rows), write(rows), read(world), read(wanted) } {
+    if package_affine_entry_snapshot(wanted.left_origin) or package_affine_entry_snapshot(wanted.right_origin) { return false }
+    let count = world[frame + PACKAGE_AFFINE_HISTORY_COUNT]
+    let start = frame + PACKAGE_AFFINE_HISTORIES
+    let left = PackageAffineHistorySpan { origin: wanted.left_origin, start: wanted.left_offset, length: wanted.count }
+    let right = PackageAffineHistorySpan { origin: wanted.right_origin, start: wanted.right_offset, length: wanted.count }
+    let mutable first_index: UnsignedWord = 0
+    while first_index < count {
+        let first = package_affine_history_at(world, start + first_index * PACKAGE_AFFINE_HISTORY_WORDS)
+        if first.target >= PACKAGE_AFFINE_PACKED_HISTORY_TAG
+            and package_affine_packed_span_matches(rows, symbols, world, frame, &first.output, &left) {
+            let mutable second_index: UnsignedWord = 0
+            while second_index < count {
+                let second = package_affine_history_at(world, start + second_index * PACKAGE_AFFINE_HISTORY_WORDS)
+                if first.target == second.target and first.width == second.width
+                    and first.seed_origin == second.seed_origin
+                    and package_affine_exact_equality(rows, symbols, world, frame, first.seed_start, second.seed_start)
+                    and package_affine_exact_equality(rows, symbols, world, frame, first.count, second.count)
+                    and package_affine_packed_span_matches(rows, symbols, world, frame, &second.output, &right) {
+                    if package_affine_same_transcript(rows, symbols, world, frame, &first, &second) { return true }
+                    let checkpoint = rows[PACKAGE_AFFINE_COUNT]
+                    let width = package_affine_literal(rows, symbols, first.width)
+                    let extent = if width == 0 { 0 } else { package_affine_product(rows, symbols, first.count, width) }
+                    let equal = extent != 0
+                        and package_affine_same_processed_bytes(rows, symbols, world, frame, &first, &second, extent)
+                    rows[PACKAGE_AFFINE_COUNT] = checkpoint
+                    if equal { return true }
+                };
+                second_index = second_index + 1
+            }
+        };
+        first_index = first_index + 1
+    }
+    false
+}
+
 function package_affine_split_packed_history(plan: &Slice<UnsignedWord>, symbols: UnsignedWord,
     world: &mutable Slice<UnsignedWord>, rows: &mutable Slice<UnsignedWord>, leaves: &mutable Slice<UInt8>,
     roots: &mutable Slice<UnsignedWord>, depth: UnsignedWord)

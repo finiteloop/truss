@@ -378,6 +378,23 @@ implementation InlineZip64 of Zip64 {
         }
     }
 
+    function local_record_start(input: &Slice<UInt8>, at: UnsignedWord, directory: Zip64Cursor) -> Zip64LocalStart {
+        let missing = Zip64LocalStart { found: false, offset: 0 }
+        if at < directory.start or at > directory.end or directory.end > input.len or directory.end - at < 46 {
+            return missing
+        }
+        let extent = central_extent(input, at, directory.end)
+        if extent.valid == false { return missing }
+        let raw = raw_central(input, at)
+        match central_data(&input[extent.name_end..extent.extra_end], raw) {
+            Some(central) => {
+                if central.header >= directory.start { return missing }
+                Zip64LocalStart { found: true, offset: central.header }
+            },
+            None => missing,
+        }
+    }
+
     function decode(input: &Slice<UInt8>, entry: Zip64Entry, output: &mutable Slice<UInt8>) -> Zip64Decode
         imports Z = Zip
     {

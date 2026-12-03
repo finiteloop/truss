@@ -1,12 +1,12 @@
 truss-proof-v1
 
 claim lemma StreamingUtf8.append_offer {
-  subject c4e1c12efa5139c56e291f2014ded099230a6f621610777240ccb809608b50ef
+  subject 0c25c87e84557d9111aaa618ce816d5d4e4e88f4d0c16bfcd3547f0ab7b621ad
   root 35ae0bd0f7d05dd245ab4add09f8995d173b260496bc8c962a9f6415d89d6dc3
 }
 
 claim lemma StreamingUtf8.same_scalar_lead {
-  subject 605c15c1e38dfddbe9310a530e49ab1f9590b8cc4f83eff2516da139f00b2119
+  subject e6b2209f3a783332e9fd1763a995a4a94c743566231315ad6a6556b83c19545a
   root 5d5ce62b28a29144f7e0551c2e109e3a3a7d9578667beb6018cd358164aeb246
   root 81199b672c6c95afaeaf2cfecbfe5052d3adc140bb16d12bac1e85342f8c7605
   root 7c1a8e0b18cc10f2da2325a21fc7caa9f66e6b56a5f35552769015601f016719
@@ -34,7 +34,7 @@ claim lemma StreamingUtf8.same_scalar_lead {
 }
 
 claim lemma StreamingUtf8.same_scalar_lower {
-  subject c41e3a396305308336e51dd16ba7cce29621530e3ba45a696972146ea43eac9f
+  subject 8ddbfc19b7b8e110b289d8a2e593f2b123dda14936bab1fb016bb63d07b2d4e6
   root a90a405544f61b9709b4c6bd9233a8c034fabbb1efedbe5b4ba6f72af049c365
   root d804ea9f3636dd2914f7bb6551fd54c3a92c91b821b319dbe129f25dc2d209ca
   root ae88193387037660d21431dd12c5e760fca229e1da03813b72a1303fd13a471f
@@ -52,7 +52,7 @@ claim lemma StreamingUtf8.same_scalar_lower {
 }
 
 claim lemma StreamingUtf8.same_scalar_remaining {
-  subject 5f5b106128260d7cc631c322664ef53cf1fcc55357129534a709488dc0b93f51
+  subject e9201a0662e49866a1e52cf48c50a3f7cd9eb5f644223d7e9bdb009809a05908
   root f287ae3392b08aa06436d5105b03e958ba23d5bd0ec9b000bb6234ef4220093d
   root c86d6f0ae0e77aac8afa8459c9c70e0ced12e892a6b797847c14677b96c0285e
   root 396e14b0654ed13a8403a49e68c9fc2c6eb548bc2e475952dedcadca01d06198
@@ -64,7 +64,7 @@ claim lemma StreamingUtf8.same_scalar_remaining {
 }
 
 claim lemma StreamingUtf8.same_scalar_upper {
-  subject 495abc67d4999017c9f5ed530577e7c8cdf844ae26f0ae25b0382e014beea2af
+  subject 3bb5940fdb76f558946d028dd5afc15f28acae87b67283988d2d44bb95e240f4
   root 7e47eb2cdaa60f62c010009144096973539c69f7bbf4f71fc48ed4ff81897601
   root 1ca8930ec00b3047ffaae9b79a7e20c59dd4741729f660eed6e8d697967a2d17
   root f46e13191482e883bebce062df98768c7965bbd8423083403f57c985ea5591f3

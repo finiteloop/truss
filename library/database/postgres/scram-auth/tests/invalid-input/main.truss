@@ -15,8 +15,14 @@ function verify_code(expected: &Slice<UInt8>, encoded: &Slice<UInt8>) -> Verific
     imports A = PostgresScramAuth effects { read(expected), read(encoded) }
 {
     match A.verify_server(expected, encoded) {
-        ScramVerified => VerificationCode.Verified,
-        ScramSignatureMismatch => VerificationCode.Mismatch,
+        ScramVerified => {
+            proof { assert encoded[42] != '=' and encoded[43] == '=' }
+            VerificationCode.Verified
+        },
+        ScramSignatureMismatch => {
+            proof { assert encoded[42] != '=' and encoded[43] == '=' }
+            VerificationCode.Mismatch
+        },
         InvalidScramVerifier => VerificationCode.Invalid,
     }
 }
@@ -66,6 +72,7 @@ function main() -> UInt8 {
     if verify_code(&expected, &"6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G==") != VerificationCode.Invalid { return 5 }
     if verify_code(&expected[0..31], &actual) != VerificationCode.Invalid { return 6 }
     if verify_code(&expected, &"YQ==") != VerificationCode.Invalid { return 7 }
+    if verify_code(&expected, &"6rriTRBi23WpRR/wtup+mMhUZUn/dB5nLTJRsjl95G4A") != VerificationCode.Invalid { return 10 }
 
     let mutable index: UnsignedWord = 0
     while index < 32 invariant index <= 32 {

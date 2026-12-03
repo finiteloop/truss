@@ -1947,7 +1947,8 @@ function package_affine_init(state: &Slice<UnsignedWord>, id: UnsignedWord, mach
     if package_affine_initial_rows(rows, symbols) == false { return false }
     let signature = function_record(id)
     world[1] = machine.entry_cells
-    world[PACKAGE_AFFINE_READONLY_MODEL] = if package_affine_readonly_model_views(state, id) { 1 } else { 0 }
+    world[PACKAGE_AFFINE_READONLY_MODEL] = if package_affine_readonly_model_views(state, id)
+        or package_affine_readonly_byte_scope(state, id) { 1 } else { 0 }
     world[PACKAGE_AFFINE_OWNED_WORD_MODEL] = if package_affine_owned_word_scope(state, id) { 1 } else { 0 }
     let record_pair = package_affine_exact_owner_pair(state, signature)
     world[PACKAGE_AFFINE_SCOPED_OWNER] = if package_affine_scoped_owner_product(state, signature) { 1 } else { 0 }

@@ -4,8 +4,9 @@
 
 use crate::ir::{Element, Ty};
 
+use super::block_history::HistoryMessage;
 use super::sequence::SequenceSpan;
-use super::{ByteWindow, Check, Checker, Linear, RangeEquality, State};
+use super::{ByteParts, ByteWindow, Check, Checker, Linear, RangeEquality, State};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BlockDigestOperation {
@@ -44,10 +45,66 @@ pub(crate) struct BlockDigestSpec {
 pub(super) struct BlockDigest {
     pub(super) config: BlockDigestConfig,
     pub(super) output: SequenceSpan,
-    pub(super) input: SequenceSpan,
+    pub(super) input: DigestMessage,
+}
+
+#[derive(Clone)]
+pub(super) struct DigestMessage {
+    history: HistoryMessage,
+    pub(super) count: Linear,
+}
+
+impl DigestMessage {
+    pub(super) fn single(window: SequenceSpan) -> Self {
+        Self {
+            history: HistoryMessage::single(window.start),
+            count: window.count,
+        }
+    }
 }
 
 impl Checker<'_> {
+    pub(super) fn digest_message(
+        &mut self,
+        state: &mut State,
+        parts: &ByteParts,
+        assume: bool,
+        old: bool,
+    ) -> Check<Option<DigestMessage>> {
+        let Some(first) = self.history_transcript_window(state, &parts.first, assume, old)? else {
+            return Ok(None);
+        };
+        let Some(last) = &parts.last else {
+            return Ok(Some(DigestMessage::single(first)));
+        };
+        let Some(last) = self.history_transcript_window(state, last, assume, old)? else {
+            return Ok(None);
+        };
+        Ok(Some(DigestMessage {
+            count: first.count.clone().add(last.count)?,
+            history: HistoryMessage {
+                start: first.start,
+                suffix: Some((first.count, last.start)),
+            },
+        }))
+    }
+
+    pub(super) fn same_digest_message(
+        &mut self,
+        state: &State,
+        left: &DigestMessage,
+        right: &DigestMessage,
+    ) -> Check<bool> {
+        let zero = Linear::constant(0);
+        Ok(self.equal_index(state, &left.count, &right.count)?
+            && self.history_windows_equal(
+                state,
+                (&left.history, &zero),
+                (&right.history, &zero),
+                left.count.clone(),
+            )?)
+    }
+
     pub(super) fn apply_block_digest(
         &mut self,
         mut state: State,
@@ -79,7 +136,7 @@ impl Checker<'_> {
         let wanted = BlockDigest {
             config: spec.config.clone(),
             output,
-            input,
+            input: DigestMessage::single(input),
         };
         let expected_length =
             Linear::constant(i128::from(wanted.config.bits / 8) * wanted.config.seed.len() as i128);
@@ -142,7 +199,7 @@ impl Checker<'_> {
     ) -> Check<bool> {
         for known in &state.block_digests {
             if self.compatible_digest_configs(&known.config, &wanted.config)
-                && self.same_digest_window(state, &known.input, &wanted.input)?
+                && self.same_digest_message(state, &known.input, &wanted.input)?
                 && self.same_digest_window(state, &known.output, &wanted.output)?
             {
                 return Ok(true);

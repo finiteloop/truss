@@ -320,6 +320,26 @@ record PackageAffineWindowDecision {
     valid: Bool, known: Bool, call_entry: Bool, unreachable: Bool, window: PackageAffineWindow,
 }
 
+// Record the source's entry bytes only while a checked copy relation still
+// holds to its current, unchanged bytes.
+function package_affine_copied_snapshot(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, wanted: &PackageAffineWindow) -> Bool
+    effects { read(rows), write(rows), read(world), read(wanted) } {
+    let left_entry = package_affine_entry_snapshot(wanted.left_origin)
+    let right_entry = package_affine_entry_snapshot(wanted.right_origin)
+    if left_entry == right_entry or package_affine_snapshot_pair(wanted) { return false }
+    let origin = if left_entry { wanted.left_origin } else { wanted.right_origin }
+    let base = origin - PACKAGE_AFFINE_LOCAL_LIMIT
+    let offset = if left_entry { wanted.left_offset } else { wanted.right_offset }
+    let frame_range = PackageAffineWriteRange { origin: base, offset: offset, count: wanted.count }
+    if package_affine_snapshot_preserved(rows, symbols, world, frame, &frame_range,
+        world[frame + PACKAGE_AFFINE_SNAPSHOT_COUNT], true) == false { return false }
+    let live = PackageAffineWindow { left_origin: if left_entry { base } else { wanted.left_origin },
+        left_offset: wanted.left_offset, right_origin: if right_entry { base } else { wanted.right_origin },
+        right_offset: wanted.right_offset, count: wanted.count }
+    package_affine_seen_window(rows, symbols, world, frame, &live)
+}
+
 function package_affine_evaluate_window(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
     world: &mutable Slice<UnsignedWord>, frame: UnsignedWord, assumed: Bool, leaves: &mutable Slice<UInt8>, roots: &mutable Slice<UnsignedWord>)
     -> PackageAffineWindowDecision
@@ -347,7 +367,7 @@ function package_affine_evaluate_window(rows: &mutable Slice<UnsignedWord>, symb
     let wanted = PackageAffineWindow { left_origin: left, left_offset: first, right_origin: right, right_offset: second, count: count }
     if package_affine_entry_snapshot(left) or package_affine_entry_snapshot(right) {
         if left == PACKAGE_AFFINE_FILE_IMAGE or right == PACKAGE_AFFINE_FILE_IMAGE { return invalid }
-        if left modulo PACKAGE_AFFINE_LOCAL_LIMIT != right modulo PACKAGE_AFFINE_LOCAL_LIMIT
+        if package_affine_entry_snapshot(left) and package_affine_entry_snapshot(right) and left != right
             or package_affine_snapshot_pair(&wanted) and package_affine_storage_snapshot(&world, &wanted) == false
             and package_affine_exact_equality(rows, symbols, &world, frame, first, second) == false {
             return invalid
@@ -399,9 +419,15 @@ function package_affine_evaluate_window(rows: &mutable Slice<UnsignedWord>, symb
     if package_affine_window_prior(rows, symbols, &world, frame, &wanted) {
         return PackageAffineWindowDecision { unreachable: false, valid: true, known: true, call_entry: false, window: wanted }
     }
-    let observed = package_affine_window_observed(rows, symbols, &world, frame, &wanted)
-        or package_affine_composed_window(rows, symbols, &world, frame, &wanted)
-        or package_affine_storage_contained_window(rows, symbols, &world, frame, &wanted)
+    let snapshot = package_affine_entry_snapshot(left) or package_affine_entry_snapshot(right)
+    let observed = if snapshot and left modulo PACKAGE_AFFINE_LOCAL_LIMIT != right modulo PACKAGE_AFFINE_LOCAL_LIMIT {
+        package_affine_copied_snapshot(rows, symbols, &world, frame, &wanted)
+    } else {
+        package_affine_window_observed(rows, symbols, &world, frame, &wanted)
+            or package_affine_packed_histories_equal(rows, symbols, &world, frame, &wanted)
+            or package_affine_composed_window(rows, symbols, &world, frame, &wanted)
+            or package_affine_storage_contained_window(rows, symbols, &world, frame, &wanted)
+    }
     if observed and package_affine_record_window(world, frame, &wanted) == false { return invalid }
     PackageAffineWindowDecision { unreachable: false, valid: true, known: observed, call_entry: false, window: wanted }
 }
@@ -674,7 +700,12 @@ function package_affine_write_window(rows: &mutable Slice<UnsignedWord>, symbols
                 };
             };
             if keep and package_affine_record_window(world, frame, &current) == false { return false }
-        } else if left != right {
+        } else if left and right {
+            // Both current views survive only if the store misses both windows.
+            if package_affine_proved_disjoint(rows, symbols, &world, frame, &write, current.left_offset, current.count)
+                and package_affine_proved_disjoint(rows, symbols, &world, frame, &write, current.right_offset, current.count)
+                and package_affine_record_window(world, frame, &current) == false { return false }
+        } else {
             let destination = if left { current.left_offset } else { current.right_offset }
             let source = if left { current.right_offset } else { current.left_offset }
             let source_origin = if left { current.right_origin } else { current.left_origin }

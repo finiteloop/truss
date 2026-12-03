@@ -1,5 +1,5 @@
 truss-proof-v1
 
 claim lemma Sha256.digest_agrees {
-  subject de8646e6f874b8f50d72575cb5b16a7ee4d05929adf25740debf433583621ed9
+  subject 475e14b6d4aec776dc3698ae3a7dedb929104c6377517a6e38bac9c3903bc786
 }

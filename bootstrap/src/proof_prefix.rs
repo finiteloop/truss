@@ -174,6 +174,7 @@ pub(super) struct PrefixEvidence {
 #[derive(Clone, PartialEq, Eq)]
 enum Threshold {
     Fixed(Linear),
+    Boolean(Prop),
     RelativeTo(Linear),
     Adjacent,
     HeapChild { offset: u8, origin: Linear },
@@ -200,7 +201,7 @@ impl Threshold {
                     .sub(origin.clone())?
                     .add(Linear::constant(i128::from(*offset)))?,
             ),
-            Self::Fixed(_) | Self::RelativeTo(_) | Self::Lookup(_) => None,
+            Self::Fixed(_) | Self::Boolean(_) | Self::RelativeTo(_) | Self::Lookup(_) => None,
         })
     }
 
@@ -227,7 +228,10 @@ impl PrefixEvidence {
         let threshold = match &self.rhs {
             Threshold::Fixed(value) => value.clone(),
             Threshold::RelativeTo(start) => point.sub(start.clone())?,
-            Threshold::Adjacent | Threshold::HeapChild { .. } | Threshold::Lookup(_) => {
+            Threshold::Boolean(_)
+            | Threshold::Adjacent
+            | Threshold::HeapChild { .. }
+            | Threshold::Lookup(_) => {
                 return Err("sequence comparison requires another point observation".into());
             }
         };
@@ -520,6 +524,14 @@ impl Checker<'_> {
             )?
             .ok_or("universal prefix needs a tracked sequence backing")?;
         let rhs = match &spec.rhs {
+            PrefixRhs::Fixed(term)
+                if matches!(
+                    spec.projection,
+                    PrefixProjection::Record { ty: Ty::Bool, .. }
+                ) =>
+            {
+                Threshold::Boolean(self.proof_boolean_term(&mut state, term, old)?)
+            }
             PrefixRhs::Fixed(term) => Threshold::Fixed(self.proof_term(&mut state, term, old)?),
             PrefixRhs::Index => Threshold::RelativeTo(start.index.clone()),
             PrefixRhs::Adjacent => Threshold::Adjacent,
@@ -640,6 +652,28 @@ impl Checker<'_> {
                 Some(shift) => shift.add(witness)?,
                 None => witness,
             };
+            if let Threshold::Boolean(threshold) = &claim.rhs {
+                let PrefixProjection::Record {
+                    record,
+                    offset,
+                    ty: Ty::Bool,
+                } = claim.projection
+                else {
+                    return Err("boolean universal needs a boolean record field".into());
+                };
+                let words =
+                    self.read_record_sequence(&mut state, &view, index, record, entry_view)?;
+                let word = words
+                    .get(offset)
+                    .ok_or("universal field exceeds its record")?;
+                let value = state.boolean_word(word.clone())?;
+                let comparison = Prop::EqualBool(
+                    Box::new(value),
+                    Box::new(threshold.clone()),
+                    claim.comparison == Comparison::Equal,
+                );
+                return self.assume(state, &comparison, true);
+            }
             let value =
                 self.projected_prefix_point(&mut state, &view, index.clone(), &claim, entry_view)?;
             if let Threshold::Lookup(lookup) = &claim.rhs {
@@ -1273,6 +1307,40 @@ impl Checker<'_> {
         mut covered: Prop,
         guarded: bool,
     ) -> Check<Prop> {
+        if let Threshold::Boolean(threshold) = &goal.rhs {
+            let PrefixProjection::Record {
+                offset,
+                ty: Ty::Bool,
+                ..
+            } = goal.projection
+            else {
+                return Err("boolean universal needs a boolean record field".into());
+            };
+            let observations = self
+                .record_reads
+                .get(&goal.version)
+                .cloned()
+                .unwrap_or_default();
+            for (point, words) in observations {
+                self.step()?;
+                let word = words
+                    .get(offset)
+                    .ok_or("universal field exceeds its record")?;
+                let value = state.boolean_word(word.clone())?;
+                let comparison = Prop::EqualBool(
+                    Box::new(value),
+                    Box::new(threshold.clone()),
+                    goal.comparison == Comparison::Equal,
+                );
+                if self.prefix_implied(state, &comparison)? {
+                    covered = union(
+                        covered,
+                        Prop::Compare(Comparison::Equal, index.clone().sub(point)?),
+                    );
+                }
+            }
+            return Ok(covered);
+        }
         let mut observations = self.prefix_observations(state, goal)?;
         if guarded {
             // A repaired incoming edge can have a retained parent and a

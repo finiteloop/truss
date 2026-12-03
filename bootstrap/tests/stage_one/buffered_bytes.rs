@@ -68,26 +68,24 @@ function zero_transfers(
         fs::remove_dir_all(package.join("build")).unwrap();
     }
 
-    let provider =
-        package.join("packages/truss/io/buffered-bytes/inline/1.0.0/inline_buffered_bytes.truss");
+    let fresh = fresh_provider(&fixture, "io/buffered-bytes/inline");
+    let provider = fresh.join("inline_buffered_bytes.truss");
     let original = fs::read_to_string(&provider).unwrap();
     let overwritten = original.replace(
         "&mutable buffer[last..last + length]",
         "&mutable buffer[0..length]",
     );
     assert_ne!(overwritten, original);
-    fs::write(provider, overwritten).unwrap();
-    succeed(provider_cli(&package, "lock", &[]));
     for compiler in compilers {
-        let output = command(compiler, &["check"]);
-        assert!(
-            !output.status.success(),
-            "{} accepted an overlapping write",
-            compiler.display()
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("source verification failed"),
-            "{output:?}"
+        fs::write(&provider, &original).unwrap();
+        succeed(check_provider_source(compiler, &fresh));
+        fs::write(&provider, &overwritten).unwrap();
+        assert_rejected(
+            &check_provider_source(compiler, &fresh),
+            &[
+                "source verification failed",
+                "could not derive a required package.proof witness",
+            ],
         );
     }
 }

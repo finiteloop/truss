@@ -40,6 +40,7 @@ implementation InlineBase64 of Base64 {
         let tail = input.len - packed
         let needed_blocks = if tail == 0 { blocks } else { blocks + 1 }
         if needed_blocks > output.len / 4 { return InsufficientSpace }
+        let count = 4 * needed_blocks
         let mutable block: UnsignedWord = 0
         while block < blocks
             invariant block <= blocks and 3 * blocks <= input.len and 4 * blocks <= output.len
@@ -51,24 +52,33 @@ implementation InlineBase64 of Base64 {
         if tail != 0 {
             encode_block(&input[packed..input.len], &mutable output[4 * blocks..4 * blocks + 4]);
         }
-        Written(4 * needed_blocks)
+        Written(count)
     }
 
     // Return the decoded byte count in this block, or zero if its spelling is invalid.
-    private function block_length(input: &Slice<UInt8>, final_block: Bool) -> UnsignedWord
+    private function block_length(input: &Slice<UInt8>, start: UnsignedWord, final_block: Bool) -> UnsignedWord
         effects { read(input) }
-        requires input.len == 4
+        requires to_natural(start) + 4 <= input.len
         ensures result <= 3 and (if final_block == false { result == 0 or result == 3 } else { true })
+            and (if result == 0 { true } else {
+                if input[start + 3] == '=' {
+                    if input[start + 2] == '=' { result == 1 } else { result == 2 }
+                } else { result == 3 }
+            })
         terminates
     {
-        let first = digit(input[0])
-        let second = digit(input[1])
-        let third = digit(input[2])
-        let fourth = digit(input[3])
+        let first = digit(input[start])
+        let second = digit(input[start + 1])
+        let third = digit(input[start + 2])
+        let fourth = digit(input[start + 3])
         if first == 64 or second == 64 { return 0 }
-        if third < 64 and fourth < 64 { return 3 }
-        if final_block == false or input[3] != '=' { return 0 }
-        if input[2] == '=' and second modulo 16 == 0 { return 1 }
+        if input[start + 3] != '=' {
+            return if third < 64 and fourth < 64 { 3 } else { 0 }
+        }
+        if final_block == false { return 0 }
+        if input[start + 2] == '=' {
+            return if second modulo 16 == 0 { 1 } else { 0 }
+        }
         if third < 64 and third modulo 4 == 0 { return 2 }
         0
     }
@@ -82,15 +92,47 @@ implementation InlineBase64 of Base64 {
         let second = digit(input[1]) modulo 64
         let third = digit(input[2]) modulo 64
         let fourth = digit(input[3]) modulo 64
-        output[0] = UInt8(4 * first + second / 16)
-        if output.len > 1 { output[1] = UInt8(16 * (second modulo 16) + third / 4) }
-        if output.len > 2 { output[2] = UInt8(64 * (third modulo 4) + fourth) }
+        decode_sextets(output, first, second, third, fourth)
+    }
+
+    // The returned byte prefix is the high part of the four packed sextets.
+    private function decode_sextets(output: &mutable Slice<UInt8>, first: UnsignedWord,
+        second: UnsignedWord, third: UnsignedWord, fourth: UnsignedWord) -> ()
+        effects { write(output) }
+        requires output.len > 0 and output.len <= 3
+        requires first < 64 and second < 64 and third < 64 and fourth < 64
+        ensures 16 * to_natural(output[0]) <= 64 * to_natural(first) + to_natural(second)
+            and 64 * to_natural(first) + to_natural(second) < 16 * (to_natural(output[0]) + 1)
+            and (if output.len > 1 {
+                4 * (256 * to_natural(output[0]) + to_natural(output[1]))
+                    <= 4096 * to_natural(first) + 64 * to_natural(second) + to_natural(third)
+                    and 4096 * to_natural(first) + 64 * to_natural(second) + to_natural(third)
+                    < 4 * (256 * to_natural(output[0]) + to_natural(output[1]) + 1)
+            } else { true })
+        and (if output.len > 2 {
+            65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2])
+                == 262144 * to_natural(first) + 4096 * to_natural(second)
+                + 64 * to_natural(third) + to_natural(fourth)
+        } else { true })
+        terminates
+    {
+        let second_high = second / 16
+        let second_low = second - 16 * second_high
+        let third_high = third / 4
+        let third_low = third - 4 * third_high
+        output[0] = UInt8(4 * first + second_high)
+        if output.len > 1 { output[1] = UInt8(16 * second_low + third_high) }
+        if output.len > 2 { output[2] = UInt8(64 * third_low + fourth) }
     }
 
     private function check_blocks(input: &Slice<UInt8>, full: UnsignedWord) -> UnsignedWord
         effects { read(input) }
         requires 4 * full + 4 == input.len
-        ensures result <= 3
+        ensures result <= 3 and (if result == 0 { true } else {
+            if input[input.len - 1] == '=' {
+                if input[input.len - 2] == '=' { result == 1 } else { result == 2 }
+            } else { result == 3 }
+        })
         terminates
     {
         let mutable checked: UnsignedWord = 0
@@ -98,10 +140,10 @@ implementation InlineBase64 of Base64 {
             invariant checked <= full and 4 * full + 4 == input.len
             decreases full - checked
         {
-            if block_length(&input[4 * checked..4 * checked + 4], false) == 0 { return 0 }
+            if block_length(input, 4 * checked, false) == 0 { return 0 }
             checked = checked + 1
         }
-        block_length(&input[4 * full..input.len], true)
+        block_length(input, input.len - 4, true)
     }
 
     function decode(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result {
@@ -116,6 +158,10 @@ implementation InlineBase64 of Base64 {
         let mutable at: UnsignedWord = 0
         while at < full
             invariant at <= full and 4 * blocks == input.len and count <= output.len
+            invariant 1 <= tail and tail <= 3 and count == 3 * full + tail
+            invariant if input[input.len - 1] == '=' {
+                if input[input.len - 2] == '=' { tail == 1 } else { tail == 2 }
+            } else { tail == 3 }
             decreases full - at
         {
             decode_block(&input[4 * at..4 * at + 4], &mutable output[3 * at..3 * at + 3]);

@@ -30,9 +30,9 @@ claim operation InlineDnsResolver.publish_chain {
 }
 
 claim support InlineDnsResolver.collect {
-  subject c8c873435e6bfb823e3fc4ffa67579d70ec25269fe9eff1e5109de241e158140
-  root d62e218a9680d488d210eb31979b4323810d3aa1fb43230e85a002318b5dd7f8
-  root bc722981a58e3c487d57ef4337a0882157d9dd00fe14f355b28334b11a0e3773
+  subject 055ede93745f6850d9e804ca0e60331fe85256367267fff236cd273bfbe6e2fd
+  root 0eeb0c5500ab1a85fddbed864ace19e06f27347f90d34d63610d30924db320c9
+  root c9b754835b3cddc24f8b629191915f0f23c4b14f8c903b764cacd44631cd3f4f
 }
 
 claim support InlineDnsResolver.same_peer {
@@ -47,8 +47,8 @@ claim support InlineDnsResolver.write_address {
   subject 5b8172c3b4d5bdc2b5b44d1273010437c0cddb0327719dfc7c3c40c3518643ac
 }
 
-witness affine d62e218a9680d488d210eb31979b4323810d3aa1fb43230e85a002318b5dd7f8 for 49fe20e31eac6b678e7ea9f8dde3ba901704245b87e0691d86e4a06c5c5ed50c {
-  premise 3
+witness affine 0eeb0c5500ab1a85fddbed864ace19e06f27347f90d34d63610d30924db320c9 for 13e708344b5f0a2966fca94f4655fe464bad9224816729f308f5951b61975621 {
+  premise 2
   premise 11
   negated-goal
   combine 1 * @1 + 1 * @2
@@ -69,9 +69,9 @@ witness affine 1e4996c39ff58883eaa62e602ce566ce22c7d576f42fef45eab69160c1d3dbfc 
   combine 1 * @0 + 1 * @1
 }
 
-witness affine bc722981a58e3c487d57ef4337a0882157d9dd00fe14f355b28334b11a0e3773 for 997d76163de1d5b4eb320d83295e626ed732716427509fac521051ff26e81ecd {
-  premise 2
-  premise 10
+witness affine c9b754835b3cddc24f8b629191915f0f23c4b14f8c903b764cacd44631cd3f4f for 95f1766d7a4db15d67238c91480a45491f984ca7ac25a76ae4795b311c417cb3 {
+  premise 4
+  premise 12
   negated-goal
   combine 1 * @1 + 1 * @2
   combine 1 * @3 + 1 * @0

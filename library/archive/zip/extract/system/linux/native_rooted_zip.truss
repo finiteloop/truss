@@ -225,13 +225,16 @@ implementation NativeRootedZip of RootedZip {
         publication_failed(RootedZipCleanupUncertain, 0)
     }
 
-    private function report(status: RootedZipStatus, members: UnsignedWord, bytes: UnsignedWord, error: UInt32)
+    private function report(status: RootedZipStatus, members: UnsignedWord, bytes: UnsignedWord, error: UInt32,
+        validated: Bool, planned_members: UnsignedWord, planned_bytes: UnsignedWord)
         -> RootedZipReport
         ensures result.members == members and result.bytes == bytes
-            and result.host_error == error
+            and result.host_error == error and result.validated == validated
+            and result.planned_members == planned_members and result.planned_bytes == planned_bytes
         terminates
     {
-        RootedZipReport { status: status, members: members, bytes: bytes, host_error: error }
+        RootedZipReport { status: status, members: members, bytes: bytes, host_error: error,
+            validated: validated, planned_members: planned_members, planned_bytes: planned_bytes }
     }
 
     private function regular_metadata(archive: &Slice<UInt8>, at: UnsignedWord) -> Bool
@@ -270,7 +273,8 @@ implementation NativeRootedZip of RootedZip {
         M.starts_with(second, 0, first)
     }
 
-    private function conflicting(archive: &Slice<UInt8>, earlier: &Z.Zip64Entry, candidate: &Z.Zip64Entry) -> RootedZipStatus
+    private function conflicting(archive: &Slice<UInt8>, earlier: &Z.Zip64Entry, candidate: &Z.Zip64Entry,
+        earlier_start: UnsignedWord, candidate_start: UnsignedWord) -> RootedZipStatus
         imports Z = Zip64 effects { read(archive), read(earlier), read(candidate) }
         terminates
     {
@@ -282,15 +286,15 @@ implementation NativeRootedZip of RootedZip {
             or path_prefix(&archive[candidate.name_start..candidate.name_end], &archive[earlier.name_start..earlier.name_end]) {
             return RootedZipNameConflict
         }
-        if earlier.data_start < earlier.data_end and candidate.data_start < candidate.data_end
-            and earlier.data_start < candidate.data_end and candidate.data_start < earlier.data_end {
+        if earlier_start < candidate.data_end and candidate_start < earlier.data_end {
             return RootedZipDataOverlap
         }
+        proof { assert earlier.data_end <= candidate_start or candidate.data_end <= earlier_start }
         RootedZipComplete
     }
 
     private function earlier_conflict(archive: &Slice<UInt8>, start: Z.Zip64Cursor,
-        candidate: &Z.Zip64Entry, members: UnsignedWord) -> RootedZipStatus
+        candidate: &Z.Zip64Entry, candidate_start: UnsignedWord, members: UnsignedWord) -> RootedZipStatus
         imports Z = Zip64 effects { read(archive), read(candidate) } terminates
     {
         let mutable cursor = start
@@ -299,7 +303,9 @@ implementation NativeRootedZip of RootedZip {
             match Z.next(archive, cursor) {
                 Zip64EntryReady(item) => {
                     let earlier = item.entry
-                    let status = conflicting(archive, &earlier, candidate)
+                    let local = Z.local_record_start(archive, cursor.at, start)
+                    if local.found == false or local.offset >= earlier.data_start { return RootedZipInvalidArchive }
+                    let status = conflicting(archive, &earlier, candidate, local.offset, candidate_start)
                     if status != RootedZipComplete { return status }
                     cursor = item.rest
                 },
@@ -332,7 +338,9 @@ implementation NativeRootedZip of RootedZip {
         if regular_metadata(archive, at) == false { return RootedZipUnsupported }
         if entry.name_start >= entry.name_end or entry.name_end > archive.len { return RootedZipInvalidArchive }
         if safe_name(&archive[entry.name_start..entry.name_end], components) == false { return RootedZipUnsafeName }
-        let status = earlier_conflict(archive, initial, &entry, members)
+        let local = Z.local_record_start(archive, at, initial)
+        if local.found == false or local.offset >= entry.data_start { return RootedZipInvalidArchive }
+        let status = earlier_conflict(archive, initial, &entry, local.offset, members)
         if status != RootedZipComplete { return status }
         validate_data(archive, entry, scratch)
     }
@@ -378,8 +386,8 @@ implementation NativeRootedZip of RootedZip {
     {
         let crc: UInt32 = if fields[5] <= 4294967295 { UInt32(fields[5]) } else { 0 }
         let method: UInt16 = if fields[6] == 0 { 0 } else { 8 }
-        Z.Zip64Entry { name_start: fields[0], name_end: fields[1], data_start: fields[2],
-            data_end: fields[3], size: fields[4], crc32: crc, method: method }
+        Z.Zip64Entry { name_start: fields[0], name_end: fields[1],
+            data_start: fields[2], data_end: fields[3], size: fields[4], crc32: crc, method: method }
     }
 
     private function preflight_finish(archive: &Slice<UInt8>, cursor: Z.Zip64Cursor, total: UnsignedWord)
@@ -458,6 +466,7 @@ implementation NativeRootedZip of RootedZip {
         ensures result.members <= count and result.bytes <= bytes
             and (if result.members == 0 { result.bytes == 0 } else { true })
             and (if result.members == count { result.bytes == bytes } else { true })
+            and result.validated and result.planned_members == count and result.planned_bytes == bytes
     {
         let mutable members: UnsignedWord = 0
         let mutable total: UnsignedWord = 0
@@ -470,34 +479,34 @@ implementation NativeRootedZip of RootedZip {
             let entry = planned_entry(&plan[at..at + MEMBER_WORDS])
             let available = bytes - total
             if entry.size > available or (members + 1 == count and entry.size != available) {
-                return report(RootedZipBudget, members, total, 0)
+                return report(RootedZipBudget, members, total, 0, true, count, bytes)
             }
             let installed = publish_entry(root, archive, entry, scratch, components)
-            if installed.complete == false { return report(installed.status, members, total, installed.error) }
+            if installed.complete == false { return report(installed.status, members, total, installed.error, true, count, bytes) }
             total = total + installed.bytes
             members = members + 1
         }
-        report(RootedZipComplete, members, total, 0)
+        report(RootedZipComplete, members, total, 0, true, count, bytes)
     }
 
     function extract(root: &Slice<UInt8>, archive: &Slice<UInt8>, scratch: &mutable Slice<UInt8>,
         limits: RootedZipLimits) -> RootedZipReport imports Z = Zip64
     {
         if limits.members > MEMBER_LIMIT or limits.components == 0 or limits.components > COMPONENT_LIMIT {
-            return report(RootedZipBudget, 0, 0, 0)
+            return report(RootedZipBudget, 0, 0, 0, false, 0, 0)
         }
         let initial = match Z.open(archive) {
             Zip64Opened(cursor) => cursor,
-            Zip64DirectoryMissing => { return report(RootedZipInvalidArchive, 0, 0, 0) },
-            Zip64DirectoryMalformed => { return report(RootedZipInvalidArchive, 0, 0, 0) },
-            Zip64DirectoryUnsupported => { return report(RootedZipUnsupported, 0, 0, 0) },
+            Zip64DirectoryMissing => { return report(RootedZipInvalidArchive, 0, 0, 0, false, 0, 0) },
+            Zip64DirectoryMalformed => { return report(RootedZipInvalidArchive, 0, 0, 0, false, 0, 0) },
+            Zip64DirectoryUnsupported => { return report(RootedZipUnsupported, 0, 0, 0, false, 0, 0) },
         }
-        if initial.remaining > limits.members { return report(RootedZipBudget, 0, 0, 0) }
+        if initial.remaining > limits.members { return report(RootedZipBudget, 0, 0, 0, false, 0, 0) }
         let count = initial.remaining
         let end = MEMBER_WORDS * count
         let mutable plan: [UnsignedWord; PLAN_WORDS] = [0; PLAN_WORDS]
         let checked = preflight(archive, initial, limits, scratch, &mutable plan[0..end])
-        if checked.complete == false { return report(checked.status, 0, 0, 0) }
+        if checked.complete == false { return report(checked.status, 0, 0, 0, false, 0, 0) }
         publish_all(root, archive, &plan[0..end], scratch, count, checked.bytes, limits.components)
     }
 }

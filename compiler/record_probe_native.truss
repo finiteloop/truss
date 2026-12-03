@@ -43,8 +43,8 @@ function a64_record_probe_shape(words: &Slice<UnsignedWord>) -> Bool effects { r
         4, 4, 0, 0,
         // Load both fields, then test empty count or matching key.
         51, A64_RECORD_PROBE_LAYOUT, 0, 0,
-        5, 7, 0, 0,
-        5, 6, 0, 0,
+        5, 7, 64, 0,
+        5, 6, 64, 0,
         4, 7, 0, 0,
         3, 0, 0, 0,
         30, 64, 0, 0,

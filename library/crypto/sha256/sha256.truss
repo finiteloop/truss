@@ -126,11 +126,18 @@ contract Sha256 {
         } else { result == false and unchanged(output) }
         terminates
 
+    model predicate digest_pair_prefix(output: &Slice<UInt8>, first: &Slice<UInt8>, second: &Slice<UInt8>) {
+        computed_bytes(Sha256VerifiedDefinition.emit_reference, "61ace81f3aee09555acece1cd93b81fa65834f16ab2d822841c6b3e6a566e996",
+            byte_window(output, 0, 32), byte_concat(byte_window(first, 0, first.len), byte_window(second, 0, second.len)),
+            Sha256VerifiedDefinition.emit_reference, "61ace81f3aee09555acece1cd93b81fa65834f16ab2d822841c6b3e6a566e996")
+    }
+
     // Hash two consecutive slices without materializing their concatenation.
     function digest_pair(first: &Slice<UInt8>, second: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Bool
         effects { read(first), read(second), write(output) }
         ensures if to_natural(first.len) + second.len <= 2305843009213693951 and output.len >= 32 {
-            result and same_bytes(output, 32, old(output), 32, output.len - 32)
+            result and digest_pair_prefix(output, first, second)
+                and same_bytes(output, 32, old(output), 32, output.len - 32)
         } else { result == false and unchanged(output) }
         terminates
 

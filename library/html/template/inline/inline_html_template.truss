@@ -146,7 +146,7 @@ implementation InlineHtmlTemplate of HtmlTemplate {
     private function static_value(input: &Slice<UInt8>, start: UnsignedWord, quote: UInt8) -> Piece
         effects { read(input) }
         requires start <= input.len
-        ensures result.end <= input.len and result.kind != SLOT
+        ensures result.end <= input.len and result.kind != SLOT and result.mode == ATTRIBUTES
             and (if result.kind == LITERAL { start < result.end } else { true })
         terminates
     {
@@ -171,10 +171,18 @@ implementation InlineHtmlTemplate of HtmlTemplate {
     }
 
     private function attribute(input: &Slice<UInt8>, name: UnsignedWord) -> Piece
-        imports B = Bytes effects { read(input) }
+        effects { read(input) }
         requires name < input.len
         ensures result.end <= input.len and result.kind != SLOT
             and (if result.kind == LITERAL { name < result.end } else { true })
+            and (if result.mode == ATTRIBUTE_SLOT {
+                2 <= result.end and to_natural(result.end) + 4 < input.len
+                    and input[result.end] == 123 and input[result.end + 1] == 123
+                    and input[result.end + 2] == 125 and input[result.end + 3] == 125
+                    and input[result.end - 2] == '='
+                    and (input[result.end - 1] == 34 or input[result.end - 1] == 39)
+                    and input[result.end + 4] == input[result.end - 1]
+            } else { true })
         terminates
     {
         let end = name_end(input, name)
@@ -187,9 +195,15 @@ implementation InlineHtmlTemplate of HtmlTemplate {
         let quote = input[end + 1]
         if input[end] != '=' or (quote != 34 and quote != 39) { return chunk(CONTEXT, ATTRIBUTES, end) }
         let value = end + 2
-        if input.len - value >= 5 and input[value + 4] == quote and B.starts_with(input, value, &"{{}}") {
+        if input.len - value >= 5 and input[value + 4] == quote and has_slot_marker(input, value) {
             if dynamic == false { return chunk(CONTEXT, ATTRIBUTES, value) }
-            return chunk(LITERAL, ATTRIBUTE_SLOT, value)
+            proof {
+                assert 2 <= value and to_natural(value) + 4 < input.len
+                assert input[value - 2] == '='
+                assert input[value - 1] == quote
+                assert slot_marker(input, value)
+            }
+            return Piece { kind: LITERAL, mode: ATTRIBUTE_SLOT, end: value }
         }
         static_value(input, value, quote)
     }
@@ -214,6 +228,14 @@ implementation InlineHtmlTemplate of HtmlTemplate {
         requires start < input.len
         ensures result.end <= input.len and result.kind != SLOT
             and (if result.kind == LITERAL { start < result.end } else { true })
+            and (if result.mode == ATTRIBUTE_SLOT {
+                2 <= result.end and to_natural(result.end) + 4 < input.len
+                    and input[result.end] == 123 and input[result.end + 1] == 123
+                    and input[result.end + 2] == 125 and input[result.end + 3] == 125
+                    and input[result.end - 2] == '='
+                    and (input[result.end - 1] == 34 or input[result.end - 1] == 39)
+                    and input[result.end + 4] == input[result.end - 1]
+            } else { true })
         terminates
     {
         let name = spaces(input, start)
@@ -314,9 +336,7 @@ implementation InlineHtmlTemplate of HtmlTemplate {
         if U.validate(input).valid == false { return HtmlBinding(slot) }
         let mutable end = at
         let mutable offset: UnsignedWord = 0
-        while offset < input.len
-            invariant offset <= input.len and at <= end and end <= output.len decreases input.len - offset
-        {
+        while offset < input.len invariant offset <= input.len and at <= end and end <= output.len decreases input.len - offset {
             let byte = input[offset]
             if byte == 0 { return HtmlBinding(slot) }
             let count = escape_byte(byte, &mutable output[end..output.len], 0)

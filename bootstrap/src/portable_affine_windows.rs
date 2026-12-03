@@ -387,7 +387,17 @@ pub(super) fn store(path: &mut Path, origin: usize, index: &Linear, value: &Line
         ) {
             (true, false) => (&window.first, &window.second),
             (false, true) => (&window.second, &window.first),
-            (true, true) => continue,
+            (true, true) => {
+                // Both views describe the current bytes. Preserve their equality
+                // only when this store is outside both windows, even if the
+                // windows overlap each other.
+                if proved_disjoint_range(path, &write, &window.first.offset, &window.count)?
+                    && proved_disjoint_range(path, &write, &window.second.offset, &window.count)?
+                {
+                    path.windows.push(window);
+                }
+                continue;
+            }
             (false, false) => {
                 path.windows.push(window);
                 continue;
@@ -524,7 +534,7 @@ fn evaluate_window(
             record_goal(roots, &path.facts, bound.clone())?;
         }
     }
-    if (destination_entry || source_entry) && destination.origin != source.origin {
+    if destination_entry && source_entry && destination.origin != source.origin {
         return Err(OUTSIDE.into());
     }
     let mut first = WindowPosition {
@@ -543,6 +553,7 @@ fn evaluate_window(
     {
         if path.call_preserved_ranges.is_none()
             || first.entry == second.entry
+            || first.origin != second.origin
             || !direct_equality(&path, &first.offset, &second.offset)?
         {
             return Err(OUTSIDE.into());
@@ -1393,7 +1404,43 @@ fn established(path: &Path, window: &EqualWindow) -> Check<WindowProof> {
             return Ok(WindowProof::Derived);
         }
     }
-    if current && composed_window(path, window)?
+    // Compare a copied window to an entry snapshot only after checking that
+    // the source has not changed since entry. The result records an entry
+    // position, so later stores to the source cannot reinterpret this fact.
+    if window.first.origin != window.second.origin && window.first.entry != window.second.entry {
+        let (current, snapshot) = if window.first.entry {
+            (&window.second, &window.first)
+        } else {
+            (&window.first, &window.second)
+        };
+        if let Some(writes) = &path.frame_writes {
+            let mut untouched = true;
+            for write in writes
+                .iter()
+                .filter(|write| write.origin == snapshot.origin)
+            {
+                untouched &= proved_disjoint_range(path, write, &snapshot.offset, &window.count)?;
+            }
+            if untouched
+                && current_windows_equal(
+                    path,
+                    (current.origin, &current.offset),
+                    (snapshot.origin, &snapshot.offset),
+                    &window.count,
+                )?
+            {
+                return Ok(WindowProof::Derived);
+            }
+        }
+    }
+    if current
+        && (composed_window(path, window)?
+            || super::history::packed_equal(
+                path,
+                (window.first.origin, &window.first.offset),
+                (window.second.origin, &window.second.offset),
+                &window.count,
+            )?)
         || storage && contained_window(path, &window.first, &window.second, &window.count)?
     {
         return Ok(WindowProof::Derived);

@@ -64,6 +64,8 @@ const PROOF_RECORD_FIELD_STRIDE: UnsignedWord = 256
 // temporary node before any expression is published to the proof checker.
 const PROOF_QUANTIFIED_SLOT: UnsignedWord = 18446744073709551615
 const PROOF_BYTES_SORT: UnsignedWord = 3
+// Keep the source enum identity in the parser. Its checked value is the tag word.
+const PROOF_ENUM_SORT_BASE: UnsignedWord = 1024
 // An old expression can keep the surrounding clause's rules, but cannot observe its result.
 const PROOF_RESULT_IN_OLD: UnsignedWord = 2
 
@@ -401,14 +403,19 @@ function parse_proof_place(
                 field_ty = state[field + 1]
                 lane = lane + state[field + 2]
             }
-            if integer_type(field_ty) == false { return proof_invalid(state) }
+            let field_sort = if payload_free_enum(&state, field_ty) { PROOF_ENUM_SORT_BASE + field_ty }
+                else if integer_type(field_ty) { 1 }
+                else if field_ty == 2 { 2 }
+                else { 0 }
+            if field_sort == 0 { return proof_invalid(state) }
             if state[PARSER_PROOF_MODEL_VALIDATING] == 0 {
                 if signature { state[function_row + PROOF_RECORD_READS] = 2 }
                 else if state[function_row + PROOF_RECORD_READS] == 0 { state[function_row + PROOF_RECORD_READS] = 1 }
             }
-            let selection = lane * PROOF_RECORD_FIELD_STRIDE + field_ty
+            let word_type = if field_sort >= PROOF_ENUM_SORT_BASE { 64 } else { field_ty }
+            let selection = lane * PROOF_RECORD_FIELD_STRIDE + word_type
             let operation = if place.result_value { PROOF_RESULT_RECORD_INDEX } else { PROOF_RECORD_INDEX }
-            return ParsedProof { node: add_proof_node(state, operation, slot, index.node, selection), sort: 1 }
+            return ParsedProof { node: add_proof_node(state, operation, slot, index.node, selection), sort: field_sort }
         }
         if state[PARSER_PROOF_MODEL_VALIDATING] == 0 {
             if signature { state[function_row + PROOF_INDEXED_READS] = 2 }
@@ -417,18 +424,19 @@ function parse_proof_place(
         let operation = if place.result_value { PROOF_RESULT_INDEX } else { PROOF_INDEX }
         return ParsedProof { node: add_proof_node(state, operation, slot, index.node, element), sort: 1 }
     }
-    let sort = proof_sort(ty)
+    let sort = if payload_free_enum(&state, ty) { PROOF_ENUM_SORT_BASE + ty } else { proof_sort(ty) }
     if sort == 0 { return proof_invalid(state) }
+    let word_type = if sort >= PROOF_ENUM_SORT_BASE { 64 } else { ty }
     if place.result_value {
-        return ParsedProof { node: add_proof_node(state, PROOF_RESULT, place.slot + offset, ty, 0), sort: sort }
+        return ParsedProof { node: add_proof_node(state, PROOF_RESULT, place.slot + offset, word_type, 0), sort: sort }
     }
     if reference {
         return ParsedProof {
-            node: add_proof_node(state, PROOF_BORROWED_FIELD, place.slot, offset, ty),
+            node: add_proof_node(state, PROOF_BORROWED_FIELD, place.slot, offset, word_type),
             sort: sort,
         }
     }
-    ParsedProof { node: add_proof_node(state, PROOF_LOCAL, place.slot + offset, ty, 0), sort: sort }
+    ParsedProof { node: add_proof_node(state, PROOF_LOCAL, place.slot + offset, word_type, 0), sort: sort }
 }
 
 function parse_proof_if(
@@ -449,7 +457,8 @@ function parse_proof_if(
     if no.node == 0 or accept(tokens, state, '}') == false {
         return proof_invalid(state)
     }
-    if yes.sort == PROOF_LEX_SORT or no.sort == PROOF_LEX_SORT { return proof_invalid(state) }
+    if yes.sort == PROOF_LEX_SORT or no.sort == PROOF_LEX_SORT
+        or yes.sort >= PROOF_ENUM_SORT_BASE or no.sort >= PROOF_ENUM_SORT_BASE { return proof_invalid(state) }
     if condition.sort == PROOF_BYTES_SORT or yes.sort >= 2 and no.sort >= 2
         and proof_contains_logical_term(&state, condition.node, 0) {
         if yes.sort < 2 or no.sort < 2 or proof_prefix_requirement(&state, condition.node, 0) == false {
@@ -707,6 +716,85 @@ function parse_proof_stored_element(
     ParsedProof { node: add_proof_node(state, PROOF_STORED_ELEMENT, owner, index.node, value), sort: PROOF_BYTES_SORT }
 }
 
+record ProofIndexedCopy { value: UnsignedWord, sequence: UnsignedWord, index: UnsignedWord, offset: UnsignedWord, ty: UnsignedWord }
+
+function proof_indexed_copy_lanes(
+    state: &mutable Slice<UnsignedWord>, copy: &ProofIndexedCopy,
+) -> UnsignedWord effects { read(state), write(state), read(copy) } {
+    let value = proof_node_row(&state, copy.value)
+    let sequence = proof_node_row(&state, copy.sequence)
+    let mutable pending: [UnsignedWord; MAX_RECORD_SEQUENCE_WORDS] = [0; MAX_RECORD_SEQUENCE_WORDS]
+    pending[0] = copy.ty
+    let mutable count: UnsignedWord = 1
+    let mutable lane: UnsignedWord = 0
+    let mutable equality: UnsignedWord = 0
+    while count != 0 {
+        count = count - 1
+        let next = pending[count]
+        if integer_type(next) or next == 2 or payload_free_enum(&state, next) {
+            let scalar = if payload_free_enum(&state, next) { 64 } else { next }
+            let operation = if state[value + 2] == 2 { PROOF_RESULT } else { PROOF_LOCAL }
+            let point = add_proof_node(state, operation, state[value + 1] + lane, scalar, 0)
+            let left = if state[value + 2] == 1 { add_proof_node(state, PROOF_OLD, point, 0, 0) } else { point }
+            let indexed = if state[sequence + 2] == 1 { PROOF_ENTRY_RECORD_INDEX } else { PROOF_RECORD_INDEX }
+            let selection = (copy.offset + lane) * PROOF_RECORD_FIELD_STRIDE + scalar
+            let right = add_proof_node(state, indexed, state[sequence + 1], copy.index, selection)
+            if left == 0 or right == 0 { return 0 }
+            let equal = add_proof_node(state, 30, left, right, 0)
+            if equal == 0 { return 0 }
+            equality = if equality == 0 { equal } else { proof_conjoin(state, equality, equal) }
+            if equality == 0 { return 0 }
+            lane = lane + 1
+        } else {
+            if aggregate_type(next) == false or owned_type(&state, next) { return 0 }
+            let row = aggregate_layout(&state, aggregate_id(next))
+            if state[row + 4] != 2 or state[row + 6] != 0 { return 0 }
+            let mutable field = state[row + 5]
+            while field > 0 {
+                if count == MAX_RECORD_SEQUENCE_WORDS { return 0 }
+                field = field - 1
+                pending[count] = state[row + LAYOUT_HEADER_WORDS + 3 * field + 1]
+                count = count + 1
+            }
+        }
+    }
+    equality
+}
+
+function proof_parse_indexed_copy(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &mutable Slice<UnsignedWord>,
+    value: UnsignedWord, sequence: UnsignedWord,
+) -> ParsedProof effects { read(input), read(tokens), read(state), write(state) } {
+    let base = proof_node_row(&state, sequence)
+    let view = state[base + 3]
+    let element = if sequence_type(view) { sequence_element(&state, view) } else { 0 }
+    if aggregate_type(element) == false or owned_type(&state, element) or state[base + 2] == 2 {
+        return proof_invalid(state)
+    }
+    let index = parse_proof_expression(input, tokens, state, 0)
+    if index.node == 0 or index.sort != 1 or accept(tokens, state, ']') == false { return proof_invalid(state) }
+    let mutable field_ty = element
+    let mutable lane: UnsignedWord = 0
+    while accept(tokens, state, '.') {
+        let member = state[0]
+        if aggregate_type(field_ty) == false or accept(tokens, state, 1) == false { return proof_invalid(state) }
+        let field = find_record_field(input, tokens, &state, field_ty, member)
+        if field == 0 { return proof_invalid(state) }
+        field_ty = state[field + 1]
+        lane = lane + state[field + 2]
+    }
+    if field_ty != state[proof_node_row(&state, value) + 3] or accept(tokens, state, ')') == false {
+        return proof_invalid(state)
+    }
+    let signature = state[PROOF_SIGNATURE_MODE] != 0
+    let id = if signature { state[SCOPE_SIGNATURE_OWNER] - 1 } else { state[4] }
+    let row = proof_function_row(&state, id)
+    if signature { state[row + PROOF_RECORD_READS] = 2 }
+    else if state[row + PROOF_RECORD_READS] == 0 { state[row + PROOF_RECORD_READS] = 1 }
+    let request = ProofIndexedCopy { value: value, sequence: sequence, index: index.node, offset: lane, ty: field_ty }
+    ParsedProof { node: proof_indexed_copy_lanes(state, &request), sort: 2 }
+}
+
 function parse_proof_same_element_value(
     input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &mutable Slice<UnsignedWord>,
 ) -> ParsedProof effects { read(input), read(tokens), read(state), write(state) } {
@@ -717,7 +805,9 @@ function parse_proof_same_element_value(
     let left = parse_proof_value_operand(input, tokens, state, false)
     if left == 0 or accept(tokens, state, ',') == false { return proof_invalid(state) }
     let right = parse_proof_value_operand(input, tokens, state, false)
-    if right == 0 or accept(tokens, state, ')') == false { return proof_invalid(state) }
+    if right == 0 { return proof_invalid(state) }
+    if accept(tokens, state, '[') { return proof_parse_indexed_copy(input, tokens, state, left, right) }
+    if accept(tokens, state, ')') == false { return proof_invalid(state) }
     let ty = state[proof_node_row(&state, left) + 3]
     if state[proof_node_row(&state, right) + 3] != ty or heap_element(&state, ty) == false {
         return proof_invalid(state)
@@ -1300,12 +1390,12 @@ function proof_substitute_index_term(
     let first = state[row + 1]
     let second = state[row + 2]
     if operation == PROOF_QUANTIFIED_INDEX { return index }
-    if operation == PROOF_LITERAL { return node }
+    if operation == PROOF_LITERAL or operation == PROOF_TRUTH { return node }
     if operation == PROOF_LOCAL or operation == PROOF_RESULT {
-        return if integer_type(second) { node } else { 0 }
+        return if integer_type(second) or second == 2 { node } else { 0 }
     }
     if operation == PROOF_BORROWED_FIELD {
-        return if integer_type(state[row + 3]) { node } else { 0 }
+        return if integer_type(state[row + 3]) or state[row + 3] == 2 { node } else { 0 }
     }
     if operation == PROOF_OLD {
         return if proof_substitute_index_term(state, first, 0, depth + 1, sequence_reads) != 0 { node } else { 0 }
@@ -1934,7 +2024,10 @@ function parse_proof_binary(
         state[0] = state[0] + 1
         let right = parse_proof_expression(input, tokens, state, precedence(operation) + 1)
         if right.node == 0 { return proof_invalid(state) }
-        if left.sort == PROOF_LOGIC_SEQUENCE_SORT or right.sort == PROOF_LOGIC_SEQUENCE_SORT {
+        if left.sort >= PROOF_ENUM_SORT_BASE or right.sort >= PROOF_ENUM_SORT_BASE {
+            if left.sort != right.sort or (operation != 30 and operation != 31) { return proof_invalid(state) }
+            left = ParsedProof { node: add_proof_node(state, operation, left.node, right.node, 0), sort: 2 }
+        } else if left.sort == PROOF_LOGIC_SEQUENCE_SORT or right.sort == PROOF_LOGIC_SEQUENCE_SORT {
             if left.sort != right.sort or operation != 30
                 or proof_logic_sequence_type(&state, left.node) != proof_logic_sequence_type(&state, right.node) {
                 return proof_invalid(state)
@@ -2422,7 +2515,7 @@ function parse_proof_result_arms(
         let block = accept(tokens, state, '{')
         let arm = parse_proof_expression(input, tokens, state, 0)
         state[PARSER_PROOF_BINDER_COUNT] = scope
-        if arm.node == 0 or arm.sort == PROOF_LEX_SORT
+        if arm.node == 0 or arm.sort == PROOF_LEX_SORT or arm.sort >= PROOF_ENUM_SORT_BASE
             or (sort != 0 and arm.sort != sort and (sort < 2 or arm.sort < 2))
             or (block and accept(tokens, state, '}') == false)
         { return proof_invalid(state) }

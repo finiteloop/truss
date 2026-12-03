@@ -52,7 +52,13 @@ function extract(root: &Slice<UInt8>, input: &Slice<UInt8>, mode: UInt8) -> UInt
         bytes: if mode == 'b' { 8 } else { 131072 },
     }
     let capacity: UnsignedWord = if mode == 's' { 4 } else { 8197 }
-    print_report(X.extract(root, input, &mutable scratch[0..capacity], limit))
+    let result = X.extract(root, input, &mutable scratch[0..capacity], limit)
+    proof {
+        assert result.members <= result.planned_members and result.planned_members <= limit.members
+        assert result.bytes <= result.planned_bytes and result.planned_bytes <= limit.bytes
+        assert if result.validated == false { result.planned_members == 0 and result.planned_bytes == 0 } else { true }
+    }
+    print_report(result)
 }
 
 function main() -> UInt8 imports P = Process, F = Files effects { host_io } {

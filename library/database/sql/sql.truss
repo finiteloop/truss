@@ -28,6 +28,9 @@ contract Sql {
     model predicate autocommit(connection: &Connection) { abstract }
     model predicate transaction_active(connection: &Connection) { abstract }
     model predicate transaction_unknown(connection: &Connection) { abstract }
+    model predicate can_step(connection: &Connection) { abstract }
+    // The local statement state and current row are the same in both snapshots.
+    model predicate same_progress(next: &Connection, before: &Connection) { abstract }
 
     // The provider interprets the target. A successful open owns an idle session.
     function open(target: &Slice<UInt8>) -> Result<Connection, SqlOpenError>
@@ -89,11 +92,11 @@ contract Sql {
         ensures match result {
             SqlStepRow(next) => cancelled == false and row_ready(next),
             SqlStepDone(next) => cancelled == false and complete(next),
-            SqlStepInvalidState(_) => true,
-            SqlStepNeedParameter(_) => true,
-            SqlStepCancelled(_) => true,
-            SqlStepRejected(_) => true,
-            SqlStepOutcomeUnknown(next) => retired(next) and transaction_unknown(next),
+            SqlStepInvalidState(next) => same_progress(next, old(connection)),
+            SqlStepNeedParameter(next) => cancelled == false and same_progress(next, old(connection)),
+            SqlStepCancelled(next) => cancelled and can_step(next) and same_progress(next, old(connection)),
+            SqlStepRejected(_) => cancelled == false,
+            SqlStepOutcomeUnknown(next) => cancelled == false and retired(next) and transaction_unknown(next),
         }
 
     // Access the current row before stepping again, finishing, or closing.

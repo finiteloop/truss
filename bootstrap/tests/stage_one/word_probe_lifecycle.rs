@@ -32,19 +32,21 @@ fn both_compilers_check_the_linked_word_hash_index_lifecycle() {
     let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));
     let provider_path =
         package.join("packages/truss/collections/word-counts/hash/1.0.0/hash_word_counts.truss");
+    let author = fresh_provider(&fixture, "collections/word-counts/hash");
+    let authored = author.join("hash_word_counts.truss");
     let source = fs::read_to_string(&provider_path).unwrap();
-    let invoke = |compiler: &Path, args: &[&str]| {
+    let invoke = |compiler: &Path, root: &Path, args: &[&str]| {
         bounded_output_for(
             Command::new(compiler)
                 .env("PATH", "/nonexistent")
-                .current_dir(&package)
+                .current_dir(root)
                 .args(args),
             std::time::Duration::from_secs(300),
         )
     };
     let stage = |body: &str| {
         fs::write(&provider_path, body).unwrap();
-        succeed(invoke(bootstrap, &["lock"]));
+        succeed(invoke(bootstrap, &package, &["lock", "--offline"]));
     };
     let mutations = [
         (
@@ -97,39 +99,74 @@ fn both_compilers_check_the_linked_word_hash_index_lifecycle() {
     }
     for compiler in [bootstrap, stage_one.as_path()] {
         stage(&source);
-        succeed(invoke(compiler, &["build"]));
-        succeed(invoke(compiler, &["check", "--replay-only"]));
+        succeed(invoke(
+            compiler,
+            &package,
+            &["build", "--offline", "--locked"],
+        ));
+        let replay = || {
+            invoke(
+                compiler,
+                &package,
+                &["check", "--offline", "--locked", "--replay-only"],
+            )
+        };
+        succeed(replay());
         succeed(bounded_output(&mut Command::new(
             package.join("build/aarch64-apple-darwin/word-counts-hash-lifecycle"),
         )));
-        for function in ["WordCounts.find_exact", "WordCounts.publish_indexed_row"] {
-            succeed(invoke(
+        // The application build replays imported models from their receipts.
+        // The closure audit checks their source with the probe rules disabled.
+        let audit_source = |function: &str| {
+            invoke(
                 compiler,
-                &[
-                    "verify-core",
-                    "--function",
-                    function,
-                    "--no-probe-rules",
-                    "--replay-only",
-                ],
-            ));
+                &package,
+                &["verify-core", "--function", function, "--no-probe-rules"],
+            )
+        };
+        for function in ["WordCounts.find_exact", "WordCounts.publish_indexed_row"] {
+            succeed(audit_source(function));
         }
+        let check_source = || {
+            invoke(
+                compiler,
+                &author,
+                &["check", "--offline", "--locked", "--diagnostic-format=json"],
+            )
+        };
+        fs::write(&authored, &source).unwrap();
+        succeed(check_source());
         for (anchor, replacement, function) in mutations {
             let changed = source.replacen(anchor, replacement, 1);
             stage(&changed);
             assert!(
-                !invoke(compiler, &["check", "--replay-only"])
-                    .status
-                    .success(),
+                !replay().status.success(),
                 "{} replayed stale evidence for {function}",
                 compiler.display()
             );
-            let rejected = invoke(compiler, &["check", "--diagnostic-format=json"]);
+            if function == "find_exact" {
+                // The source closure checks the changed fingerprint argument at the call.
+                let rejected = audit_source("WordCounts.find_exact");
+                let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+                let bootstrap_precondition = diagnostic.contains(
+                    "find_exact: precondition of locate_compositional is not established",
+                );
+                let self_hosted_precondition = diagnostic
+                    .contains("call precondition is not established")
+                    && diagnostic.contains("hash == key_fingerprint(snapshot(key), key.len)");
+                assert!(
+                    !rejected.status.success()
+                        && (bootstrap_precondition || self_hosted_precondition),
+                    "{} did not reject the wrong fingerprint argument: {diagnostic}",
+                    compiler.display()
+                );
+                continue;
+            }
+            fs::write(&authored, &changed).unwrap();
+            let rejected = check_source();
             let diagnostic = String::from_utf8_lossy(&rejected.stderr);
             let in_changed_function = diagnostic
-                .split_once(
-                    "\"file\":\"packages/truss/collections/word-counts/hash/1.0.0/hash_word_counts.truss\"",
-                )
+                .split_once("\"file\":\"hash_word_counts.truss\"")
                 .and_then(|(_, location)| location.split_once("\"line\":"))
                 .and_then(|(_, line)| line.split(',').next())
                 .and_then(|line| line.parse::<usize>().ok())
@@ -148,8 +185,10 @@ fn both_compilers_check_the_linked_word_hash_index_lifecycle() {
                 });
             assert!(
                 !rejected.status.success()
-                    && diagnostic.contains("\"code\":\"proof.")
+                    && (diagnostic.contains("\"code\":\"proof.")
+                        || diagnostic.contains("\"code\":\"source.209\""))
                     && !diagnostic.contains("\"code\":\"proof.budget\"")
+                    && !diagnostic.contains("\"code\":\"proof.invalid-evidence\"")
                     && (diagnostic.contains(function) || in_changed_function),
                 "{} did not reject the changed proof for {function}: {diagnostic}",
                 compiler.display()

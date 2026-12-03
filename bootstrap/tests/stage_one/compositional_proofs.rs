@@ -1715,12 +1715,14 @@ fn both_compilers_transport_proofs_across_checked_owner_views() {
         };
         fs::write(&entry, accepted).unwrap();
         succeed(run(&["build"]));
+        succeed(run(&["check", "--replay-only"]));
+        // The build replays imported model declarations from their package
+        // receipts. The closure audit checks their source with probe rules disabled.
         succeed(run(&[
             "verify-core",
             "--function",
             "nested_into_ready",
             "--no-probe-rules",
-            "--replay-only",
         ]));
         fs::write(&entry, &rejected).unwrap();
         assert_rejected(

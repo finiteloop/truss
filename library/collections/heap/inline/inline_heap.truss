@@ -26,7 +26,11 @@ implementation InlineHeap of Heap {
         let count = cursor.count
         if count >= cells.len { return false }
         let mutable hole = count
-        while hole > 0 invariant hole <= count decreases hole {
+        while hole > 0
+            invariant hole <= count
+            invariant cells[0].priority == old(cells[0].priority) and cells[0].value == old(cells[0].value)
+            decreases hole
+        {
             let parent = (hole - 1) / 2
             let previous = cells[parent]
             if before(entry, previous) == false {
@@ -42,28 +46,52 @@ implementation InlineHeap of Heap {
         true
     }
 
+    private function exchange(cells: &mutable Slice<HeapEntry>, first: UnsignedWord, second: UnsignedWord) -> ()
+        effects { read(cells), write(cells) }
+        requires first < second and second < cells.len
+        ensures permuted_elements(cells)
+        terminates
+    {
+        let saved = cells[first]
+        cells[first] = cells[second]
+        cells[second] = saved
+        proof { assert transposed_elements(cells, first, second) }
+    }
+
+    private function sift_down(cells: &mutable Slice<HeapEntry>) -> ()
+        effects { read(cells), write(cells) }
+        requires cells.len > 0
+        ensures permuted_elements(cells)
+        terminates
+    {
+        let live = cells.len
+        let moved = cells[0]
+        let mutable hole: UnsignedWord = 0
+        while hole < live - hole - 1
+            invariant hole < live
+            invariant permuted_elements(cells)
+            decreases live - hole
+        {
+            let left = hole * 2 + 1
+            let right = left + 1
+            let child = if right < live and before(cells[right], cells[left]) { right } else { left }
+            let next = cells[child]
+            if before(next, moved) == false { return () }
+            exchange(cells, hole, child);
+            hole = child
+        }
+    }
+
     function pop(cursor: &mutable HeapCursor, cells: &mutable Slice<HeapEntry>) -> Option<HeapEntry> {
         let count = cursor.count
         if count == 0 or count > cells.len { return None }
         let minimum = cells[0]
         let live = count - 1
         if live > 0 {
-            let moved = cells[live]
-            let mutable hole: UnsignedWord = 0
-            while hole < live - hole - 1 invariant hole < live decreases live - hole {
-                let left = hole * 2 + 1
-                let right = left + 1
-                let child = if right < live and before(cells[right], cells[left]) { right } else { left }
-                let next = cells[child]
-                if before(next, moved) == false {
-                    cells[hole] = moved
-                    cursor.count = live
-                    return Some(minimum)
-                }
-                cells[hole] = next
-                hole = child
-            }
-            cells[hole] = moved
+            cells[0] = cells[live]
+            cells[live] = minimum
+            proof { assert transposed_elements(cells, 0, live) }
+            sift_down(&mutable cells[0..live]);
         }
         cursor.count = live
         Some(minimum)

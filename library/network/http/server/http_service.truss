@@ -30,6 +30,13 @@ enum ServiceReply { ServiceAccepted, ServiceUnknownExchange, ServiceInvalidReply
 contract HttpService {
     opaque resource type Server
 
+    // The first peer's control byte carries the listener admission flag.
+    model predicate admissions_closed(work: &Slice<UInt8>) {
+        if work.len == 508754 {
+            (64 <= work[508018] and work[508018] < 128) or work[508018] >= 192
+        } else { false }
+    }
+
     // Open a TLS 1.3 listener. Handshake ALPN selects the HTTP driver per peer.
     function listen(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
         private_key: &Slice<UInt8>) -> Server
@@ -38,6 +45,8 @@ contract HttpService {
     // Initialize a dedicated buffer. The caller owns the bytes and passes
     // the same untouched buffer to each operation for the listener lifetime.
     function workspace(work: &mutable Slice<UInt8>) -> Bool effects { read(work), write(work) }
+        ensures result == (work.len == HTTP_SERVICE_WORK_BYTES)
+            and (if result { if admissions_closed(work) { false } else { true } } else { unchanged(work) })
 
     // Keep one workspace with its server for the lifetime of the service.
     // A ready result copies method, target, authority, fields and body in order.
@@ -49,9 +58,13 @@ contract HttpService {
             ServiceRequestReady(request) => request.exchange.peer < 2 and request.exchange.generation > 0
                 and request.exchange.request > 0 and request.target_start <= request.target_end
                 and request.target_end <= request.authority_end and request.authority_end <= request.fields_end
-                and request.fields_end <= request.body_end and request.body_end <= output.len,
-            ServiceStorageShort(required) => required > output.len and required <= HTTP_SERVICE_REQUEST_BYTES,
-            ServiceCancelled(_) => true, ServiceWaiting => true, ServiceDrained => true, ServiceFailed => true,
+                and request.fields_end <= request.body_end and request.body_end <= output.len
+                and same_bytes(output, request.body_end, old(output), request.body_end, output.len - request.body_end),
+            ServiceStorageShort(required) => required > output.len and required <= HTTP_SERVICE_REQUEST_BYTES
+                and same_bytes(output, 0, old(output), 0, output.len),
+            ServiceCancelled(exchange) => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+                and same_bytes(output, 0, old(output), 0, output.len),
+            ServiceWaiting => same_bytes(output, 0, old(output), 0, output.len), ServiceDrained => admissions_closed(work) and same_bytes(output, 0, old(output), 0, output.len), ServiceFailed => true,
         }
 
     // Pass the same complete request buffer that was supplied to next. Start
@@ -60,8 +73,15 @@ contract HttpService {
         effects { read(input) }
         ensures match result {
             ServiceFieldReady(item) => start < item.next and item.next <= end and end <= input.len
-                and start <= item.field.name_start and item.field.name_start < item.field.name_end
-                and item.field.name_end <= item.field.value_start and item.field.value_start <= item.field.value_end
+                and to_natural(item.field.name_start) == to_natural(start) + 4
+                and item.field.name_start < item.field.name_end
+                and item.field.name_end == item.field.value_start and item.field.value_start <= item.field.value_end
+                and (if to_natural(start) + 4 <= input.len {
+                    to_natural(item.field.name_end) - to_natural(item.field.name_start)
+                        == 256 * to_natural(input[start]) + to_natural(input[start + 1])
+                        and to_natural(item.field.value_end) - to_natural(item.field.value_start)
+                        == 256 * to_natural(input[start + 2]) + to_natural(input[start + 3])
+                } else { false })
                 and item.field.value_end == item.next,
             ServiceFieldEnd => start == end and end <= input.len,
             ServiceFieldInvalid => true,
@@ -73,8 +93,22 @@ contract HttpService {
     function respond(work: &mutable Slice<UInt8>, exchange: ExchangeId, status: UInt16,
         fields: &Slice<ServiceField>, field_bytes: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
         effects { read(work), write(work), read(fields), read(field_bytes), read(body) }
+        ensures match result {
+            ServiceAccepted => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+                and status >= 200 and status <= 599 and body.len <= HTTP_SERVICE_BODY_BYTES
+                and field_bytes.len <= HTTP_SERVICE_FIELD_BYTES,
+            ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len), ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
+        }
 
     // Stop admissions and drive existing exchanges with next until drained.
+    // Only the two peer admission flags may change during this call.
     function drain(work: &mutable Slice<UInt8>) -> () effects { read(work), write(work) }
+        ensures if work.len == HTTP_SERVICE_WORK_BYTES {
+            admissions_closed(work)
+                and same_bytes(work, 0, old(work), 0, 508018)
+                and same_bytes(work, 508019, old(work), 508019, 63)
+                and same_bytes(work, 508083, old(work), 508083, work.len - 508083)
+        } else { unchanged(work) }
     function close(server: Server) -> () effects { host_io }
 }

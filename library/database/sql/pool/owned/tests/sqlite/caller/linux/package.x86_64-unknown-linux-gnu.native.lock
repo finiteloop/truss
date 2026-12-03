@@ -1,6 +1,6 @@
 truss-linux-sqlite-shared-lock-v1
 target x86_64-unknown-linux-gnu
-package-lock 1638e31ae0ad29b62b02d94ffe1e4a9de0b973c89d371cc1c20da4ab1361805b
+package-lock 4b4f7b7e86755ebca31ccc09fc8ce719a58a5b4f10493d11a76b48d414aba155
 artifact libsqlite3.so.0 2e6eef9a727f081f0d453b4e5e6cbd8b9ef8b6f86cbf7681cbad444d3b0b55c8
 artifact libm.so.6 7f2ca87f652f56b094462474b076749e90e689d0ecb9cb63c7679820b271b4e7
 artifact libc.so.6 6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421

@@ -1,33 +1,33 @@
 truss-proof-v1
 
 claim lemma Utf8.append_covered_byte {
-  subject 8d6a6619057f3cb9c9dca944745573a18e0188ba0ae00ae35e103680cbdfc2eb
+  subject 7bedd76264f914bd00247c95442728de9f9f6c1bfb28124d4f0e46bc02389d5d
 }
 
 claim lemma Utf8.cover_continuation_1 {
-  subject b7837afb87cb5ec987d4e9aaae3b0ba814243c902f23dcf35695454479a94f14
+  subject e7c250d1a51033cae2d584bc1e1c67fc1f851e33de0fca77a48dc9773bd4622a
 }
 
 claim lemma Utf8.cover_continuation_2 {
-  subject a0161bcbb9fa65322e622eaa741029dd62685ee551efc2abcd5c3624c0a363e4
+  subject 12966a64273a5259ee24969adfadfdb76925da7da0df621730a175e1b68535e2
 }
 
 claim lemma Utf8.cover_continuation_3 {
-  subject acf58c79414bb5ed2abf472c2ffb5816bd714dd50de0a4848cdcc97395582272
+  subject c8d91a74ab5651c71a9c4dec3faa3a4b3591da559687560786044e90d8a532ec
 }
 
 claim lemma Utf8.cover_lead_1 {
-  subject 8412c01964ea84d93663b63201f55da67b4a04cf7209bc3c1632ebfe66906152
+  subject d1e6203fe2966e4fcd3b1b4f9e4794e8d441f85379b0cea6d2b9c84669b5031a
 }
 
 claim lemma Utf8.cover_lead_2 {
-  subject eeeafd45522bd4e1bc139d86b8e4155cd2f627d9236bbea6f0d49a1849d0b3bc
+  subject 704adfbf0cac3b2a0905a21fea287210ab7776920716f31bc8be07092b5a9b07
 }
 
 claim lemma Utf8.cover_lead_3 {
-  subject f2ae0a872bfaec58de06e621a9eb92d736984bf4d75d7772bb0f539978efa816
+  subject cc18416adf69b198b00246d26a070af8b760020c53773fe5af12ffc06da6e543
 }
 
 claim lemma Utf8.cover_lead_4 {
-  subject 063d33cae85fe17b45a91d33f61efaf68dbe4c8fc4ec02024517c461318cee97
+  subject c882505cd8f1a334858ce988ef9cdecea378e948e65b2897885f80246f6a427c
 }

@@ -131,6 +131,23 @@ function check_pair(message: &Slice<UInt8>) -> Bool imports Hash = Sha256
     short[0] == 17 and short[30] == 17
 }
 
+function pair_agrees(message: &Slice<UInt8>, split: UnsignedWord) -> Bool imports Hash = Sha256
+    effects { read(message) }
+    requires split <= message.len and message.len <= 2305843009213693951
+    ensures result
+    terminates
+{
+    let mutable whole: [UInt8; 32] = [0; 32]
+    let mutable pair: [UInt8; 32] = [0; 32]
+    let complete = Hash.digest(message, &mutable whole)
+    let paired = Hash.digest_pair(&message[0..split], &message[split..message.len], &mutable pair)
+    proof {
+        assert complete and paired
+        assert same_bytes(whole, 0, pair, 0, 32)
+    }
+    true
+}
+
 function main() -> UInt8 {
     let first: [UInt8; 77] = [97; 77]
     let second: [UInt8; 63] = [98; 63]
@@ -154,5 +171,6 @@ function main() -> UInt8 {
     if matches(&out, &hash_a) == false or matches(&another, &hash_x) == false { return 9 }
     let message = "A count of bytes before and after the boundary makes the digest independent of the split point. Different bytes on both sides exercise order and padding."
     if check_pair(&message) == false { return 11 }
+    if pair_agrees(&message, 64) == false { return 12 }
     0
 }

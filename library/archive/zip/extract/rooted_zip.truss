@@ -9,7 +9,10 @@ enum RootedZipStatus {
     RootedZipCleanupUncertain, RootedZipPublicationUncertain,
 }
 
-record RootedZipReport { status: RootedZipStatus, members: UnsignedWord, bytes: UnsignedWord, host_error: UInt32 }
+record RootedZipReport {
+    status: RootedZipStatus, members: UnsignedWord, bytes: UnsignedWord, host_error: UInt32,
+    validated: Bool, planned_members: UnsignedWord, planned_bytes: UnsignedWord,
+}
 
 contract RootedZip {
     // Validate the single-volume archive before writing any entry. The root is
@@ -20,6 +23,13 @@ contract RootedZip {
     function extract(root: &Slice<UInt8>, archive: &Slice<UInt8>, scratch: &mutable Slice<UInt8>,
         limits: RootedZipLimits) -> RootedZipReport
         effects { host_io, read(root), read(archive), read(scratch), write(scratch) }
-        ensures result.members <= limits.members and result.members <= 32 and result.bytes <= limits.bytes
+        ensures result.members <= result.planned_members and result.planned_members <= limits.members
+            and result.planned_members <= 32
+            and result.bytes <= result.planned_bytes and result.planned_bytes <= limits.bytes
             and (if result.members == 0 { result.bytes == 0 } else { true })
+            and (if result.validated == false {
+                result.members == 0 and result.bytes == 0 and result.planned_members == 0
+                    and result.planned_bytes == 0 and result.host_error == 0
+            } else { true })
+        and (if result.members == result.planned_members { result.bytes == result.planned_bytes } else { true })
 }

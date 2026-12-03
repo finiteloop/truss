@@ -2,11 +2,12 @@
 
 use crate::ir::{Element, Program, Ty};
 
-use super::block_digest::BlockDigest;
+use super::block_digest::{BlockDigest, DigestMessage};
 use super::readonly::deterministic_local_closure;
 use super::sequence::{RangeKind, SequencePoint, SequenceSpan};
 use super::{
-    ByteWindow, Check, Checker, Comparison, Linear, Predicate, RangeEquality, State, Term, Value,
+    ByteParts, ByteWindow, Check, Checker, Comparison, Linear, Predicate, RangeEquality, State,
+    Term, Value,
 };
 
 #[derive(Debug)]
@@ -14,14 +15,14 @@ pub(crate) struct ComputedBytesSpec {
     pub callee: usize,
     pub summary: Option<usize>,
     pub output: ByteWindow,
-    pub input: ByteWindow,
+    pub input: ByteParts,
 }
 
 #[derive(Clone)]
 pub(super) struct ComputedBytes {
     callee: usize,
     output: SequenceSpan,
-    input: SequenceSpan,
+    input: DigestMessage,
 }
 
 pub(super) fn eligible(program: &Program, callee: usize) -> bool {
@@ -124,17 +125,11 @@ impl Checker<'_> {
             }
             for right in &state.computed_bytes {
                 if left.callee != right.callee
-                    || !self.equal_index(state, &left.input.count, &right.input.count)?
                     || !self.computed_output_matches(state, right, &query.source, &query.count)?
                 {
                     continue;
                 }
-                let equal = RangeEquality::bytes(
-                    left.input.start.clone(),
-                    right.input.start.clone(),
-                    left.input.count.clone(),
-                );
-                if self.range_holds(state, &equal)? {
+                if self.same_digest_message(state, &left.input, &right.input)? {
                     return Ok(true);
                 }
             }
@@ -192,10 +187,10 @@ impl Checker<'_> {
                 start: output_point,
                 count: output.length,
             },
-            input: SequenceSpan {
+            input: DigestMessage::single(SequenceSpan {
                 start: input_point,
                 count: input.length,
-            },
+            }),
         });
         Ok(())
     }
@@ -255,7 +250,7 @@ impl Checker<'_> {
         reference: usize,
         proof_source: usize,
         output: &SequenceSpan,
-        input: &SequenceSpan,
+        input: &DigestMessage,
     ) -> Check<bool> {
         let reference_fn = &self.program.functions[reference];
         let summary_fn = &self.program.functions[proof_source];
@@ -302,8 +297,7 @@ impl Checker<'_> {
         else {
             return Ok(if assume { vec![] } else { vec![state] });
         };
-        let Some(input) = self.history_transcript_window(&mut state, &spec.input, assume, old)?
-        else {
+        let Some(input) = self.digest_message(&mut state, &spec.input, assume, old)? else {
             return Ok(if assume { vec![] } else { vec![state] });
         };
         if assume {
@@ -325,21 +319,17 @@ impl Checker<'_> {
         for known in &state.computed_bytes {
             if known.callee != spec.callee
                 || !self.equal_index(&state, &known.output.count, &output.count)?
-                || !self.equal_index(&state, &known.input.count, &input.count)?
             {
                 continue;
             }
-            let same_input = RangeEquality::bytes(
-                known.input.start.clone(),
-                input.start.clone(),
-                input.count.clone(),
-            );
             let same_output = RangeEquality::bytes(
                 known.output.start.clone(),
                 output.start.clone(),
                 output.count.clone(),
             );
-            if self.range_holds(&state, &same_input)? && self.range_holds(&state, &same_output)? {
+            if self.same_digest_message(&state, &known.input, &input)?
+                && self.range_holds(&state, &same_output)?
+            {
                 return Ok(vec![]);
             }
         }

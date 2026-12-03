@@ -26,6 +26,8 @@ function check_stream(input: &Slice<UInt8>, expected: &Slice<UInt8>, entire: Boo
     let mutable waited = false
     while true invariant first <= last and last <= input.len and made <= expected.len and cap <= output.len {
         let phase = cursor.phase
+        let remaining = cursor.remaining
+        let distance = cursor.back
         proof { assert capture_bytes(previous, byte_window(output, 0, cap)) }
         let result = D.inflate_step(&input[first..last], &mutable output[0..cap], &mutable cursor,
             &mutable history, &mutable literals, &mutable distances)
@@ -40,6 +42,15 @@ function check_stream(input: &Slice<UInt8>, expected: &Slice<UInt8>, entire: Boo
                     proof {
                         assert extent.consumed == extent.written
                         assert same_bytes(output, 0, input, first, extent.written)
+                    }
+                }
+                if phase == 3 {
+                    proof {
+                        assert extent.consumed == 0 and extent.written > 0
+                        assert to_natural(cursor.remaining) + to_natural(extent.written) == to_natural(remaining)
+                        assert if distance < extent.written {
+                            same_bytes(output, distance, output, 0, extent.written - distance)
+                        } else { true }
                     }
                 }
                 first = first + extent.consumed
@@ -68,6 +79,43 @@ function check_stream(input: &Slice<UInt8>, expected: &Slice<UInt8>, entire: Boo
     19
 }
 
+function check_wrapped_match() -> UInt8 imports D = Deflate {
+    let mutable cursor = D.begin_inflate(32768)
+    cursor.phase = 3
+    cursor.next = 1
+    cursor.history = 32768
+    cursor.remaining = 9
+    cursor.back = 3
+    let mutable history: [UInt8; 32768] = [0; 32768]
+    history[32766] = 'a'
+    history[32767] = 'b'
+    history[0] = 'c'
+    let mutable literals: [UInt16; 304] = [0; 304]
+    let mutable distances: [UInt16; 304] = [0; 304]
+    let mutable output: [UInt8; 7] = [0; 7]
+
+    match D.inflate_step(&"", &mutable output, &mutable cursor, &mutable history, &mutable literals, &mutable distances) {
+        InflateAdvance(extent) => { if extent.consumed != 0 or extent.written != 7 { return 21 } },
+        InflateNeedInput => { return 22 }, InflateNeedOutput => { return 22 },
+        InflateFinished(_) => { return 22 }, InflateInvalid => { return 22 },
+    };
+    if same_chunk(&output, &"abcabca") == false or same_chunk(&history[1..8], &"abcabca") == false {
+        return 23
+    }
+    if cursor.next != 8 or cursor.remaining != 2 { return 24 }
+
+    match D.inflate_step(&"", &mutable output, &mutable cursor, &mutable history, &mutable literals, &mutable distances) {
+        InflateAdvance(extent) => { if extent.consumed != 0 or extent.written != 2 { return 25 } },
+        InflateNeedInput => { return 26 }, InflateNeedOutput => { return 26 },
+        InflateFinished(_) => { return 26 }, InflateInvalid => { return 26 },
+    };
+    if same_chunk(&output, &"bccabca") == false or same_chunk(&history[8..10], &"bc") == false {
+        return 27
+    }
+    if cursor.next != 10 or cursor.remaining != 0 or cursor.back != 0 { return 28 }
+    0
+}
+
 function main() -> UInt8 {
     let sample0: [UInt8; 10] = [1, 3, 0, 252, 255, 65, 0, 90, 254, 255]
     let status0 = check_stream(&sample0, &"A\0Z", true)
@@ -79,5 +127,5 @@ function main() -> UInt8 {
     let long_run: [UInt8; 40000] = ['q'; 40000]
     let status2 = check_stream(&sample2, &long_run, false)
     if status2 != 0 { return status2 }
-    0
+    check_wrapped_match()
 }

@@ -476,12 +476,16 @@ function scoped_runtime_view_profile(state: &Slice<UnsignedWord>, signature: Uns
     if bytes and records { if words { 2 } else { 1 } } else { 0 }
 }
 
+const SCOPED_RUNTIME_BYTE_SEQUENCE_PROFILE: UnsignedWord = 3
+
 function scoped_runtime_seed(state: &Slice<UnsignedWord>, id: UnsignedWord, work: &mutable Slice<UnsignedWord>)
     -> Bool effects { read(state), read(work), write(work) } {
     let obligation = proof_function_row(state, id)
     let signature = function_record(id)
     scoped_runtime_initialize(work)
-    work[SCOPED_RUNTIME_VIEW_PROFILE] = scoped_runtime_view_profile(state, signature)
+    work[SCOPED_RUNTIME_VIEW_PROFILE] = if package_affine_readonly_byte_scope(state, id)
+        and package_affine_model_contains_quantifier(state, state[obligation + 1], 0) { SCOPED_RUNTIME_BYTE_SEQUENCE_PROFILE }
+    else { scoped_runtime_view_profile(state, signature) }
     let empty: [UnsignedWord; 1] = [0]
     if state[obligation] != 0 {
         let premise = scoped_lemma_capture_in(state, signature, work, state[obligation], &empty[0..0])

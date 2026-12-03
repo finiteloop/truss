@@ -68,10 +68,27 @@ function literal_only() -> UInt8 imports H = HtmlTemplate effects {} {
     }
 }
 
+function empty_values() -> UInt8 imports H = HtmlTemplate effects {} {
+    let template = "<p title='{{}}'>{{}}</p>"
+    let expected = "<p title=''></p>"
+    let bindings: [H.HtmlValueSpan; 2] = [H.HtmlValueSpan { start: 0, end: 0 }; 2]
+    let mutable output: [UInt8; 64] = [128; 64]
+    match H.render(&template, template.len, &"", &bindings, &mutable output) {
+        HtmlRendered(count) => if count < output.len and same(&output[0..count], &expected)
+            and output[count] == 128 { 0 } else { 11 },
+        HtmlSyntax(_) => 12,
+        HtmlContext(_) => 12,
+        HtmlBinding(_) => 12,
+        HtmlLimit => 12,
+    }
+}
+
 function main() -> UInt8 imports H = HtmlTemplate effects {} {
     let fragment = page()
     if fragment != 0 { return fragment }
     let capacity = exact_capacity()
     if capacity != 0 { return capacity }
-    literal_only()
+    let literal = literal_only()
+    if literal != 0 { return literal }
+    empty_values()
 }

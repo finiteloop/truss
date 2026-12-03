@@ -5315,7 +5315,7 @@ fn proves_linked_word_counts_primitives_and_rejects_changed_store_and_fold() {
         report.contains("one in-bounds UInt64 write of marker to buckets[at]"),
         "{report}"
     );
-    let fingerprint = "fingerprint_compositional";
+    let fingerprint = "fingerprint";
     let report = check(&bytes, &approved, &program, fingerprint).unwrap();
     assert!(
         report.contains("wrapping 64-bit XOR-and-multiply fold"),

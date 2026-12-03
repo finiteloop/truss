@@ -1,53 +1,53 @@
 truss-proof-v1
 
 claim operation InlineUtf8String.append {
-  subject 35a10f06cc8e4b56a3b631629af5e62def13539360af5a37fe0fd4d9984a4c97
+  subject 0a302fb2805f68cb2ad3e47fd584a734c08604bde57d3785883d2a9da59d954c
 }
 
 claim operation InlineUtf8String.byte_length {
-  subject ed2191086c6f9a1e8918a8383ad457e19829a4fd70bca47e973bf473b33df906
+  subject 9653db2438e26579b73cc1d78e0719ebaf3ec1ea90170c7b2cbb335f0ca79d55
 }
 
 claim operation InlineUtf8String.close {
-  subject 9cadba5ba59ceb89292c698ccab872eaa03a703e67c70c2f059afffe5f58869d
+  subject 62619da630dcbc9fe9885d22c9cd06006096d4d319e7befad8606e40923c9874
 }
 
 claim operation InlineUtf8String.copy_range {
-  subject 1b5633a7272a8d0dbbe7d515c3f3a4fec9c1f2d14ce98e92d49ff3672b598f9d
+  subject 1cf31f0afccc1079b58004ca9277e858668300f6a64fc208fdced47582bf8864
 }
 
 claim operation InlineUtf8String.equals {
-  subject 7125872e06308c3d77352d8b8a4228bf2eb94234550a34811ee4b362d6b85fb8
+  subject 574e110cbe411f8cab028e678a65bdbed5746154db0de2cee457b8fdb1606ad1
 }
 
 claim operation InlineUtf8String.equals_bytes {
-  subject b5cdf48e96102caaa53893aafcef95279bf3ae0c9dd301b3aa34646d44739f76
+  subject e9ac1534d49da749393101d40c21f4ff3698cacad63887706275ef76578ddab2
 }
 
 claim operation InlineUtf8String.from_bytes {
-  subject 2882dcb481b4caf9a7fde25118659059441673cbbbff917a585ce350435219b6
+  subject 61e031b133c2f79ba356020a56fd565bd64172eb10920a3c16fe6f55303fbaaf
 }
 
 claim operation InlineUtf8String.is_boundary {
-  subject 93f0f4c78a240636b0317ca716edfef6b2a2ef7bb91687e41dc569150b9f840a
+  subject ba4e6980edb4ecbe15c087fa52acaceeee5498b19bb3f49936f3145841fa1595
 }
 
 claim operation InlineUtf8String.next_scalar {
-  subject 8eedd9fdd01de67948bf27e5ef881e9dcceb0ed81995ae5ad72580ccdcc4318b
+  subject 653c1c7c223c4c5839709d9d8db6f9505c5f1ba623256bb4412537d4038e9d66
 }
 
 claim support InlineUtf8String.byte_in {
-  subject 1133b0997ed4a8fe085a59a4ac707efe8deb893b93785344b8d8d4d142f677b7
+  subject 9ffedc2df8fa24186cdea61a5d284bffe453b58ac303c8d529d4e67465fcd1f7
 }
 
 claim support InlineUtf8String.concatenate {
-  subject f598cd7fc8ce70a25493ef79ed43287ec4c427f8e218ac51686383acb4d2ea18
+  subject 0b5489ebb9739bf4c14aec5e15f91e73a68bc325132383ecab9baaf3c90cc102
   root fe452223710d0337878b369a233bf2f06ea61a8a2f20d0c00dc652bc83caddde
   root c4ef0e49ef43c4a8ddffde3899f90c9236c472dfcf7d6d580c412308c9295a7c
 }
 
 claim support InlineUtf8String.decode {
-  subject 5355692bd23c799ddc8eb3f23105ec91355288ac4c722b7ce19b833678b86906
+  subject ef040e35a99a2249c136f54a86a49c49ba301484463af3e2dacaa45704150d89
   root 69092b3990db10a135528918c3c626f4a4cc8f1bdd406710d4fc03a104df675a
   root 8766beb0f933fbe632514d374d357ec34fd7d0c3891167a5092bf48f4c6e1a3a
   root db363df14dad0386fdedf7d8e2bc7dfa4b0d228b30d7948a89b22b7767af3479
@@ -60,11 +60,11 @@ claim support InlineUtf8String.decode {
 }
 
 claim support InlineUtf8String.equal_chunks {
-  subject 7fcc0496e34c430aa69baa9c2aa55999de617ec74083e6acf0c48d5ba5812f2c
+  subject 0cda0a91712d1cf6468d48078176e796eb2b3b846040557366949cc0e19d3968
 }
 
 claim support InlineUtf8String.fill_tail {
-  subject 9c2b5835c01fccd1ddcb3e510f63ff205977705099d2c0fbfa6faf1b7c46b54a
+  subject 924e48eb6d4de2a18a56554e10029e877babc93ab45bdeb555d64e10e27d100c
   root 3e07f0b2f0d5f1489829ad67c6261624c8bcc758b7aaa628d11f492a4ba16b75
   root 420714b54fc06397fd31d89e6c17a23982075a5214f05ad5f595f2ae3e63d567
   root 05125bf6f8d63ac84b73cc88e538d16051cd176e52a0c94522c2c314bd5684f0
@@ -74,11 +74,11 @@ claim support InlineUtf8String.fill_tail {
 }
 
 claim support InlineUtf8String.pack {
-  subject 0e4597c544f889353fcaab24d1ae491e1e1781771a60e75da89b4a92f340d23f
+  subject ecb5954c45efdf6798313c4dcc2d21a394c72938b8d191af8f82fe7101f7f0bc
 }
 
 claim support InlineUtf8String.pack_complete {
-  subject 9b3e128673d859a9a1f7ed7a282a683de0ec726d84c0dc78dd05f18cce536918
+  subject 5d716b66359e479cac532f5f1bc4c82a183a0851e99928446f1729b2c524845c
   root 4029f83283e4ffcac8377d7184b718a2c6f69dfc38b3f5f93b2d9a9dfe789bfb
   root 8c3bf25b61ede9125eaf6bf99f38f3c973ffcbecdf4e27922a2c49aff2c6198e
   root 2ffbb4c297aa89b1aa34970e8912231a73dda21ea1ea3017a37d48fe23c50fef
@@ -89,7 +89,7 @@ claim support InlineUtf8String.pack_complete {
 }
 
 claim support InlineUtf8String.pack_joined {
-  subject b676f6c783e3504754a77b3649379d0e671203b0c7ebc33b209ce19554074cc4
+  subject fbabeca6c7a0e42b1529e4a94037ea953699046e294f1bf006f1494018c04cba
   root 9424648268b4bd8a50e0f25fdbaf3c5329524b106296173780fc808bb7ee3371
   root 2eda264851e2f023dd6ab61a287b9df466ccb8b9f0852830165299c1b49fcbf1
   root be61aa27d0502d688f500baa659da9f0de375f0f78b30de7113cefa989e1059b
@@ -114,15 +114,19 @@ claim support InlineUtf8String.pack_joined {
 }
 
 claim support InlineUtf8String.pack_tail {
-  subject 66ae2b94175b7563aab406eb1290812ab243119e5db9d9eeffb003f50cb616d5
+  subject caf022e1bbad7013eba8c4109c0ee9dee24645fa5622a0f6da0db9f1d6fb4961
 }
 
 claim support InlineUtf8String.read_length {
-  subject ba8a6213236997e58b64fe3e7811e8fcf316c05aefcfc139968da439d2ba02f9
+  subject 5e65b90f4b3a0040284dbf230d7113a5d9c063d6422ebdff2b67ecd1690c1961
+}
+
+claim support InlineUtf8String.validate_input {
+  subject ebe537266b988744cf8d59017a50f53b9a095ec7f7ea4afe0aaec5434e95eab5
 }
 
 claim support InlineUtf8String.write_window {
-  subject ebefc7932c4aad72e01aa5c1e046c2f40ffd25e8c1b00c68a913e61218ee8335
+  subject c6f5ea3def006515df9b354015b548d19ef0811e4f993ac5cb0adb0864fa359b
 }
 
 witness affine 9424648268b4bd8a50e0f25fdbaf3c5329524b106296173780fc808bb7ee3371 for 047ebcbbf55004639cf61c92c266f0828cdfdab1d89a6d056b8ba0476c5356eb {

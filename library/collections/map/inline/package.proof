@@ -1,25 +1,25 @@
 truss-proof-v1
 
 claim operation InlineMap.find {
-  subject 2c75cea0bc8aa36196178cefd6ef20684a5f21057d6282fc776a09e192437d2d
+  subject 7de7d402572770910c6fa25b747589366d921220d0613f0a3cc973ad6acb568b
 }
 
 claim operation InlineMap.find_integer {
-  subject 01d309affb0af024527fd07b8232e3d2e29ef5f025ffae0fe47be59af0df4563
+  subject 032aec0ddd834c848658b2517e3628a8f4dc2ba064413af303f0ce0732bf4f98
 }
 
 claim operation InlineMap.insert {
-  subject 4c028e9db587b3112c0d8514cb0fb65d523fbdbe9db6b26b09dad0754c3aa60e
+  subject f34ddb516cafee88d0a51778e703b4d727b4b502943c58c1683e35c98ace2006
 }
 
 claim operation InlineMap.insert_integers {
-  subject 6030b299cb4c8f36d4c1b2864a873be29e1401da6fab2d588db6700cb0b13fd8
+  subject 6cd528835d510e8abf351e7cd4f058c78ff97d2cfa7cbc52256dddb49e09ca94
 }
 
 claim operation InlineMap.lookup {
-  subject 6bf2d2265577e735ee4ff91653efbd9cb417819dd2b917a20533cda6762b1375
+  subject 64981ef8b09252f3828ad95a6d35c3a3f8a38129bb0be4b15b187d8f99844887
 }
 
 claim operation InlineMap.lookup_integers {
-  subject efd3c84cb660aef7b9313ca0ba04a02c255eb442f6c739ec6a47867a54ffba34
+  subject 630aa48c6b6431f6f9f87ba0c55e8de9b9058583734c6757719d85082c4543c0
 }

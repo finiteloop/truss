@@ -38,6 +38,7 @@ function optional_fields() -> UInt8 imports G = Gzip {
     let mutable output: [UInt8; 4] = [165; 4]
     match G.read_member(&wire, 45, &mutable scratch, &mutable output) {
         GzipMember(extent) => {
+            proof { assert same_bytes(output, 0, scratch, 0, extent.written) }
             if extent.consumed != wire.len or extent.written != 3
                 or output[0] != 'A' or output[1] != 0 or output[2] != 'Z' or output[3] != 165 { return 1 }
         },

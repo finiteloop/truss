@@ -356,6 +356,87 @@ stderr:
     output.stdout
 }
 
+// Check edited provider bodies as a root so the published dependency receipt
+// cannot stop the check before it reaches the source under test.
+fn fresh_provider(fixture: &Fixture, library_path: &str) -> PathBuf {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../library")
+        .join(library_path);
+    let root = fixture.0.join("fresh-providers").join(library_path);
+    fs::create_dir_all(&root).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file()
+            && entry.path().extension().is_some_and(|ext| ext == "truss")
+        {
+            fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
+        }
+    }
+    compiler_package::copy_dependencies(&root);
+    succeed(provider_cli(&root, "lock", &["--offline".as_ref()]));
+    root
+}
+
+fn fresh_provider_consumer(
+    fixture: &Fixture,
+    library_path: &str,
+    role: &str,
+    manifest: &str,
+    client: &str,
+) -> (PathBuf, PathBuf) {
+    let (contract_path, _) = library_path.rsplit_once('/').unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library");
+    let root = fixture.0.join("fresh-consumer");
+    let published = format!("truss/{contract_path}");
+    let local = format!("fixtures/{contract_path}");
+    let implemented = format!("    requires {role} from \"{published}\" version \"1.0.0\"\n");
+    for (index, path) in [contract_path, library_path].into_iter().enumerate() {
+        let destination = root.join("packages/fixtures").join(path).join("1.0.0");
+        fs::create_dir_all(&destination).unwrap();
+        for entry in fs::read_dir(repository.join(path)).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "truss")
+            {
+                let source = fs::read_to_string(entry.path()).unwrap();
+                let copy = if entry.file_name() == "package.truss" {
+                    // This local provider is checked from source. Its other
+                    // requirements and their published bindings still apply.
+                    if index == 1 {
+                        assert_eq!(source.matches(&implemented).count(), 1);
+                    }
+                    source.replace(&implemented, "").replace(&published, &local)
+                } else {
+                    source
+                };
+                fs::write(destination.join(entry.file_name()), copy).unwrap();
+            }
+        }
+    }
+    fs::write(
+        root.join("package.truss"),
+        manifest.replace(&published, &local),
+    )
+    .unwrap();
+    fs::write(root.join("main.truss"), client).unwrap();
+    compiler_package::copy_dependencies(&root);
+    succeed(provider_cli(&root, "lock", &["--offline".as_ref()]));
+    let provider = root
+        .join("packages/fixtures")
+        .join(library_path)
+        .join("1.0.0");
+    (root, provider)
+}
+
+fn check_provider_source(compiler: &Path, root: &Path) -> Output {
+    bounded_output(
+        Command::new(compiler)
+            .env("PATH", "/nonexistent")
+            .current_dir(root)
+            .args(["check", "--offline", "--locked", "--diagnostic-format=json"]),
+    )
+}
+
 #[test]
 fn both_compilers_replay_package_bound_resource_fields() {
     let fixture = Fixture::new();

@@ -6,9 +6,13 @@ Handlers receive complete, decoded requests and return final buffered responses.
 
 ## Contract guarantees
 
-A ready request identifies a valid peer slot and carries nonzero generation and exchange numbers. Its message spans are ordered and within the delivered extent. When storage is short, the reported requirement exceeds the current capacity and stays within the service limit. Each successful field read advances within the header section and returns a nonempty name.
+A ready request identifies a valid peer slot and carries nonzero generation and exchange numbers. Its message spans are ordered and within the delivered extent, and the destination suffix stays unchanged. The provider proves that publication copies the exact staged method, target, authority, field, and body bytes into those consecutive spans. A short destination reports a required extent within the service limit and preserves the entire destination. The publication step leaves the staged request and the rest of the workspace intact on this result. Cancellation reports a valid identifier. Field iteration decodes the wire lengths in the request's field section, and a rejected reply preserves the service workspace byte for byte.
 
-The application owns the listener and closes it when finished. Peer authentication and counted transport progress rely on the selected TLS provider. Whole-message equivalence across arbitrary receive schedules and general scheduler progress remain open. [Service contract](http_service.truss) · [TLS reactor](../../tls-stream/reactor/README.md)
+Workspace initialization opens admissions. `drain` closes admissions while preserving the workspace outside the admission flags. The provider checks this flag before acquiring a new peer, and `ServiceDrained` implies the flag is set. The application owns the listener and closes it when finished. Peer authentication, readiness, and counted transport progress rely on the selected TLS provider.
+
+Successful reply staging proves that its encoded header and the body selected for transmission occupy the exact response windows after the exchange state is updated.
+
+Open proof obligations include provenance from transport bytes into staged requests, exchange identity across delivery, response, cancellation, and drain, retirement and admission across complete histories, and whole-message equivalence across receive schedules. The local publication proof holds before any subsequent peer progress or cancellation. General scheduler progress also remains open. [Service contract](http_service.truss) · [TLS reactor](../../tls-stream/reactor/README.md)
 
 ## Interoperability
 

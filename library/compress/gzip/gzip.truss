@@ -21,6 +21,16 @@ enum GzipHeaderProbe {
 enum GzipTrailerCheck { GzipTrailerValid, GzipTrailerPartial, GzipTrailerCrc, GzipTrailerSize }
 
 contract Gzip {
+    model function trailer_crc(input: &Slice<UInt8>) -> Integer {
+        to_natural(input[0]) + 256 * to_natural(input[1])
+            + 65536 * to_natural(input[2]) + 16777216 * to_natural(input[3])
+    }
+
+    model function trailer_size(input: &Slice<UInt8>) -> Integer {
+        to_natural(input[4]) + 256 * to_natural(input[5])
+            + 65536 * to_natural(input[6]) + 16777216 * to_natural(input[7])
+    }
+
     // Probe a retained member prefix with the same optional-field and FHCRC
     // checks as read_member. A ready result counts the complete header only.
     function inspect_header(input: &Slice<UInt8>, maximum: UnsignedWord) -> GzipHeaderProbe effects { read(input) }
@@ -34,8 +44,12 @@ contract Gzip {
     // CRC-32 and decoded byte count modulo 2^32.
     function verify_trailer(input: &Slice<UInt8>, crc: UInt32, size: UInt32) -> GzipTrailerCheck effects { read(input) }
         ensures match result {
-            GzipTrailerValid => input.len >= 8, GzipTrailerPartial => input.len < 8,
-            GzipTrailerCrc => input.len >= 8, GzipTrailerSize => input.len >= 8,
+            GzipTrailerValid => input.len >= 8 and trailer_crc(input) == to_natural(crc)
+                and trailer_size(input) == to_natural(size),
+            GzipTrailerPartial => input.len < 8,
+            GzipTrailerCrc => input.len >= 8 and trailer_crc(input) != to_natural(crc),
+            GzipTrailerSize => input.len >= 8 and trailer_crc(input) == to_natural(crc)
+                and trailer_size(input) != to_natural(size),
         }
         terminates
 
@@ -47,7 +61,9 @@ contract Gzip {
         effects { read(input), read(scratch), write(scratch), write(output) }
         ensures match result {
             GzipMember(extent) => 20 <= extent.consumed and extent.consumed <= input.len
-                and extent.written <= scratch.len and extent.written <= output.len,
+                and extent.written <= scratch.len and extent.written <= output.len
+                and same_bytes(output, 0, scratch, 0, extent.written)
+                and same_bytes(output, extent.written, old(output), extent.written, output.len - extent.written),
             GzipInputEnd => unchanged(output),
             GzipHeaderLimit => unchanged(output),
             GzipBadHeader => unchanged(output),

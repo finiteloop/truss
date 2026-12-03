@@ -24,12 +24,18 @@ contract Heap {
         effects { read(cursor), write(cursor), read(cells), write(cells) }
         ensures result == (old(cursor.count) < cells.len) and (if result {
             cursor.count == old(cursor.count) + 1
+                and (if old(cursor.count) == 0 {
+                    cells[0].priority == entry.priority and cells[0].value == entry.value
+                } else {
+                    (cells[0].priority == entry.priority and cells[0].value == entry.value)
+                        or (cells[0].priority == old(cells[0].priority) and cells[0].value == old(cells[0].value))
+                })
         } else { unchanged(cursor) and unchanged(cells) })
         terminates
 
     function pop(cursor: &mutable HeapCursor, cells: &mutable Slice<HeapEntry>) -> Option<HeapEntry>
         effects { read(cursor), write(cursor), read(cells), write(cells) }
-        ensures match result {
+        ensures permuted_elements(cells) and match result {
             Some(entry) => 0 < old(cursor.count) and old(cursor.count) <= cells.len
                 and cursor.count == old(cursor.count) - 1
                 and entry.priority == old(cells[0].priority) and entry.value == old(cells[0].value),

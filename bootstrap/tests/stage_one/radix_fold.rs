@@ -185,10 +185,7 @@ fn radix_fold_preserves_old_receipts_and_named_models() {
             "cb9f1223b1896f4ed9a5f1587aca73bbafe4fb29cdef7f3586e90eca1a063817",
         ),
     ] {
-        assert_eq!(
-            truss::digest::sha256(bytes).to_string(),
-            pin
-        );
+        assert_eq!(truss::digest::sha256(bytes).to_string(), pin);
         let cache = build.join(".proof-cache");
         fs::write(&cache, bytes).unwrap();
         succeed(run(compiler, &package, &["check", "--replay-only"]));
@@ -306,49 +303,6 @@ fn radix_fold_checks_the_mixed_case_hexadecimal_parser() {
     const CONTRACT: &str = include_str!("../../../library/encoding/numbers/numbers.truss");
     const PROVIDER: &str =
         include_str!("../../../library/encoding/numbers/inline/inline_numbers.truss");
-    const HEX_FUNCTION: &str = "    function parse_hex(";
-    const DECODER: &str = r#"let byte = input[at]
-            let next = if byte >= '0' and byte <= '9' {
-                UInt64(byte - '0')
-            } else {
-                if byte >= 'a' and byte <= 'f' {
-                    UInt64(byte - 'a') + 10
-                } else {
-                    if byte >= 'A' and byte <= 'F' {
-                        UInt64(byte - 'A') + 10
-                    } else {
-                        255
-                    }
-                }
-            }"#;
-    let (other_clauses, hex_clause) = CONTRACT.split_once(HEX_FUNCTION).unwrap();
-    let contract = format!(
-        "{other_clauses}{HEX_FUNCTION}{}",
-        hex_clause.replacen(
-            "NumberParsed(_) => input.len > 0,",
-            "NumberParsed(value) => input.len > 0 and radix_fold(input, 0, input.len, 0, 16, ascii_hex, value),",
-            1,
-        ),
-    );
-    assert_ne!(contract, CONTRACT);
-    let helper_start = PROVIDER.find("    private function hex_digit(").unwrap();
-    let helper_end = PROVIDER.find("    function parse_decimal(").unwrap();
-    let other = PROVIDER[helper_end..].split_once(HEX_FUNCTION).unwrap();
-    let parsed_hex = other
-        .1
-        .replacen(
-            "            invariant at <= input.len\n",
-            "            invariant at <= input.len\n            invariant radix_fold(input, 0, at, 0, 16, ascii_hex, value)\n",
-            1,
-        )
-        .replacen("let next = hex_digit(input[at])", DECODER, 1);
-    assert_ne!(parsed_hex, other.1);
-    let provider = format!(
-        "{}{}{HEX_FUNCTION}{parsed_hex}",
-        &PROVIDER[..helper_start],
-        other.0,
-    );
-
     let fixture = Fixture::new();
     let package = fixture.0.join("hex-parser");
     install(
@@ -360,15 +314,15 @@ fn radix_fold_checks_the_mixed_case_hexadecimal_parser() {
 "#,
         include_str!("../fixtures/radix-fold/hex-parser-client.truss"),
         [
-            ("demo/hex-fold", &contract),
-            ("demo/inline-hex-fold", &provider),
+            ("demo/hex-fold", CONTRACT),
+            ("demo/inline-hex-fold", PROVIDER),
         ],
     );
     let module = package.join("packages/demo/inline-hex-fold/1.0.0/module.truss");
     let c0 = Path::new(env!("CARGO_BIN_EXE_truss"));
     let c1 = fixture.stage_one();
     for compiler in [c0, c1.as_path()] {
-        fs::write(&module, &provider).unwrap();
+        fs::write(&module, PROVIDER).unwrap();
         build_and_replay(compiler, &package, "checked-mixed-hex");
         for (before, after) in [
             (
@@ -378,8 +332,8 @@ fn radix_fold_checks_the_mixed_case_hexadecimal_parser() {
             ("byte >= '0' and byte <= '9'", "byte >= '0' and byte <= ':'"),
             ("value = value * 16 + next", "value = value * 15 + next"),
         ] {
-            assert_eq!(provider.matches(before).count(), 1);
-            fs::write(&module, provider.replace(before, after)).unwrap();
+            assert_eq!(PROVIDER.matches(before).count(), 1);
+            fs::write(&module, PROVIDER.replace(before, after)).unwrap();
             succeed(run(compiler, &package, &["lock"]));
             assert_rejected(
                 &run(compiler, &package, &["check"]),

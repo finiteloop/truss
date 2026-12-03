@@ -976,13 +976,14 @@ function compile_resolved_source(
     if state[6] == PACKAGE_PORTABLE_JUDGMENT or state[6] == PACKAGE_PROBE_AUDIT {
         return compile_growing_selected(source, &tokens, &metadata, selection, &"", hints, state[6] == PACKAGE_PROBE_AUDIT)
     }
+    let proof_mode = if state[6] == PACKAGE_CHECK { COMPILE_PROOF_CHECK } else { COMPILE_PROOF_ORDINARY }
     if root_proof != 0 {
         let mutable identities: [UInt8; 96] = [0; 96]
         if package_proof_fill_identities(&mutable identities, state, data) {
-            return compile_growing_mode(source, &tokens, &metadata, &"", &identities, hints, COMPILE_PROOF_ORDINARY)
+            return compile_growing_mode(source, &tokens, &metadata, &"", &identities, hints, proof_mode)
         };
     }
-    compile_growing_selected(source, &tokens, &metadata, &"", &"", hints, false)
+    compile_growing_mode(source, &tokens, &metadata, &"", &"", hints, proof_mode)
 }
 
 function package_source_with_warm_proof(

@@ -18,6 +18,8 @@ const PACKAGE_BOUNDED_ENSURES: UnsignedWord = 2
 const PACKAGE_BOUNDED_ASSERT: UnsignedWord = 3
 const PACKAGE_BOUNDED_ENTRY: UnsignedWord = 4
 const PACKAGE_BOUNDED_RETURNED: UnsignedWord = 3
+const PACKAGE_BOUNDED_EQUALITY_OPERAND: UnsignedWord = 18446744073709551615
+const PACKAGE_BOUNDED_COPY_OPERAND: UnsignedWord = 18446744073709551614
 
 record PackageBoundedSignature {
     count: UnsignedWord, result: UnsignedWord, clauses: UnsignedWord,
@@ -495,6 +497,7 @@ function package_bounded_binary(input: &Slice<UInt8>, tokens: &Slice<UnsignedWor
         read(plan), write(plan), read(part), read(syntax) } {
     let op = syntax.operator
     let logic = op == 40 or op == 41
+    let equality = op == 30 or op == 31
     let shape = scope[PACKAGE_BOUNDED_AUX]
     let arithmetic = shape != 0 and (op == 20 or op == 21)
         or shape == 1 and part.mode == PACKAGE_BOUNDED_BODY and op == 24
@@ -508,7 +511,9 @@ function package_bounded_binary(input: &Slice<UInt8>, tokens: &Slice<UnsignedWor
     let first = if flip { right } else { left }
     let second = if flip { left } else { right }
     let selected = package_bounded_part(part, first.first, first.end, part.used)
-    let a = package_bounded_expression(input, tokens, state, scope, plan, &selected, if logic { 2 } else { 0 })
+    let proof_equality = equality and part.mode != PACKAGE_BOUNDED_BODY
+    let operand = if logic { 2 } else if proof_equality { PACKAGE_BOUNDED_EQUALITY_OPERAND } else { 0 }
+    let a = package_bounded_expression(input, tokens, state, scope, plan, &selected, operand)
     if a.ty == 0 or a.ty == PACKAGE_BOUNDED_RETURNED { return package_bounded_bad() }
     let mutable used = a.used
     if logic {
@@ -520,15 +525,18 @@ function package_bounded_binary(input: &Slice<UInt8>, tokens: &Slice<UnsignedWor
         if used == 0 { return package_bounded_bad() }
     };
     let remaining = package_bounded_part(part, second.first, second.end, used)
-    let hint = if logic { 2 } else if part.mode == PACKAGE_BOUNDED_BODY { a.ty } else { 0 }
+    let hint = if part.mode == PACKAGE_BOUNDED_BODY and logic == false { a.ty } else { operand }
     let b = package_bounded_expression(input, tokens, state, scope, plan, &remaining, hint)
     if b.ty == 0 or b.ty == PACKAGE_BOUNDED_RETURNED { return package_bounded_bad() }
     if logic {
         plan[a.used + 5] = b.used
         return b
     }
-    if package_bounded_domain(&state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], a.ty) == GENERIC_DOMAIN_EQUATABLE
-        and (a.ty != b.ty or (op != 30 and op != 31)) { return package_bounded_bad() }
+    if package_bounded_copy_type(a.ty) or package_bounded_copy_type(b.ty) { return package_bounded_bad() }
+    let a_domain = package_bounded_domain(&state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], a.ty)
+    let b_domain = package_bounded_domain(&state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], b.ty)
+    if (a_domain == GENERIC_DOMAIN_EQUATABLE or b_domain == GENERIC_DOMAIN_EQUATABLE)
+        and (a.ty != b.ty or equality == false) { return package_bounded_bad() }
     if shape == PACKAGE_BOUNDED_OWNER_MODE and arithmetic == false
         and (a.ty != b.ty or a.ty != 64 and op != 30 and op != 31) { return package_bounded_bad() }
     if arithmetic {
@@ -579,11 +587,33 @@ function package_bounded_conditional(input: &Slice<UInt8>, tokens: &Slice<Unsign
     PackageBoundedValue { used: no.used, ty: if yes.ty == PACKAGE_BOUNDED_RETURNED { no.ty } else { yes.ty } }
 }
 
+function package_bounded_copy_identity(input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &Slice<UnsignedWord>,
+    scope: &mutable Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>, part: &PackageBoundedPart)
+    -> PackageBoundedValue effects { read(input), read(tokens), read(state), read(scope), write(scope), read(plan), write(plan), read(part) } {
+    if part.mode != PACKAGE_BOUNDED_ENSURES or part.end - part.first < 6
+        or package_storage_token(tokens, part.first + 1) != '('
+        or package_storage_token(tokens, part.end - 1) != ')' { return package_bounded_bad() }
+    let first = part.first + 2
+    let last = part.end - 1
+    let comma = package_bounded_next(input, tokens, first, last, ',')
+    if comma == last { return package_bounded_bad() }
+    let lhs = package_bounded_part(part, first, comma, part.used)
+    let left = package_bounded_expression(input, tokens, state, scope, plan, &lhs, PACKAGE_BOUNDED_COPY_OPERAND)
+    if package_bounded_copy_type(left.ty) == false { return package_bounded_bad() }
+    let rhs = package_bounded_part(part, comma + 1, last, left.used)
+    let right = package_bounded_expression(input, tokens, state, scope, plan, &rhs, PACKAGE_BOUNDED_COPY_OPERAND)
+    if right.ty != left.ty { return package_bounded_bad() }
+    package_bounded_value(plan, right.used, 30, 0, 2)
+}
+
 function package_bounded_expression(input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &Slice<UnsignedWord>,
-    scope: &mutable Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>, part: &PackageBoundedPart, expected: UnsignedWord)
+    scope: &mutable Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>, part: &PackageBoundedPart, expected_type: UnsignedWord)
     -> PackageBoundedValue effects { read(input), read(tokens), read(state), read(scope), write(scope),
         read(plan), write(plan), read(part) } {
     if part.depth >= PACKAGE_AFFINE_GHOST_DEPTH or part.first >= part.end { return package_bounded_bad() }
+    let equality_operand = expected_type == PACKAGE_BOUNDED_EQUALITY_OPERAND
+    let copy_operand = expected_type == PACKAGE_BOUNDED_COPY_OPERAND
+    let expected = if equality_operand or copy_operand { 0 } else { expected_type }
     let syntax = package_bounded_syntax(input, tokens, part.first, part.end)
     if syntax.end != part.end { return package_bounded_bad() }
     let kind = package_storage_token(tokens, part.first)
@@ -648,7 +678,9 @@ function package_bounded_expression(input: &Slice<UInt8>, tokens: &Slice<Unsigne
         if part.end - part.first < 4 { return package_bounded_bad() }
         let source = PackageBoundedPart { first: part.first + 2, end: part.end - 1, used: part.used, slots: part.slots,
             depth: part.depth + 1, mode: PACKAGE_BOUNDED_ENTRY, result: part.result, template_row: part.template_row }
-        package_bounded_expression(input, tokens, state, scope, plan, &source, expected)
+        package_bounded_expression(input, tokens, state, scope, plan, &source, expected_type)
+    } else if token_is(input, tokens, part.first, &"same_element_value") {
+        package_bounded_copy_identity(input, tokens, state, scope, plan, part)
     } else if scope[PACKAGE_BOUNDED_AUX] != 0 and token_is(input, tokens, part.first, &"unchanged")
         or scope[PACKAGE_BOUNDED_AUX] == 1 and token_is(input, tokens, part.first, &"same_elements_except") {
         package_bounded_frame_property(input, tokens, state, scope, plan, part)
@@ -694,7 +726,7 @@ function package_bounded_expression(input: &Slice<UInt8>, tokens: &Slice<Unsigne
     } else if kind == '(' {
         if part.end - part.first == 2 { PackageBoundedValue { used: part.used, ty: 1 } } else {
             let nested = package_bounded_part(part, part.first + 1, part.end - 1, part.used)
-            package_bounded_expression(input, tokens, state, scope, plan, &nested, expected)
+            package_bounded_expression(input, tokens, state, scope, plan, &nested, expected_type)
         }
     } else if package_bounded_number(tokens, part.first, part.end) {
         if owner_mode and (expected != 0 and expected != 64 or package_storage_token(tokens, part.first) == '-') {
@@ -736,8 +768,9 @@ function package_bounded_expression(input: &Slice<UInt8>, tokens: &Slice<Unsigne
     } else if token_is(input, tokens, part.first, &"true") or token_is(input, tokens, part.first, &"false") {
         package_bounded_value(plan, part.used, 3, if token_is(input, tokens, part.first, &"true") { 1 } else { 0 }, 2)
     } else { package_bounded_local(input, tokens, &scope, plan, part) }
-    if part.mode != PACKAGE_BOUNDED_BODY and (package_bounded_copy_type(value.ty) or package_bounded_domain(
-        &state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], value.ty) == GENERIC_DOMAIN_EQUATABLE) {
+    if part.mode != PACKAGE_BOUNDED_BODY and (copy_operand == false and package_bounded_copy_type(value.ty)
+            or equality_operand == false and package_bounded_domain(
+                &state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], value.ty) == GENERIC_DOMAIN_EQUATABLE) {
         return package_bounded_bad()
     }
     if package_bounded_type_matches(value.ty, expected) { value } else { package_bounded_bad() }
@@ -1117,7 +1150,7 @@ function package_bounded_init(template: &Slice<UnsignedWord>, signature: &Packag
             package_affine_bound_range(rows, symbols, world, frame, symbol,
                 integer_lower_bound(SIGNED_INTEGER_BASE + 64), integer_upper_bound(64))
         } else if package_bounded_copy_type(ty) {
-            package_affine_bound_range(rows, symbols, world, frame, symbol, proof_integer(0), proof_integer(0))
+            package_affine_bound(rows, symbols, world, frame, symbol, 64)
         } else { package_affine_bound(rows, symbols, world, frame, symbol,
             if package_bounded_record_view(ty) or package_bounded_plain_view(ty) { 64 } else { package_bounded_carrier(template, ty) }) }
         if admitted == false { return false }

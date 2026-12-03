@@ -29,10 +29,16 @@ contract Regexp {
         scratch: &mutable Slice<UnsignedWord>) -> RegexpSearch
         effects { read(program), read(input), read(scratch), write(scratch) }
         ensures match result {
-            RegexpMatched(span) => span.start <= span.end and span.end <= input.len,
-            RegexpInvalidUtf8(offset) => offset < input.len,
+            RegexpMatched(span) => span.start <= span.end and span.end <= input.len
+                and (if span.start < input.len {
+                    input[span.start] < 128 or (194 <= input[span.start] and input[span.start] <= 244)
+                } else { true })
+                and (if span.end < input.len {
+                    input[span.end] < 128 or (194 <= input[span.end] and input[span.end] <= 244)
+                } else { true }),
+            RegexpInvalidUtf8(offset) => offset < input.len and input[offset] >= 128,
             RegexpNoMatch => true,
             RegexpInvalidProgram => true,
-            RegexpScratchCapacity => true,
+            RegexpScratchCapacity => 8 * to_natural(compiled.count) > scratch.len,
         }
 }

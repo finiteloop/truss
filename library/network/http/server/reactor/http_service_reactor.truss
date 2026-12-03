@@ -22,6 +22,8 @@ implementation ReactorHttpService of HttpService {
     const PEERS_END: UnsignedWord = 2 * PEER_BYTES
     const STATE_START: UnsignedWord = PEERS_END + 4 * EXCHANGE_BYTES
     const STATE_ROW_BYTES: UnsignedWord = 64
+    const FIRST_TX_AT: UnsignedWord = STATE_START + 48
+    const SECOND_TX_AT: UnsignedWord = FIRST_TX_AT + STATE_ROW_BYTES
     const DEADLINES_AT: UnsignedWord = STATE_START + 12 * STATE_ROW_BYTES
     const WORK_BYTES: UnsignedWord = DEADLINES_AT + 16
     const WINDOW_RADIX: UInt64 = 4294967296
@@ -110,17 +112,20 @@ implementation ReactorHttpService of HttpService {
         reset_peer(work, 1, 0)
         write_word(work, DEADLINES_AT, 0)
         write_word(work, DEADLINES_AT + 8, 0)
+        work[FIRST_TX_AT] = 0
         true
+    }
+
+    private function close_admissions(tx: UInt8) -> UInt8
+        ensures (64 <= result and result < 128) or result >= 192
+        terminates {
+        if tx < 64 or (128 <= tx and tx < 192) { tx + TX_DRAIN } else { tx }
     }
 
     function drain(work: &mutable Slice<UInt8>) -> () {
         if valid_workspace(&work) == false { return }
-        let mutable first = read_peer(&work, 0)
-        let mutable second = read_peer(&work, 1)
-        first.tx = bitwise_or(first.tx, TX_DRAIN)
-        second.tx = bitwise_or(second.tx, TX_DRAIN)
-        set_peer(work, 0, first)
-        set_peer(work, 1, second)
+        work[SECOND_TX_AT] = close_admissions(work[SECOND_TX_AT])
+        work[FIRST_TX_AT] = close_admissions(work[FIRST_TX_AT])
     }
 
     function close(server: Server) -> () imports T = TlsReactor {
@@ -150,21 +155,19 @@ implementation ReactorHttpService of HttpService {
 
     private function copy_bytes(destination: &mutable Slice<UInt8>, at: UnsignedWord,
         source: &Slice<UInt8>, offset: UnsignedWord, count: UnsignedWord) -> Copied
-        effects { write(destination), read(source) }
-        ensures result.next <= destination.len and (if result.ok {
-            to_natural(result.next) == to_natural(at) + to_natural(count)
-        } else { result.next == 0 })
+        imports B = Bytes effects { write(destination), read(source) }
+        ensures result.next <= destination.len
+            and (if to_natural(at) + to_natural(count) <= to_natural(destination.len)
+                    and to_natural(offset) + to_natural(count) <= to_natural(source.len) {
+                result.ok and to_natural(result.next) == to_natural(at) + to_natural(count)
+                    and same_bytes(destination, at, source, offset, count)
+                    and same_bytes(destination, 0, old(destination), 0, at)
+                    and same_bytes(destination, result.next, old(destination), result.next, destination.len - result.next)
+            } else { result.ok == false and result.next == 0 and unchanged(destination) })
         terminates
     {
-        if at > destination.len or count > destination.len - at or offset > source.len or count > source.len - offset {
-            return Copied { ok: false, next: 0 }
-        }
-        let mutable index: UnsignedWord = 0
-        while index < count invariant index <= count decreases count - index {
-            destination[at + index] = source[offset + index]
-            index = index + 1
-        }
-        Copied { ok: true, next: at + count }
+        let copied = B.copy(destination, at, source, offset, count)
+        Copied { ok: copied.ok, next: copied.next }
     }
 
     private function ascii_lower(byte: UInt8) -> UInt8 {
@@ -1667,9 +1670,11 @@ implementation ReactorHttpService of HttpService {
 
     private function select_reply(work: &Slice<UInt8>, token: ExchangeId) -> UnsignedWord
         effects { read(work) }
-        ensures result <= 4
+        ensures result <= 4 and (if result < 4 {
+            token.peer < 2 and token.generation > 0 and token.request > 0 and work.len == WORK_BYTES
+        } else { true })
     {
-        if token.peer >= 2 or valid_workspace(&work) == false { return 4 }
+        if token.peer >= 2 or token.request == 0 or valid_workspace(&work) == false { return 4 }
         let slot = UnsignedWord(token.peer)
         let peer = read_peer(&work, slot)
         if peer.generation == 0 or peer.generation != token.generation or bitwise_and(peer.tx, TX_RETIRED) != 0 { return 4 }
@@ -1698,9 +1703,29 @@ implementation ReactorHttpService of HttpService {
         status == 204 or status == 205 or status == 304
     }
 
+    private function mark_reply_staged(control: &mutable Slice<UInt8>, index: UnsignedWord,
+        flags: UInt8, head: UnsignedWord, body: UnsignedWord) -> () effects { read(control), write(control) }
+        requires index < 4 and control.len == WORK_BYTES - STATE_START
+    {
+        let stream = (8 + index) * STATE_ROW_BYTES
+        let exchange = (4 + index) * STATE_ROW_BYTES
+        write_word(control, stream + 48, head)
+        write_word(control, stream + 56, body)
+        write_word(control, exchange + 16, UnsignedWord(flags))
+        write_word(control, exchange + 8, UnsignedWord(EXCHANGE_REPLY))
+    }
+
     private function stage_reply(work: &mutable Slice<UInt8>, index: UnsignedWord, flags: UInt8,
         head: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
         effects { read(work), write(work), read(head), read(body) }
+        ensures match result {
+            ServiceAccepted => index < 4 and work.len == WORK_BYTES
+                and head.len <= RESPONSE_HEAD_BYTES and body.len <= SERVICE_BODY_BYTES
+                and same_bytes(work, PEERS_END + index * EXCHANGE_BYTES + RESPONSE_HEAD_AT, head, 0, head.len)
+                and same_bytes(work, PEERS_END + index * EXCHANGE_BYTES + RESPONSE_BODY_AT, body, 0, body.len),
+            ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len), ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
+        }
     {
         if index >= 4 or valid_workspace(&work) == false { return ServiceUnknownExchange }
         let at = request_base(index)
@@ -1708,14 +1733,13 @@ implementation ReactorHttpService of HttpService {
         let written_head = copy_bytes(&mutable work[at + RESPONSE_HEAD_AT..at + RESPONSE_BODY_AT], 0, head, 0, head.len)
         let written_body = copy_bytes(&mutable work[at + RESPONSE_BODY_AT..at + EXCHANGE_BYTES], 0, body, 0, body.len)
         if written_head.ok == false or written_body.ok == false { return ServiceReplyTooLarge }
-        let mutable stream = read_stream(&work, index)
-        stream.response_head = written_head.next
-        stream.response_body = written_body.next
-        set_stream(work, index, stream)
-        let mutable request = read_exchange(&work, index)
-        request.flags = flags
-        request.stage = EXCHANGE_REPLY
-        set_exchange(work, index, request)
+        proof {
+            assert same_bytes(work, at + RESPONSE_HEAD_AT, head, 0, head.len)
+            assert same_bytes(work, at + RESPONSE_BODY_AT, body, 0, body.len)
+            assert at + RESPONSE_HEAD_AT + head.len <= STATE_START
+            assert at + RESPONSE_BODY_AT + body.len <= STATE_START
+        }
+        mark_reply_staged(&mutable work[STATE_START..WORK_BYTES], index, flags, written_head.next, written_body.next)
         ServiceAccepted
     }
 
@@ -1744,7 +1768,10 @@ implementation ReactorHttpService of HttpService {
         }
         if head_bytes == 0 or head_bytes > budget { return ServiceReplyTooLarge }
         let mutable field_index: UnsignedWord = 0
-        while field_index < fields.len invariant field_index <= fields.len and head_bytes <= budget {
+        while field_index < fields.len
+            invariant field_index <= fields.len and head_bytes <= budget
+            invariant same_bytes(work, 0, old(work), 0, work.len)
+        {
             let field = fields[field_index]
             let count = append_reply_field(&mutable encoded[0..budget], head_bytes, h2, field, field_bytes)
             if count == 0 or count > budget { return ServiceInvalidReply }
@@ -2094,8 +2121,48 @@ implementation ReactorHttpService of HttpService {
         if peer.wire == WIRE_HTTP2 { schedule_two(work, slot) } else { PEER_CONTINUE }
     }
 
+    private function copy_staged_request(output: &mutable Slice<UInt8>, staged: &Slice<UInt8>, request: Exchange) -> ()
+        effects { write(output), read(staged) }
+        requires staged.len == RESPONSE_HEAD_AT and request.method <= METHOD_BYTES and request.target <= TARGET_BYTES
+        requires request.authority <= AUTHORITY_BYTES and request.fields <= SERVICE_FIELD_BYTES and request.body <= SERVICE_BODY_BYTES
+        requires output.len == request.method + request.target + request.authority + request.fields + request.body
+        ensures same_bytes(output, 0, staged, 0, request.method)
+            and same_bytes(output, request.method, staged, METHOD_BYTES, request.target)
+            and same_bytes(output, request.method + request.target, staged, METHOD_BYTES + TARGET_BYTES, request.authority)
+            and same_bytes(output, request.method + request.target + request.authority, staged, REQUEST_FIELDS_AT, request.fields)
+            and same_bytes(output, request.method + request.target + request.authority + request.fields, staged, REQUEST_BODY_AT, request.body)
+        terminates
+    {
+        let target_end = request.method + request.target
+        let authority_end = target_end + request.authority
+        let fields_end = authority_end + request.fields
+        proof {
+            assert request.method <= target_end
+            assert request.method <= authority_end
+            assert request.method <= fields_end
+            assert target_end <= authority_end
+            assert target_end <= fields_end
+            assert authority_end <= fields_end
+        }
+        copy_bytes(&mutable output[0..request.method], 0, staged, 0, request.method);
+        copy_bytes(&mutable output[request.method..target_end], 0, staged, METHOD_BYTES, request.target);
+        copy_bytes(&mutable output[target_end..authority_end], 0, staged, METHOD_BYTES + TARGET_BYTES, request.authority);
+        copy_bytes(&mutable output[authority_end..fields_end], 0, staged, REQUEST_FIELDS_AT, request.fields);
+        copy_bytes(&mutable output[fields_end..output.len], 0, staged, REQUEST_BODY_AT, request.body);
+    }
+
     private function emit_exchange(work: &mutable Slice<UInt8>, index: UnsignedWord, output: &mutable Slice<UInt8>)
         -> ServiceEvent imports B = Bytes effects { read(work), write(work), write(output) }
+        ensures match result {
+            ServiceRequestReady(request) => request.body_end <= output.len
+                and same_bytes(output, request.body_end, old(output), request.body_end, output.len - request.body_end),
+            ServiceCancelled(exchange) => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+                and same_bytes(output, 0, old(output), 0, output.len),
+            ServiceStorageShort(required) => required > output.len and required <= HTTP_SERVICE_REQUEST_BYTES
+                and same_bytes(output, 0, old(output), 0, output.len)
+                and same_bytes(work, 0, old(work), 0, work.len), ServiceWaiting => same_bytes(output, 0, old(output), 0, output.len),
+            ServiceDrained => false, ServiceFailed => true,
+        }
     {
         if index >= 4 or valid_workspace(&work) == false { return ServiceFailed }
         let slot = index / 2
@@ -2117,15 +2184,8 @@ implementation ReactorHttpService of HttpService {
         let body_end = fields_end + request.body
         if body_end > output.len { return ServiceStorageShort(body_end) }
         let at = request_base(index)
-        if copy_bytes(output, 0, &work[at..at + METHOD_BYTES], 0, request.method).ok == false
-            or copy_bytes(output, request.method, &work[at + METHOD_BYTES..at + METHOD_BYTES + TARGET_BYTES],
-                0, request.target).ok == false
-            or copy_bytes(output, target_end, &work[at + METHOD_BYTES + TARGET_BYTES..at + REQUEST_FIELDS_AT],
-                0, request.authority).ok == false
-            or copy_bytes(output, authority_end, &work[at + REQUEST_FIELDS_AT..at + REQUEST_BODY_AT],
-                0, request.fields).ok == false
-            or copy_bytes(output, fields_end, &work[at + REQUEST_BODY_AT..at + RESPONSE_HEAD_AT],
-                0, request.body).ok == false { return ServiceFailed }
+        proof { assert same_bytes(output, body_end, old(output), body_end, output.len - body_end) }
+        copy_staged_request(&mutable output[0..body_end], &work[at..at + RESPONSE_HEAD_AT], request);
         request.stage = EXCHANGE_DELIVERED
         set_exchange(work, index, request)
         let protocol = if peer.wire == WIRE_HTTP2 { ServiceHttp2 } else {
@@ -2137,23 +2197,37 @@ implementation ReactorHttpService of HttpService {
             fields_end: fields_end, body_end: body_end })
     }
 
-    private function emit(work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>) -> ServiceEvent
-        effects { read(work), write(work), write(output) }
+    private function pending_exchange(work: &Slice<UInt8>) -> UnsignedWord
+        effects { read(work) }
     {
         let mutable index: UnsignedWord = 0
-        while index < 4 invariant index <= 4 {
-            let event = emit_exchange(work, index, output)
-            match event {
-                ServiceWaiting => {},
-                ServiceRequestReady(_) => { return event },
-                ServiceCancelled(_) => { return event },
-                ServiceStorageShort(_) => { return event },
-                ServiceDrained => { return event },
-                ServiceFailed => { return event },
-            }
+        while index < 4 invariant index <= 4 decreases 4 - index {
+            let peer = read_peer(work, index / 2)
+            let request = read_exchange(work, index)
+            if peer.generation != 0 and request.id != 0
+                and (request.stage == EXCHANGE_CANCELLED or request.stage == EXCHANGE_READY) { return index }
             index = index + 1
         }
-        ServiceWaiting
+        4
+    }
+
+    private function emit(work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>) -> ServiceEvent
+        effects { read(work), write(work), write(output) }
+        ensures match result {
+            ServiceRequestReady(request) => request.body_end <= output.len
+                and same_bytes(output, request.body_end, old(output), request.body_end, output.len - request.body_end),
+            ServiceCancelled(exchange) => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+                and same_bytes(output, 0, old(output), 0, output.len),
+            ServiceStorageShort(required) => required > output.len and required <= HTTP_SERVICE_REQUEST_BYTES
+                and same_bytes(output, 0, old(output), 0, output.len)
+                and same_bytes(work, 0, old(work), 0, work.len), ServiceWaiting => same_bytes(output, 0, old(output), 0, output.len),
+            ServiceDrained => false, ServiceFailed => true,
+        }
+    {
+        if valid_workspace(&work) == false { return ServiceFailed }
+        let index = pending_exchange(&work)
+        if index == 4 { return ServiceWaiting }
+        emit_exchange(work, index, output)
     }
 
     private function network_turn(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
@@ -2172,6 +2246,7 @@ implementation ReactorHttpService of HttpService {
     private function accept_peer(server: &mutable Server, work: &mutable Slice<UInt8>, slot: UnsignedWord,
         now: UInt64, lifetime: UInt64) -> ()
         imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+        requires if admissions_closed(work) { false } else { true }
     {
         if slot >= 2 or lifetime == 0 { return }
         let deadline = if lifetime <= 18446744073709551615 - now { now + lifetime } else { 18446744073709551615 }
@@ -2182,13 +2257,44 @@ implementation ReactorHttpService of HttpService {
         }
     }
 
+    private function closed_admissions(work: &Slice<UInt8>) -> Bool
+        effects { read(work) }
+        ensures if result { admissions_closed(work) } else { true }
+        terminates {
+        if valid_workspace(work) == false { return false }
+        let tx = work[FIRST_TX_AT]
+        (64 <= tx and tx < 128) or tx >= 192
+    }
+
+    private function open_admissions(work: &Slice<UInt8>) -> Bool
+        effects { read(work) }
+        ensures if result { if admissions_closed(work) { false } else { true } } else { true }
+        terminates {
+        if valid_workspace(work) == false { return false }
+        let tx = work[FIRST_TX_AT]
+        tx < 64 or (128 <= tx and tx < 192)
+    }
+
+    private function admit_ready_listener(server: &mutable Server, work: &mutable Slice<UInt8>,
+        now: UInt64, lifetime: UInt64) -> ()
+        effects { host_io, read(server), write(server), read(work), write(work) }
+    {
+        if open_admissions(&work) == false { return }
+        if read_peer(&work, 0).generation == 0 { accept_peer(server, work, 0, now, lifetime) }
+        else if read_peer(&work, 1).generation == 0 { accept_peer(server, work, 1, now, lifetime) }
+    }
+
     private function poll_next(server: &mutable Server, work: &mutable Slice<UInt8>, at: UInt64,
         deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent
         imports T = TlsReactor effects { host_io, read(server), write(server), read(work), write(work) }
+        ensures match result {
+            ServiceRequestReady(_) => false, ServiceCancelled(_) => false, ServiceStorageShort(_) => false,
+            ServiceWaiting => true, ServiceDrained => admissions_closed(work), ServiceFailed => true,
+        }
     {
         let first = read_peer(&work, 0)
         let second = read_peer(&work, 1)
-        let draining = bitwise_and(first.tx, TX_DRAIN) != 0
+        let draining = closed_admissions(&work)
         if draining and first.generation == 0 and second.generation == 0 { return ServiceDrained }
         if at >= deadline { return ServiceWaiting }
         let space = first.generation == 0 or second.generation == 0
@@ -2198,10 +2304,7 @@ implementation ReactorHttpService of HttpService {
         let batch = T.wait(&mutable server.reactor, at, until, draining == false and space)
         if batch.status == 2 or batch.status >= 4 { return ServiceFailed }
         let resumed = match clock() { Some(now) => now, None => { return ServiceFailed } }
-        if batch.listener_ready and draining == false {
-            if first.generation == 0 { accept_peer(server, work, 0, resumed, peer_lifetime) }
-            else if second.generation == 0 { accept_peer(server, work, 1, resumed, peer_lifetime) }
-        }
+        if batch.listener_ready { admit_ready_listener(server, work, resumed, peer_lifetime) }
         network_turn(server, work, 0, batch, resumed)
         network_turn(server, work, 1, batch, resumed)
         ServiceWaiting
@@ -2210,6 +2313,14 @@ implementation ReactorHttpService of HttpService {
     private function drive_next(server: &mutable Server, work: &mutable Slice<UInt8>, output: &mutable Slice<UInt8>,
         deadline: UInt64, peer_lifetime: UInt64) -> ServiceEvent imports T = TlsReactor
         effects { host_io, read(server), write(server), read(work), write(work), write(output) }
+        ensures match result {
+            ServiceRequestReady(request) => request.body_end <= output.len
+                and same_bytes(output, request.body_end, old(output), request.body_end, output.len - request.body_end),
+            ServiceCancelled(exchange) => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+                and same_bytes(output, 0, old(output), 0, output.len),
+            ServiceStorageShort(_) => same_bytes(output, 0, old(output), 0, output.len), ServiceWaiting => same_bytes(output, 0, old(output), 0, output.len),
+            ServiceDrained => admissions_closed(work) and same_bytes(output, 0, old(output), 0, output.len), ServiceFailed => true,
+        }
     {
         if valid_workspace(&work) == false or peer_lifetime == 0 or T.local_port(&server.reactor) == 0 {
             return ServiceFailed

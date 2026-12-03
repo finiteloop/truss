@@ -36,6 +36,19 @@ enum DnsResponse {
 }
 
 contract DnsExchange {
+    model predicate matching_transaction(query: &Slice<UInt8>, packet: &Slice<UInt8>) {
+        if 17 <= query.len and query.len <= packet.len {
+            256 * to_natural(query[0]) + to_natural(query[1]) == 256 * to_natural(packet[0]) + to_natural(packet[1])
+                and 256 * to_natural(packet[4]) + to_natural(packet[5]) == 1
+        } else { false }
+    }
+
+    model predicate echoed_question_footer(query: &Slice<UInt8>, packet: &Slice<UInt8>) {
+        if 17 <= query.len and query.len <= packet.len {
+            same_bytes(packet, query.len - 4, query, query.len - 4, 4)
+        } else { false }
+    }
+
     // Compare against the exact query offered to the resolver. The caller compares
     // the datagram's source to the configured resolver before calling this.
     function match_response(query: &Slice<UInt8>, packet: &Slice<UInt8>,
@@ -46,12 +59,22 @@ contract DnsExchange {
                 and 0 < window.count and window.count <= maximum_addresses
                 and 12 <= window.owner and window.owner < packet.len
                 and (window.kind == 1 or window.kind == 28) and transport_truncated == false
-                and window.alias_hops <= 8,
+                and window.alias_hops <= 8 and window.start == query.len and matching_transaction(query, packet)
+                and echoed_question_footer(query, packet)
+                and (if 17 <= window.start and window.start <= packet.len {
+                    to_natural(window.kind) == 256 * to_natural(packet[window.start - 4]) + to_natural(packet[window.start - 3])
+                } else { false })
+                and (if 17 <= window.start and window.start <= packet.len {
+                    256 * to_natural(packet[window.start - 2]) + to_natural(packet[window.start - 1]) == 1
+                } else { false }),
             DnsFollowAlias(alias) => 12 <= alias.owner and alias.owner < packet.len
                 and 0 < alias.hops and alias.hops <= 8 and (alias.kind == 1 or alias.kind == 28)
-                and transport_truncated == false,
+                and transport_truncated == false and matching_transaction(query, packet)
+                and (if 17 <= query.len { to_natural(alias.previous_id) == 256 * to_natural(query[0]) + to_natural(query[1]) } else { false })
+                and echoed_question_footer(query, packet),
             DnsServerError(code) => 0 < code and code <= 15 and code != 3,
-            InvalidDnsQuery => true, UnmatchedDnsResponse => true, DnsResponseTruncated => true,
+            InvalidDnsQuery => true, UnmatchedDnsResponse => true,
+            DnsResponseTruncated => matching_transaction(query, packet) and echoed_question_footer(query, packet),
             MalformedDnsResponse => true, DnsResponseLimit => true, DnsAliasCycle => true, DnsAliasDepth => true,
             DnsNoAddress => true, DnsNameError => true,
         }
@@ -78,7 +101,8 @@ contract DnsExchange {
         ensures match result {
             Some(item) => 12 <= window.start and window.start <= cursor
                 and cursor < item.next and item.next <= window.end and window.end <= packet.len
-                and (item.address.family == 4 or item.address.family == 6),
+                and (if window.kind == 1 { item.address.family == 4 and item.address.high == 0 }
+                    else { window.kind == 28 and item.address.family == 6 }),
             None => true,
         }
         terminates

@@ -110,10 +110,55 @@ implementation InlineUtf8 of Utf8 {
         decode_four(input, offset)
     }
 
+    private function extend_valid_prefix(input: &Slice<UInt8>, start: UnsignedWord, end: UnsignedWord)
+        -> () effects { read(input) }
+        requires start < end and end <= input.len and end - start <= 4
+        requires complete_scalar(snapshot(input), start, end - start)
+        requires forall(i, start, covered_utf8(snapshot(input), i))
+        ensures forall(i, end, covered_utf8(snapshot(input), i))
+        terminates
+    {
+        let width = end - start
+        if width == 1 {
+            proof { apply cover_lead_1(snapshot(input), start) }
+        } else if width == 2 {
+            proof { apply cover_lead_2(snapshot(input), start) }
+        } else if width == 3 {
+            proof { apply cover_lead_3(snapshot(input), start) }
+        } else {
+            proof { apply cover_lead_4(snapshot(input), start) }
+        };
+        proof { apply append_covered_byte(snapshot(input), start) }
+        if width > 1 {
+            let continuation = start + 1
+            proof {
+                apply cover_continuation_1(snapshot(input), continuation)
+                apply append_covered_byte(snapshot(input), continuation)
+            }
+        };
+        if width > 2 {
+            let continuation = start + 2
+            proof {
+                apply cover_continuation_2(snapshot(input), continuation)
+                apply append_covered_byte(snapshot(input), continuation)
+            }
+        };
+        if width > 3 {
+            let continuation = start + 3
+            proof {
+                apply cover_continuation_3(snapshot(input), continuation)
+                apply append_covered_byte(snapshot(input), continuation)
+            }
+        }
+    }
+
     function validate(input: &Slice<UInt8>) -> Utf8Validation {
         let mutable offset: UnsignedWord = 0
         while offset < input.len
             invariant offset <= input.len
+            invariant forall(index, offset, covered_utf8(snapshot(input), index))
+            invariant calls(next_scalar) <= to_natural(offset)
+            invariant to_natural(offset) <= 4 * calls(next_scalar)
             decreases to_natural(input.len) - to_natural(offset)
         {
             let step = next_scalar(input, offset)
@@ -122,6 +167,7 @@ implementation InlineUtf8 of Utf8 {
                     assert offset < step.next
                     assert step.next <= input.len
                 }
+                extend_valid_prefix(input, offset, step.next);
                 offset = step.next
             } else { return Utf8Validation { valid: false, prefix: offset } }
         }

@@ -1,6 +1,6 @@
 // Copyright Bret Taylor
 
-use super::{Builder, Check, Local, PredicateContext, Scope, proof_branch};
+use super::{Builder, Check, Local, PredicateContext, ProofClause, Scope, proof_branch};
 use crate::{
     ir::Ty,
     proof::{
@@ -124,11 +124,24 @@ impl<'a> Builder<'a, '_> {
                         return Err("entry witness cannot use a two-point sequence claim".into());
                     }
                 };
+                let operand_type = if matches!(
+                    prefix.operand.projection,
+                    PrefixProjection::Record { ty: Ty::Bool, .. }
+                ) {
+                    Ty::Bool
+                } else {
+                    Ty::Unsigned(64)
+                };
                 return Ok(Predicate::And(
                     Box::new(index_bounds(&end, &witness)),
                     Box::new(Predicate::And(
                         Box::new(Predicate::Compare(Comparison::Less, witness, extent)),
-                        Box::new(Predicate::Compare(prefix.comparison, point, rhs)),
+                        Box::new(Self::proof_equality_comparison(
+                            prefix.comparison,
+                            point,
+                            rhs,
+                            operand_type,
+                        )),
                     )),
                 ));
             }
@@ -315,7 +328,7 @@ impl<'a> Builder<'a, '_> {
         {
             return Ok(None);
         }
-        let Some(operand) = self.proof_prefix_operand(source, scope)? else {
+        let Some(operand) = self.proof_prefix_operand(source, scope, None)? else {
             return Ok(None);
         };
         if !matches!(
@@ -383,8 +396,8 @@ impl<'a> Builder<'a, '_> {
             return Ok((body, None));
         }
         let (Ok(Some(first)), Ok(Some(next))) = (
-            self.proof_prefix_operand(first, scope),
-            self.proof_prefix_operand(next, scope),
+            self.proof_prefix_operand(first, scope, None),
+            self.proof_prefix_operand(next, scope, None),
         ) else {
             return Ok((body, None));
         };
@@ -486,6 +499,16 @@ impl<'a> Builder<'a, '_> {
             Op::GreaterEqual => Comparison::GreaterEqual,
             _ => return Ok(None),
         };
+        let typed_equality = if matches!(comparison, Comparison::Equal | Comparison::NotEqual) {
+            self.proof_typed_equality(
+                left,
+                right,
+                scope,
+                &mut PredicateContext::new(ProofClause::Requirement),
+            )?
+        } else {
+            None
+        };
         if comparison == Comparison::Equal
             && matches!(left.as_ref(), Expr::Field(..))
             && matches!(right.as_ref(), Expr::Field(..))
@@ -498,7 +521,11 @@ impl<'a> Builder<'a, '_> {
         {
             return Ok(Some(lookup));
         }
-        let Some(operand) = self.proof_prefix_operand(left, scope)? else {
+        let (typed_left, typed_right) = match typed_equality {
+            Some((left, right, _)) => (Some(left), Some(right)),
+            None => (None, None),
+        };
+        let Some(operand) = self.proof_prefix_operand(left, scope, typed_left)? else {
             return Ok(None);
         };
         if scope.proof_model.is_none() && operand.storage_offset.is_none() {
@@ -517,7 +544,10 @@ impl<'a> Builder<'a, '_> {
         if operand.entry && operand.local >= self.signature.args.len() {
             return Err("old sequence universals require a direct input sequence".into());
         }
-        let term = self.proof_ordering_term(right, scope)?;
+        let term = match typed_right {
+            Some(typed) => typed,
+            None => self.proof_ordering_term(right, scope)?,
+        };
         if matches!(operand.projection, PrefixProjection::LexRank { .. }) != term.is_lex_rank() {
             return Err("lexical ranks can only be compared with lexical ranks".into());
         }
@@ -552,7 +582,7 @@ impl<'a> Builder<'a, '_> {
                 Term::Index { .. } | Term::RecordIndex { .. } | Term::LexRank { .. }
             )
             && self
-                .proof_prefix_operand(right, scope)?
+                .proof_prefix_operand(right, scope, None)?
                 .is_some_and(|next| {
                     !next.entry
                         && next.local == operand.local
@@ -658,6 +688,7 @@ impl<'a> Builder<'a, '_> {
         &self,
         source: &'a Expr,
         scope: &Scope<'a>,
+        typed: Option<Term>,
     ) -> Check<Option<PrefixOperand>> {
         if let Expr::Index(sequence, index) = source
             && let Ok((place, element)) = self.proof_storage("sequence universal", sequence, scope)
@@ -674,7 +705,11 @@ impl<'a> Builder<'a, '_> {
                 shift,
             }));
         }
-        let (term, entry) = match self.proof_ordering_term(source, scope)? {
+        let term = match typed {
+            Some(typed) => typed,
+            None => self.proof_ordering_term(source, scope)?,
+        };
+        let (term, entry) = match term {
             Term::Old(point) => (*point, true),
             term => (term, false),
         };
@@ -838,10 +873,28 @@ impl<'a> Builder<'a, '_> {
                         );
                     }
                 };
-                Ok(Predicate::Compare(
+                let (left, right, ty) =
+                    if matches!(comparison, Comparison::Equal | Comparison::NotEqual)
+                        && let Some(typed) = self.proof_typed_equality(
+                            left,
+                            right,
+                            scope,
+                            &mut PredicateContext::new(ProofClause::Requirement),
+                        )?
+                    {
+                        typed
+                    } else {
+                        (
+                            self.proof_term(left, scope)?,
+                            self.proof_term(right, scope)?,
+                            Ty::Unsigned(64),
+                        )
+                    };
+                Ok(Self::proof_equality_comparison(
                     comparison,
-                    substitute_term(&self.proof_term(left, scope)?, Some(index), sequence_reads)?,
-                    substitute_term(&self.proof_term(right, scope)?, Some(index), sequence_reads)?,
+                    substitute_term(&left, Some(index), sequence_reads)?,
+                    substitute_term(&right, Some(index), sequence_reads)?,
+                    ty,
                 ))
             }
             _ => Err("bounded proof body requires affine comparisons joined by and".into()),

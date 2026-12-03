@@ -187,30 +187,38 @@ fn both_compilers_export_returned_storage_prefixes_and_replay_checked_moves() {
         assert_rejected(&run(compiler, &["check"]), &["source verification"]);
     }
 
-    let invalid_old = [
-        replace_once(
-            CONTRACT,
-            "table.rows[prior].key != excluded",
-            "old(table.rows[prior].key) != excluded",
+    let invalid_old: [(String, &[&str]); 2] = [
+        (
+            replace_once(
+                CONTRACT,
+                "table.rows[prior].key != excluded",
+                "old(table.rows[prior].key) != excluded",
+            ),
+            // The result binding has no function-entry name.
+            &[
+                "unknown name table",
+                "old sequence universals require",
+                "malformed or unsupported proof expression",
+            ],
         ),
-        replace_once(
-            CONTRACT,
-            "requires forall(prior, ready.len, ready[prior] == value)",
-            "requires forall(prior, ready.len, old(ready)[prior] == value)",
+        (
+            replace_once(
+                CONTRACT,
+                "requires forall(prior, ready.len, ready[prior] == value)",
+                "requires forall(prior, ready.len, old(ready)[prior] == value)",
+            ),
+            &[
+                "old sequence universals require",
+                "proof indexing requires a named sequence",
+                "malformed or unsupported proof expression",
+            ],
         ),
     ];
-    for changed in invalid_old {
+    for (changed, diagnostics) in invalid_old {
         fs::write(&declaration, changed).unwrap();
         for compiler in compilers {
             succeed(run(compiler, &["lock"]));
-            assert_rejected(
-                &run(compiler, &["check"]),
-                &[
-                    "old sequence universals require",
-                    "proof indexing requires a named sequence",
-                    "malformed or unsupported proof expression",
-                ],
-            );
+            assert_rejected(&run(compiler, &["check"]), diagnostics);
         }
     }
 }

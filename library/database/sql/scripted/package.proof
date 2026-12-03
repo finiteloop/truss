@@ -1,81 +1,81 @@
 truss-proof-v1
 
 claim operation ScriptedSql.begin {
-  subject cdb944a69eea7c3fbcecdd36df41113139efe17a8a15b1f92d15897fdf573c5d
+  subject 5f7f447c95937258f37da0aad3aac01033d39d0f418d279eb923bc392e4b6173
 }
 
 claim operation ScriptedSql.bind_bytes {
-  subject 77d867e233e03c309e915ea73f9e9feb089d4d89dcf1cfa9e30fa48510fe933c
+  subject cb762d4afe8ffad3ca37e100dc5affec25503c1abc96c46b1b49724b75e85253
 }
 
 claim operation ScriptedSql.bind_scalar {
-  subject 14bf250c7e25c4a7890d5a2aa798d85325dcd3cd09b471a2696536cb02b72fa5
+  subject 68319748af2a07472d856165de94f2ac74655b76cc304868b27d909294edafd6
 }
 
 claim operation ScriptedSql.close {
-  subject f4b684fa1c875cd891797cc60778b47cb117098e92035c149c29abcb6cd72243
+  subject 9346e175c63c348f79beccf5604039aa44c9aa710b3d2cc99633f4e4bf509d07
 }
 
 claim operation ScriptedSql.column {
-  subject 639191131c9df772552bae019f30c54d404746bea99499f3d9ba3f4dde9f71b0
+  subject 244b71b320232edba198164563978761061f490cfd72b5531a20df71f8f95c53
 }
 
 claim operation ScriptedSql.column_byte {
-  subject 7e28b3c6f89171e97f405f8382f500985d7ebf69fb486341f488fc71a96432b4
+  subject 4eac806d40a38ea18c278ce637d17db61f18757214a20903799195999a43320d
 }
 
 claim operation ScriptedSql.commit {
-  subject aa9b97c6263b89d53dad63e3f07677495b69b6560bf3c151acb90a4ff9e5da5d
+  subject 8d1ee63ba783f98ddd77d80c99eb8de6824771be788ce0510771ebf11e59d6dd
 }
 
 claim operation ScriptedSql.copy_cancel_token {
-  subject 937d9a1a1cca1fc09eae80d6f3dc0578b848c709225520b2f7d1246f6bc6246f
+  subject 01d53ff00ee43cc93219c4ce562315daf71a3919e69c6b7195a6a61208544780
 }
 
 claim operation ScriptedSql.finish {
-  subject 2f6dd3a5eaa712f5ee48c04fe0b3ef4d08534319c75cc964f3de5d67dc02275b
+  subject ea7172187de7129115ff48864f3e043360b4e6ff7b99ae8ec643bfecdf18269f
 }
 
 claim operation ScriptedSql.open {
-  subject deaa2814943466b29b2ad10cfeebc0884c1bd5635861fe34481846298a6c1edd
+  subject 503538d0593e649ae82d2e142494af29a725ee880165e46fa1193acea9f1a8ff
 }
 
 claim operation ScriptedSql.parameter_count {
-  subject e0a6e54d561c5e5e12d9de524e72d9ef094073a88f6aa592edb3bec3dc22c72c
+  subject cd95d1336b58df4c4e859bc0f98ea2f0e1d293133eae1a43836bee31d04409a1
 }
 
 claim operation ScriptedSql.prepare {
-  subject 958ed22f6e3370f5421621eada1b251ac35f6908e7fc3fc4c63460c96011610f
+  subject d10820e7b4db0c7eba316d4d185cc03e637209a1f1b981e7c4f47e31cb965f7a
 }
 
 claim operation ScriptedSql.request_cancel {
-  subject bc153a37fcf595a2767efebdc05e0c1d671671a52052dc90c62f4db715e33ebe
+  subject db2e2f62d7d658235178cc52c5615de00e12eba23559eb042d3608a646ff22d5
 }
 
 claim operation ScriptedSql.rollback {
-  subject da354c6cf4ba08fbc5d4328a88483b29224f967831fcc8d54ae2e7a2117c5acb
+  subject 5fcf08dc52fd51ce9de5e95affe630e49d15443d89debac0b71efd8723902bd9
 }
 
 claim operation ScriptedSql.step {
-  subject 3070d85fe688802841caf99b8715a4f278ec06ff9cbf861bbc884e154ced3f60
+  subject 6949034bef9b432e96bde5e1d7300589b920a0b864cb0e6655a505357cbb9b94
 }
 
 claim support ScriptedSql.column_byte_of {
-  subject 52801bd2210bfea62c39d8c55b99767e93d6b6a58ec94bda48242ab6e0325b73
+  subject 7c40b831ecf1a3fc7fab787f0675b5a003aee083ab6a5ac6664da9ec598ccd00
 }
 
 claim support ScriptedSql.column_of {
-  subject 8476ada3f53752e5f814a10bbad11da126153b47b9fd552e266b56af38051d10
+  subject 5f7a61c5bde89630371daddbffee1671ce9ba996e1bfda2b294ce51b6c15d053
 }
 
 claim support ScriptedSql.command {
-  subject 0e1df35e906f0005987e678a2d0d24047397941fe6b44a3aade7baeb16949d9d
+  subject 6036908b4bb90270c683e96dc6f703d77c08cdf495a5f7c831df18ac95026f2b
 }
 
 claim support ScriptedSql.pack {
-  subject 227edeba62bc175d98ce1d9a7ae0202fc5e26077a430bf271f29b342454508b3
+  subject 66770704652cf12bf38834c554592b9dfecceb3e0a15e9081f36ca47c45712d0
 }
 
 claim support ScriptedSql.parameter_count_of {
-  subject f6ab3ce649be46c1dad7be611703848be4b5a8bdbf63f040fb7bb0039c49a364
+  subject d4a2213c92ebb6c72dfa07724c1b48ed465ea2f0d6bce75c74d624d40106dc0d
 }

@@ -54,13 +54,16 @@ function serve(server: &mutable S.Server, work: &mutable Slice<UInt8>) -> UInt8
     if start > 18446744013709551615 { return 3 }
     let deadline = start + 60000000000
     let mutable input: [UInt8; 45568] = [0; 45568]
+    let mutable try_short = true
     let mutable held: Option<S.ExchangeId> = None
     while true {
         match C.monotonic_nanoseconds() {
             Reading(value) => { if value >= deadline { return 4 } },
             ClockUnavailable => { return 3 },
         }
-        match S.next(server, work, &mutable input, deadline, 30000000000) {
+        let offered = if try_short { 1 } else { input.len }
+        if try_short { input[0] = 165 }
+        match S.next(server, work, &mutable input[0..offered], deadline, 30000000000) {
             ServiceRequestReady(request) => {
                 let selected = route(&input[request.target_start..request.target_end])
                 if selected == Hold {
@@ -95,7 +98,11 @@ function serve(server: &mutable S.Server, work: &mutable Slice<UInt8>) -> UInt8
                 }
             },
             ServiceWaiting => {},
-            ServiceStorageShort(_) => { return 7 },
+            ServiceStorageShort(required) => {
+                proof { assert required > offered }
+                if try_short == false or input[0] != 165 { return 7 }
+                try_short = false
+            },
             ServiceDrained => { return 0 },
             ServiceFailed => { return 8 },
         }

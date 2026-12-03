@@ -506,12 +506,32 @@ function check_enum_keys() -> Bool imports M = Map {
         return false
     }
     if entries[1].value.first != 22 or entries[1].value.second != 2200 { return false }
+    match M.find<Phase, Payload>(&entries, 2, Active) {
+        Some(index) => if index != 0 { return false },
+        None => { return false },
+    }
     let mutable empty: [M.MapEntry<Phase, Payload>; 0] = []
     let rejected = M.insert<Phase, Payload>(&mutable empty, 0, Queued, Payload { first: 44, second: 4400 })
     if rejected.stored or rejected.length != 0 { return false }
     match M.lookup<Phase, Payload>(&entries, 2, Active) {
         Some(value) => value.first == 33 and value.second == 3300,
         None => false,
+    }
+}
+
+function check_bool_keys() -> Bool imports M = Map {
+    let entries: [M.MapEntry<Bool, UInt64>; 3] = [
+        M.MapEntry { key: false, value: 17 },
+        M.MapEntry { key: true, value: 18 },
+        M.MapEntry { key: true, value: 19 },
+    ]
+    match M.find<Bool, UInt64>(&entries, 3, true) {
+        Some(index) => if index != 1 { return false },
+        None => { return false },
+    }
+    match M.find<Bool, UInt64>(&entries, 1, true) {
+        Some(_) => false,
+        None => true,
     }
 }
 
@@ -523,7 +543,7 @@ function report_change(change: M.MapInsertion) -> () imports M = Map effects { w
 }
 
 function main() -> UInt8 imports M = Map effects { read_stdin, write_stdout } {
-    if check_enum_keys() == false { return 1 }
+    if check_enum_keys() == false or check_bool_keys() == false { return 1 }
     let mutable entries: [M.MapEntry<Int16, Payload>; 6] = [
         M.MapEntry { key: 0, value: Payload { first: 0, second: 0 } }; 6
     ]
@@ -708,12 +728,53 @@ function main() -> UInt8 imports M = Map {
             );
         }
     }
+    for (key_type, expression) in [
+        ("Phase", "rows[0].key <= rows[0].key"),
+        ("Phase", "rows[0].key + 0 == rows[0].key"),
+        ("Phase", "rows[0].key == other"),
+        ("Bool", "rows[0].key <= rows[0].key"),
+        ("Bool", "rows[0].key + 0 == rows[0].key"),
+    ] {
+        let invalid = format!(
+            r#"
+enum Phase {{ First, Last }}
+enum Other {{ Ready, Done }}
+record Row {{ key: {key_type} }}
+function invalid(rows: &Slice<Row>, other: Other) -> Bool
+    effects {{ read(rows) }}
+    requires rows.len == 1
+    ensures {expression}
+{{ true }}
+function main() -> UInt8 {{ 0 }}
+"#
+        );
+        fs::write(&entry, invalid).unwrap();
+        for (stage, compiler) in compilers.into_iter().enumerate() {
+            let output = invoke(compiler, &["check", "--diagnostic-format=json"]);
+            let expected = if stage == 0 {
+                "\"code\":\"source.elaboration\""
+            } else {
+                "\"code\":\"source.11\""
+            };
+            assert_rejected(&output, &[expected]);
+        }
+    }
     fs::write(entry, SOURCE).unwrap();
     let author = copy_inline_map_author(&package);
     let provider = author.join("inline_map.truss");
     let source = fs::read_to_string(&provider).unwrap();
     for (from, to, operation) in [
         ("return Some(index)", "return Some(used)", "find"),
+        (
+            "if entries[index].key == key { return Some(index) }",
+            "if entries[index].key != key { return Some(index) }",
+            "find",
+        ),
+        (
+            "entries[used] = MapEntry { key: key, value: value }",
+            "entries[used] = MapEntry { key: key, value: entries[used].value }",
+            "insert",
+        ),
         (
             "if used == entries.len { return failure }",
             "if used == entries.len { if used > 0 { entries[0] = MapEntry { key: key, value: value } }; return failure }",
@@ -726,6 +787,21 @@ function main() -> UInt8 imports M = Map {
         fs::write(&provider, bad).unwrap();
         for compiler in compilers {
             assert_inline_map_update_rejected(compiler, &author, operation);
+        }
+    }
+    fs::write(&provider, source).unwrap();
+    let contract = author.join("packages/truss/collections/map/1.0.0/map.truss");
+    let definition = fs::read_to_string(&contract).unwrap();
+    for invalid in [
+        "entries[index].key < key",
+        "entries[index].key + key == key",
+    ] {
+        let changed = definition.replacen("entries[index].key == key", invalid, 1);
+        assert_ne!(changed, definition);
+        fs::write(&contract, changed).unwrap();
+        succeed(provider_cli(&author, "lock", &["--offline".as_ref()]));
+        for compiler in compilers {
+            assert_inline_map_update_rejected(compiler, &author, "find");
         }
     }
 }

@@ -4,14 +4,15 @@
 const PACKAGE_AFFINE_BLOCK_DIGEST: UnsignedWord = 140
 const PACKAGE_AFFINE_DIGEST_FAMILY_STRIDE: UnsignedWord = 16777216
 const PACKAGE_AFFINE_COMPUTED_DIGEST_TAG: UnsignedWord = 281474976710656
-const PACKAGE_AFFINE_DIGEST_WORDS: UnsignedWord = 21
+const PACKAGE_AFFINE_DIGEST_WORDS: UnsignedWord = 24
 const PACKAGE_AFFINE_DIGEST_LIMIT: UnsignedWord = 16
 const PACKAGE_AFFINE_DIGEST_SEED_LIMIT: UnsignedWord = 8
+const PACKAGE_AFFINE_DIGEST_SPLIT: UnsignedWord = 256
 
 record PackageAffineDigest {
     target: UnsignedWord, stride: UnsignedWord, width: UnsignedWord, delimiter: UnsignedWord,
-    trailer: UnsignedWord, scale: UnsignedWord, count: UnsignedWord,
-    output: PackageAffineHistorySpan, message: PackageAffineHistorySpan,
+    trailer: UnsignedWord, scale: UnsignedWord,
+    output: PackageAffineHistorySpan, message: PackageAffineHistorySpan, tail: PackageAffineHistorySpan,
 }
 
 function package_affine_digest_plan(state: &Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>,
@@ -29,11 +30,11 @@ function package_affine_digest_plan(state: &Slice<UnsignedWord>, plan: &mutable 
     if output == 0 { return 0 }
     let input = package_affine_history_window_plan(state, plan, scope, state[operands + 2], output, depth)
     if input == 0 { return 0 }
-    package_affine_digest_recipe(state, plan, target, config, input, PACKAGE_AFFINE_BLOCK_DIGEST)
+    package_affine_digest_recipe(state, plan, target, config, input, PACKAGE_AFFINE_BLOCK_DIGEST, false)
 }
 
 function package_affine_digest_recipe(state: &Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>,
-    target: UnsignedWord, config: UnsignedWord, first: UnsignedWord, operation: UnsignedWord)
+    target: UnsignedWord, config: UnsignedWord, first: UnsignedWord, operation: UnsignedWord, paired: Bool)
     -> UnsignedWord effects { read(state), read(plan), write(plan) } {
     let element = state[config + 1]
     let padding = proof_node_row(state, state[config + 2])
@@ -69,22 +70,26 @@ function package_affine_digest_recipe(state: &Slice<UnsignedWord>, plan: &mutabl
         index = index + 1
     }
     let end = package_affine_instruction(plan, at, operation, tagged)
-    if end != 0 { plan[at + 2] = element; plan[at + 3] = count };
+    if end != 0 {
+        plan[at + 2] = element + (if paired { PACKAGE_AFFINE_DIGEST_SPLIT } else { 0 })
+        plan[at + 3] = count
+    };
     end
 }
 
 function package_affine_digest_at(world: &Slice<UnsignedWord>, at: UnsignedWord)
     -> PackageAffineDigest effects { read(world) } {
     PackageAffineDigest { target: world[at], stride: world[at + 1], width: world[at + 2], delimiter: world[at + 3],
-        trailer: world[at + 4], scale: world[at + 5], count: world[at + 6],
-        output: package_affine_history_span(world, at + 7), message: package_affine_history_span(world, at + 10) }
+        trailer: world[at + 4], scale: world[at + 5],
+        output: package_affine_history_span(world, at + 7), message: package_affine_history_span(world, at + 10),
+        tail: package_affine_history_span(world, at + 13) }
 }
 
 function package_affine_keep_digest(world: &mutable Slice<UnsignedWord>, frame: UnsignedWord,
     digest: &PackageAffineDigest, seed: &Slice<UnsignedWord>) -> Bool
     effects { read(world), write(world), read(digest), read(seed) } {
     let count = world[frame + PACKAGE_AFFINE_DIGEST_COUNT]
-    if count >= PACKAGE_AFFINE_DIGEST_LIMIT or seed.len < digest.count { return false }
+    if count >= PACKAGE_AFFINE_DIGEST_LIMIT or seed.len > PACKAGE_AFFINE_DIGEST_SEED_LIMIT { return false }
     let at = frame + PACKAGE_AFFINE_DIGESTS + count * PACKAGE_AFFINE_DIGEST_WORDS
     world[at] = digest.target
     world[at + 1] = digest.stride
@@ -92,12 +97,13 @@ function package_affine_keep_digest(world: &mutable Slice<UnsignedWord>, frame: 
     world[at + 3] = digest.delimiter
     world[at + 4] = digest.trailer
     world[at + 5] = digest.scale
-    world[at + 6] = digest.count
+    world[at + 6] = seed.len
     package_affine_save_history_span(world, at + 7, &digest.output)
     package_affine_save_history_span(world, at + 10, &digest.message)
+    package_affine_save_history_span(world, at + 13, &digest.tail)
     let mutable i: UnsignedWord = 0
-    while i < digest.count {
-        world[at + 13 + i] = seed[i]
+    while i < seed.len {
+        world[at + 16 + i] = seed[i]
         i = i + 1
     }
     world[frame + PACKAGE_AFFINE_DIGEST_COUNT] = count + 1
@@ -113,7 +119,7 @@ function package_affine_forget_digest(world: &mutable Slice<UnsignedWord>, frame
     while i < count {
         let at = first + i * PACKAGE_AFFINE_DIGEST_WORDS
         let digest = package_affine_digest_at(&world, at)
-        if digest.message.origin != origin and digest.output.origin != origin {
+        if digest.message.origin != origin and digest.tail.origin != origin and digest.output.origin != origin {
             if i != next {
                 let kept = first + next * PACKAGE_AFFINE_DIGEST_WORDS
                 let mutable word: UnsignedWord = 0
@@ -142,6 +148,34 @@ function package_affine_computed_window_equal(rows: &mutable Slice<UnsignedWord>
     known
 }
 
+function package_affine_digest_partition_matches(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, whole: &PackageAffineHistorySpan, split: &PackageAffineDigest)
+    -> Bool effects { read(rows), write(rows), read(world), read(whole), read(split) } {
+    let length = package_affine_absolute_index(rows, symbols, split.message.length, split.tail.length)
+    if package_affine_exact_equality(rows, symbols, world, frame, whole.length, length) == false { return false }
+    let middle = package_affine_absolute_index(rows, symbols, whole.start, split.message.length)
+    if middle == 0 { return false }
+    let first = PackageAffineHistorySpan { origin: whole.origin, start: whole.start, length: split.message.length }
+    let last = PackageAffineHistorySpan { origin: whole.origin, start: middle, length: split.tail.length }
+    package_affine_computed_window_equal(rows, symbols, world, frame, &first, &split.message, true)
+        and package_affine_computed_window_equal(rows, symbols, world, frame, &last, &split.tail, true)
+}
+
+function package_affine_digest_messages_equal(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, left: &PackageAffineDigest, right: &PackageAffineDigest,
+    compatible: Bool) -> Bool effects { read(rows), write(rows), read(world), read(left), read(right) } {
+    let left_split = left.tail.origin != FILE_FAILURE
+    let right_split = right.tail.origin != FILE_FAILURE
+    if left_split == right_split {
+        return package_affine_computed_window_equal(rows, symbols, world, frame, &left.message, &right.message, compatible)
+            and (left_split == false
+                    or package_affine_computed_window_equal(rows, symbols, world, frame, &left.tail, &right.tail, compatible))
+    }
+    if compatible == false { return false }
+    if left_split { return package_affine_digest_partition_matches(rows, symbols, world, frame, &right.message, left) }
+    package_affine_digest_partition_matches(rows, symbols, world, frame, &left.message, right)
+}
+
 function package_affine_seen_digest(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
     world: &Slice<UnsignedWord>, frame: UnsignedWord, wanted: &PackageAffineDigest, seed: &Slice<UnsignedWord>, compatible: Bool)
     -> Bool effects { read(rows), write(rows), read(world), read(wanted), read(seed) } {
@@ -154,13 +188,13 @@ function package_affine_seen_digest(rows: &mutable Slice<UnsignedWord>, symbols:
             or compatible and family != 0 and family == wanted.target modulo PACKAGE_AFFINE_COMPUTED_DIGEST_TAG / PACKAGE_AFFINE_DIGEST_FAMILY_STRIDE
         if same and known.stride == wanted.stride and known.width == wanted.width
             and known.delimiter == wanted.delimiter and known.trailer == wanted.trailer and known.scale == wanted.scale
-            and known.count == wanted.count
-            and package_affine_computed_window_equal(rows, symbols, world, frame, &known.message, &wanted.message, compatible)
+            and world[at + 6] == seed.len
+            and package_affine_digest_messages_equal(rows, symbols, world, frame, &known, wanted, compatible)
             and package_affine_computed_window_equal(rows, symbols, world, frame, &known.output, &wanted.output, compatible) {
             let mutable i: UnsignedWord = 0
             let mutable matches = true
-            while i < wanted.count and matches {
-                matches = package_affine_exact_equality(rows, symbols, world, frame, world[at + 13 + i], seed[i])
+            while i < seed.len and matches {
+                matches = package_affine_exact_equality(rows, symbols, world, frame, world[at + 16 + i], seed[i])
                 i = i + 1
             }
             if matches { return true }
@@ -194,14 +228,15 @@ function package_affine_evaluate_digest(rows: &mutable Slice<UnsignedWord>, symb
     effects { read(rows), write(rows), read(world), read(digest), read(seed), read(leaves), write(leaves),
         read(roots), write(roots) } {
     if digest.output.origin == FILE_FAILURE or digest.message.origin == FILE_FAILURE
-        or digest.output.origin == digest.message.origin or digest.width == 0
-        or digest.count == 0 or digest.count > PACKAGE_AFFINE_DIGEST_SEED_LIMIT
+        or digest.output.origin == digest.message.origin or digest.output.origin == digest.tail.origin or digest.width == 0
+        or seed.len == 0 or seed.len > PACKAGE_AFFINE_DIGEST_SEED_LIMIT
         or digest.scale == 0 or digest.delimiter > 255 or digest.trailer == 0 or digest.trailer > 8 { return 0 }
-    let output_size = package_affine_literal(rows, symbols, digest.count * digest.stride)
+    let output_size = package_affine_literal(rows, symbols, seed.len * digest.stride)
     if package_affine_history_equal_bounds(rows, symbols, world, frame, digest.output.length, output_size, leaves, roots) == false { return 0 }
     if digest.target >= PACKAGE_AFFINE_COMPUTED_DIGEST_TAG {
         return if package_affine_seen_digest(rows, symbols, world, frame, digest, seed, true) { 2 } else { 1 }
     }
+    if digest.tail.origin != FILE_FAILURE { return 0 }
     let scale = package_affine_literal(rows, symbols, digest.scale)
     let value = package_affine_product(rows, symbols, digest.message.length, scale)
     if package_affine_trailer_bounds(rows, symbols, world, frame, value, digest.trailer, leaves, roots) == false { return 0 }
@@ -250,15 +285,20 @@ function package_affine_run_digest(plan: &Slice<UnsignedWord>, symbols: Unsigned
     let mutable seed: [UnsignedWord; PACKAGE_AFFINE_DIGEST_SEED_LIMIT] = [0; PACKAGE_AFFINE_DIGEST_SEED_LIMIT]
     let mutable i = count
     while i != 0 { i = i - 1; seed[i] = package_affine_pop(world, frame) }
+    let field = plan[pc + 2]
+    let tail = if field >= PACKAGE_AFFINE_DIGEST_SPLIT { package_affine_pop_history_window(world, frame) }
+        else { PackageAffineHistorySpan { origin: FILE_FAILURE, start: 0, length: 0 } }
+    if field >= PACKAGE_AFFINE_DIGEST_SPLIT and tail.origin == FILE_FAILURE { return false }
     let message = package_affine_pop_history_window(world, frame)
     let output = package_affine_pop_history_window(world, frame)
     let computed = plan[pc] == PACKAGE_AFFINE_COMPUTED_SUMMARY
     let tag = if computed { PACKAGE_AFFINE_COMPUTED_DIGEST_TAG } else { 0 }
-    let mutable digest = PackageAffineDigest { target: plan[pc + 1] + tag, stride: plan[pc + 2] / 8,
+    let mutable digest = PackageAffineDigest { target: plan[pc + 1] + tag, stride: field modulo PACKAGE_AFFINE_DIGEST_SPLIT / 8,
         width: package_affine_history_literal(&rows, symbols, width_row),
         delimiter: package_affine_history_literal(&rows, symbols, delimiter_row),
         trailer: package_affine_history_literal(&rows, symbols, trailer_row),
-        scale: package_affine_history_literal(&rows, symbols, scale_row), count: count, output: output, message: message }
+        scale: package_affine_history_literal(&rows, symbols, scale_row),
+        output: output, message: message, tail: tail }
     let status = package_affine_evaluate_digest(rows, symbols, &world, frame, &digest, &seed[0..count], leaves, roots)
     if status == 0 { return false }
     let one = package_affine_literal(rows, symbols, 1)

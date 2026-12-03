@@ -5,7 +5,11 @@ contract Base64 {
     function encode(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result
         effects { read(input), write(output) }
         ensures match result {
-            Written(count) => count <= output.len,
+            Written(count) => count <= output.len and 4 * to_natural(input.len) <= 3 * to_natural(count)
+                and (3 * to_natural(count) == 4 * to_natural(input.len)
+                        or 3 * to_natural(count) == 4 * to_natural(input.len) + 4
+                        or 3 * to_natural(count) == 4 * to_natural(input.len) + 8)
+                and (if input.len == 0 { count == 0 } else { count >= 4 }),
             InvalidInput => false,
             InsufficientSpace => unchanged(output),
         }
@@ -15,7 +19,15 @@ contract Base64 {
     function decode(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result
         effects { read(input), write(output) }
         ensures match result {
-            Written(count) => count <= output.len,
+            Written(count) => count <= output.len
+                and (if input.len == 0 { count == 0 } else {
+                    input.len >= 4 and count >= 1
+                        and (if input[input.len - 1] == '=' {
+                            if input[input.len - 2] == '=' {
+                                4 * (to_natural(count) + 2) == 3 * to_natural(input.len)
+                            } else { 4 * (to_natural(count) + 1) == 3 * to_natural(input.len) }
+                        } else { 4 * to_natural(count) == 3 * to_natural(input.len) })
+                }),
             InvalidInput => unchanged(output),
             InsufficientSpace => unchanged(output),
         }

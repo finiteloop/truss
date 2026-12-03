@@ -52,13 +52,35 @@ contract Deflate {
     // Phase 1 copies stored payload bytes directly from the input offer.
     function inflate_step(input: &Slice<UInt8>, output: &mutable Slice<UInt8>, cursor: &mutable InflateCursor,
         history: &mutable Slice<UInt8>, literals: &mutable Slice<UInt16>, distances: &mutable Slice<UInt16>)
-        -> InflateChunk effects { read(input), write(output), read(cursor), write(cursor),
+        -> InflateChunk effects { read(input), read(output), write(output), read(cursor), write(cursor),
             read(history), write(history), read(literals), write(literals), read(distances), write(distances) }
         ensures match result {
             InflateAdvance(extent) => extent.consumed <= input.len and extent.written <= output.len
                 and same_bytes(output, extent.written, old(output), extent.written, output.len - extent.written)
                 and (if old(cursor.phase) == 1 {
                     extent.consumed == extent.written and same_bytes(output, 0, input, 0, extent.written)
+                } else { true })
+                and (if old(cursor.phase) == 3 {
+                    extent.consumed == 0 and 0 < extent.written
+                        and to_natural(cursor.remaining) + to_natural(extent.written) == to_natural(old(cursor.remaining))
+                        and old(cursor.next) < 32768 and 0 < old(cursor.back) and old(cursor.back) <= 32768
+                        and (if old(cursor.next) >= old(cursor.back) {
+                            if extent.written <= old(cursor.back) {
+                                same_bytes(output, 0, old(history), old(cursor.next) - old(cursor.back), extent.written)
+                            } else { same_bytes(output, 0, old(history), old(cursor.next) - old(cursor.back), old(cursor.back)) }
+                        } else {
+                            if extent.written <= old(cursor.back) - old(cursor.next) {
+                                same_bytes(output, 0, old(history), 32768 - (old(cursor.back) - old(cursor.next)), extent.written)
+                            } else {
+                                same_bytes(output, 0, old(history), 32768 - (old(cursor.back) - old(cursor.next)), old(cursor.back) - old(cursor.next))
+                                    and (if extent.written <= old(cursor.back) {
+                                        same_bytes(output, old(cursor.back) - old(cursor.next), old(history), 0, extent.written - (old(cursor.back) - old(cursor.next)))
+                                    } else { same_bytes(output, old(cursor.back) - old(cursor.next), old(history), 0, old(cursor.next)) })
+                            }
+                        })
+                        and (if old(cursor.back) < extent.written {
+                            same_bytes(output, old(cursor.back), output, 0, extent.written - old(cursor.back))
+                        } else { true })
                 } else { true }),
             InflateNeedInput => same_bytes(output, 0, old(output), 0, output.len), InflateNeedOutput => same_bytes(output, 0, old(output), 0, output.len),
             InflateFinished(consumed) => consumed <= input.len and same_bytes(output, 0, old(output), 0, output.len),

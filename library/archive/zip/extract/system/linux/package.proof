@@ -1,48 +1,48 @@
 truss-proof-v1
 
 claim operation NativeRootedZip.extract {
-  subject 5028174a76dc215977b2cfd6c8e0dbc27d5159b8a32888dc97fdfe1399f859c1
+  subject 89ca05e2888f793c7df259fccd8812dc75b8de2aea43378d5a96b485c214de20
 }
 
 claim support NativeRootedZip.check_destination {
-  subject 4380118cd9a2a48e7ec32ee63133b15cb0f66b7f72df0eaf43cebddd9d17f29e
+  subject 64702985161f2e431f93a514f38035023dae3ff740cf816e039c651200b07362
 }
 
 claim support NativeRootedZip.clear_stage {
-  subject e7e9027efaab9b621597802ce966448cb8dbafbfa5d8796d3548faef98e5dce6
+  subject f74029eed1e08b65331b603caa48ed090a16a012c85442b946ebf160204c576b
 }
 
 claim support NativeRootedZip.component_end {
-  subject 300c82519034d8ed0f3ddaed25b4e5d4dc6106baa98ddbcb4e0837741d772743
+  subject 327832e6df6f3357fa5dc06e439b4d7a17c774c42a9389b484cc39f3febda007
   root 2a4813bad0e8cafe676105a71d674be2e3a9bf4dfb6583dab57a3d9c52ea4f11
 }
 
 claim support NativeRootedZip.conflicting {
-  subject bab5e51aae2b29d9eb9fff044385b1f2bb146a4e20dca01aec0e693bd2fdcfe7
+  subject 28f5ba7c7332cf324bfc6f0d4e8937e9311aa54047785dafe1badcb0021d96d9
 }
 
 claim support NativeRootedZip.earlier_conflict {
-  subject 9f5b5400e047858e665f1592d43012d580b1be82bed50633a3ad7bf40af1a8dd
+  subject 4d3c3c2df583d7d3e66d49f182d750e1040373a6062e99191b6d650d6a124636
 }
 
 claim support NativeRootedZip.first_component_end {
-  subject 9339f971d03480bd6a4d8d768eea40adeaf86f0c32769c5bea797e6f120f807c
+  subject d4100e7ce06d1500211a3cd8dbe7989b308c45ba55d184e56ec520b71ce0d591
 }
 
 claim support NativeRootedZip.install {
-  subject a0e18878d9264c5870692048ec1ce6f53d78502adacd514b12283085a7714ac1
+  subject 4b6fa1d50b7ea6930676b9b3a3aacc4edbd80ca0f0da007cb2b1bf51e23c7e6b
 }
 
 claim support NativeRootedZip.path_prefix {
-  subject 0fc6240abf8252ab10ad975300ca24a4d908451badb69ace414d1c8e869f6247
+  subject 14fa7932866adf56fd1ace34040af2895540ddcc30223b0165f865ce1294473a
 }
 
 claim support NativeRootedZip.planned_entry {
-  subject 83b077082e88e4b6214a28e65310b5065c657fe4706def9734e034888644cd05
+  subject 951bbe9f8a2ee085390609a750dbbcd9c2ab3c362c0365f7d8bf9f2ca033cb96
 }
 
 claim support NativeRootedZip.preflight {
-  subject 481093f0f2d5f6c9c366f34cd932984ca6b4acd4b406fb1f705e68553098af07
+  subject 02bd3589f4b0cfd8556ab75f9e34f1d5636ea85514c52f076ae8a7685f2a399d
   root 3e678c247e8d998c18e962e87cf1aeb85bd9762ed287ac5bfcbe44e77e960294
   root 2a2ce71a3a60bc40a7dbb8052d3e6a67d0c0ba96992fbe76595664b8fc4cff34
   root cd9d822b882fafa1f853d9f034ba71fb869e35439c7918219661c6bd16e3dddc
@@ -62,23 +62,23 @@ claim support NativeRootedZip.preflight {
 }
 
 claim support NativeRootedZip.preflight_entry {
-  subject ed8dd37997d7a3501d8135cd1b8cfb0ecf2540e59bf43c6e94e0ef94a38bd146
+  subject a887ce771a9d1c992b7bde3c58d8c47345afd92ef04346721956edb5aa4875ce
 }
 
 claim support NativeRootedZip.preflight_failure {
-  subject e204abdbce697326bfbe76a30802f6fe28a8eb7fb1846fd631cff542fa87ec0c
+  subject 8bc0771b9bf330c7c81df90a59399fa16e9043db30f745060954ec46c46e3690
 }
 
 claim support NativeRootedZip.preflight_finish {
-  subject 0593b7683cf31293edde15f323c08c364ee6a1fbc9604a29a9225c708eaa44f9
+  subject 237764b14ad73a385fbc3781f15346bcea533371885451c5f68a7ae61b80511a
 }
 
 claim support NativeRootedZip.publication_failed {
-  subject 983fd0ae053a084c9b4586cb8906ac3eb9f4b45c950d18272b7301d1540462bb
+  subject 68556f6553ad7780d49f24191edf25a8c8f2e9b13f682fdbceab08b8879e3bf6
 }
 
 claim support NativeRootedZip.publish_all {
-  subject ec805b402b6703db64553163ef123f42bede4ddfb3dbe2f255466db5e0674770
+  subject 0944d8760acb57b2eed95e5e032bb323b631f73bf62df3c5be17430313e4baa8
   root 76c5686721f3b398e9fd8e4f8f3581d1fb210935f94e473d30d748e894ba1fb5
   root 4b413aae01881ae81211bc25e6510e43365416b594578187675467e52255f183
   root 2af7b342fc4a921bf1f75d2f43140f3ab4ff03d9d21d9324ec6f7897b7680d2a
@@ -124,37 +124,37 @@ claim support NativeRootedZip.publish_all {
 }
 
 claim support NativeRootedZip.publish_entry {
-  subject 87506b29aacadfd17c38ea3b2a9becc5ecf0a89f2bb4862084bb6591325c0af7
+  subject 772b8ecbc0486a7429bffe31d538f675ca56667ce1f92a3c8a1af56ea5ff06fa
   root a6ac48a9e9650d175a6d5ca9f2978025fdde31d161e76a0ea24676f9e7b8705d
 }
 
 claim support NativeRootedZip.regular_file {
-  subject dd7f56506dd60b23340af9478d630d17061314b7d236ee3fb71ea76cbb406d91
+  subject 81b7abed8ef9a756148e85587bbda0a9f1724638bc19e2d2044c420067701bad
 }
 
 claim support NativeRootedZip.regular_metadata {
-  subject 492ce82866e2f40d7fc06f2e533504c7197134c43d4329aa0992d6d369daa715
+  subject d7e3889a6e6ced996364ebf424c73b03ee26385ffcb4b74386e196644cf64fa2
 }
 
 claim support NativeRootedZip.remember_entry {
-  subject 69705305f4347d054b33cbeb9e898a2872aa86da8185786e2f2b769c05c13fd3
+  subject b801ca84f1cc5615bfc6fb2580b082d3c802ecf565366334d8540c8defe79680
 }
 
 claim support NativeRootedZip.report {
-  subject fe0a10ba1acb580a690c75900bca96a9c799757a31daabb164501ac78b9716ff
+  subject 28ed792e35d019d4c29aaf560907a806848428d248deb4019724f44024417654
 }
 
 claim support NativeRootedZip.safe_name {
-  subject e9e9681c0ad19ad39ce84b11f1934fdc88024465749bad3efdbe06b254f7465e
+  subject 7909a1294c6703f30cb57e221069c856c6d1b329ebec4f12b6dd00f4cc398cf4
 }
 
 claim support NativeRootedZip.validate_data {
-  subject ed51d8da68ac168bbf0e4bdeadaae08d7f2f1109349c53e9bfe023c29d7abe32
+  subject 1a75c3002da8d93263ca32f7c3cf67598332e3644666184b8e5aa24c1653c4df
   root 186ae2c7f2b7f288edda9c6704b8eb0ed9733fa2763003c5fad3b3d7389e41d8
 }
 
 claim support NativeRootedZip.write_payload {
-  subject 786a2314761350bfa43ff1cbd4c1094d0f53f14c11c2be892b8fd453f0e193ec
+  subject ace7118d5510ddb25432ce516b434d2d01f90b734791c27e400fe1e40e1d8f37
   root d357200b33b7b46c05821c97bef6b7c1556cbbf78079ac72768ef1c5e1f32887
   root d1e203bc22bacf82faa16513cfbf5f914ff5b3c237673ac7a5d01fb1c512a8fe
   root d12d5bff6032e5eca8ab53533a162eda310aee727450f5d35b9d85cc7c8dacb2

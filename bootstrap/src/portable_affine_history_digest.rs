@@ -3,8 +3,8 @@
 //! Connect checked block history, padding bytes, and packed state words.
 
 use super::{
-    Fact, Span, current_window, literal_cell, position_equal, project_transcript, retain_advanced,
-    same_processed_bytes,
+    Fact, Span, Transcript, current_window, literal_cell, position_equal, project_transcript,
+    retain_advanced, same_processed_bytes,
 };
 use crate::{
     ir::{Element, Program, Ty},
@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::portable_affine) struct DigestFact {
     config: BlockDigestConfig,
-    message: Span,
+    message: Transcript,
     digest: Span,
 }
 
@@ -118,10 +118,19 @@ pub(in crate::portable_affine) fn evaluate_computed(
         .ok_or(OUTSIDE)?
         .clone();
     let output = current_window(&spec.output, &mut path, entry, remaining, roots)?;
-    let input = current_window(&spec.input, &mut path, entry, remaining, roots)?;
-    if output.origin == input.origin {
+    let input = Transcript {
+        first: current_window(&spec.input.first, &mut path, entry, remaining, roots)?,
+        last: spec
+            .input
+            .last
+            .as_ref()
+            .map(|part| current_window(part, &mut path, entry, remaining, roots))
+            .transpose()?,
+    };
+    if input.touches(output.origin) {
         return Err(OUTSIDE.into());
     }
+    let input_length = input.length()?;
     let width =
         Linear::constant(i128::from(profile.config.bits / 8) * profile.config.seed.len() as i128);
     equality_bounds(&path, &output.length, &width, roots)?;
@@ -129,7 +138,7 @@ pub(in crate::portable_affine) fn evaluate_computed(
         let length = if slot == 0 {
             &output.length
         } else {
-            &input.length
+            &input_length
         };
         let diff = length.clone().sub(Linear::constant(literal))?;
         let one = Linear::constant(1);
@@ -150,7 +159,7 @@ pub(in crate::portable_affine) fn evaluate_computed(
         config.operation = candidate.config.operation.clone();
         if config == candidate.config
             && computed_window_equal(&path, &output, &candidate.digest)?
-            && computed_window_equal(&path, &input, &candidate.message)?
+            && computed_messages_equal(&path, &input, &candidate.message)?
         {
             return Ok(vec![(path, true)]);
         }
@@ -180,6 +189,36 @@ fn computed_window_equal(path: &Path, left: &Span, right: &Span) -> Check<bool> 
             (right.origin, &right.start),
             &left.length,
         )?)
+}
+
+fn computed_messages_equal(path: &Path, left: &Transcript, right: &Transcript) -> Check<bool> {
+    match (&left.last, &right.last) {
+        (None, None) => computed_window_equal(path, &left.first, &right.first),
+        (Some(a), Some(b)) => Ok(computed_window_equal(path, &left.first, &right.first)?
+            && computed_window_equal(path, a, b)?),
+        (None, Some(tail)) => computed_partition_matches(path, &left.first, &right.first, tail),
+        (Some(tail), None) => computed_partition_matches(path, &right.first, &left.first, tail),
+    }
+}
+
+fn computed_partition_matches(path: &Path, whole: &Span, first: &Span, tail: &Span) -> Check<bool> {
+    if !windows::direct_equality(
+        path,
+        &whole.length,
+        &first.length.clone().add(tail.length.clone())?,
+    )? {
+        return Ok(false);
+    }
+    let prefix = Span {
+        length: first.length.clone(),
+        ..whole.clone()
+    };
+    let suffix = Span {
+        origin: whole.origin,
+        start: whole.start.clone().add(first.length.clone())?,
+        length: tail.length.clone(),
+    };
+    Ok(computed_window_equal(path, &prefix, first)? && computed_window_equal(path, &suffix, tail)?)
 }
 
 pub(in crate::portable_affine) fn evaluate_digest(
@@ -217,12 +256,16 @@ pub(in crate::portable_affine) fn evaluate_digest(
     trailer_bounds(&path, &trailer_value, config.trailer, roots)?;
     let wanted = DigestFact {
         config: config.clone(),
-        message,
+        message: Transcript {
+            first: message,
+            last: None,
+        },
         digest: output,
     };
     for known in &path.digests {
         if known.config == wanted.config
-            && wanted.message.same(&path, &known.message)?
+            && known.message.last.is_none()
+            && wanted.message.first.same(&path, &known.message.first)?
             && wanted.digest.same(&path, &known.digest)?
         {
             return Ok(vec![(path, true)]);
@@ -238,7 +281,7 @@ pub(in crate::portable_affine) fn evaluate_digest(
         }
         let extent = known.count.clone().scale(known.width)?;
         let desired = Padding {
-            message: &wanted.message,
+            message: &wanted.message.first,
             extent: &extent,
             delimiter: config.delimiter,
             trailer: config.trailer,
@@ -247,6 +290,7 @@ pub(in crate::portable_affine) fn evaluate_digest(
         if padding_matches(&path, known, &desired, roots)? {
             let smallest = wanted
                 .message
+                .first
                 .length
                 .clone()
                 .add(Linear::constant(i128::from(config.trailer) + 1))?;
@@ -627,5 +671,5 @@ fn check_padded(
 
 pub(super) fn forget(path: &mut Path, origin: usize) {
     path.digests
-        .retain(|fact| fact.message.origin != origin && fact.digest.origin != origin);
+        .retain(|fact| !fact.message.touches(origin) && fact.digest.origin != origin);
 }

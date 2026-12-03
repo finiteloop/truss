@@ -17,8 +17,8 @@ function render_profile(name: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> H
 
 ## Contract guarantees
 
-The byte-escaping contract proves the exact replacement of `&`, `<`, `>`, and both quotes. It preserves surrounding output. The render contract bounds its value spans and output and proves an exact copy when the render succeeds without substitutions. Publish only the prefix reported by a successful render. A failure can leave a partial prefix.
+The byte-escaping contract proves the exact replacement of `&`, `<`, `>`, and both quotes. It preserves surrounding output. The render contract bounds its value spans and output. A successful render without substitutions copies the template exactly. Publish only the prefix reported by a successful render. A failure can leave a partial prefix.
 
-A proof of the exact interleaving of literals and substitutions, and a complete proof connecting the lexer state to the documented attribute contexts, remain open.
+The attribute lexer proves that it identifies a slot only between matching quotes immediately after an equals sign. Proofs of the exact interleaving of literals and substitutions and of the complete lexer grammar, including the identities of dynamic attributes, remain open.
 
 [Contract](html_template.truss) · [Provider and admitted grammar](inline/inline_html_template.truss) · [Native and replay cases](package.tests)

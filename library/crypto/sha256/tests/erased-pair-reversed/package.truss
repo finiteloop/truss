@@ -1,0 +1,4 @@
+package "erased-pair-reversed" {
+    requires Sha256 from "truss/crypto/sha256" version "1.0.0"
+    bind Sha256 to provider "truss/crypto/sha256/inline" version "1.0.0"
+}

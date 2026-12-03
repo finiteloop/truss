@@ -33,6 +33,16 @@ implementation LinuxSqlite of Sql {
     model predicate row_ready(connection: &Connection) {
         connection.session.len > 0 and connection.session[0].phase == 2
     }
+    model predicate can_step(connection: &Connection) {
+        connection.session.len >= 1
+            and connection.session[0].phase >= 1 and connection.session[0].phase <= 2
+    }
+
+    model predicate same_progress(next: &Connection, before: &Connection) {
+        same_elements(next.session, before.session)
+            and same_elements(next.row, before.row)
+    }
+
     model predicate complete(connection: &Connection) {
         connection.session.len > 0 and connection.session[0].phase == 3
     }
@@ -537,7 +547,6 @@ implementation LinuxSqlite of Sql {
         proof { assert session[0].phase == 4 and session[0].transaction == 2 }
         SqlOutcomeUnknown(Connection { session: session, row: row })
     }
-
 
     function copy_cancel_token(connection: &Connection, output: &mutable Slice<UInt8>) -> UnsignedWord {
         0

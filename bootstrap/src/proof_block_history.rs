@@ -74,7 +74,7 @@ pub(super) struct HistoryMessage {
 }
 
 impl HistoryMessage {
-    fn single(start: SequencePoint) -> Self {
+    pub(super) fn single(start: SequencePoint) -> Self {
         Self {
             start,
             suffix: None,
@@ -778,12 +778,12 @@ impl Checker<'_> {
                 || !self.equal_index(state, &pad.value, &value)?
                 || !self.history_order(state, &pad.extent.clone().sub(minimum.clone())?)?
                 || !self.history_order(state, &maximum.clone().sub(pad.extent.clone())?)?
-                || !self.same_digest_window(
+                || !self.same_digest_message(
                     state,
-                    &SequenceSpan {
+                    &super::block_digest::DigestMessage::single(SequenceSpan {
                         start: known.transcript.start.clone(),
                         count: pad.length.clone(),
-                    },
+                    }),
                     &wanted.input,
                 )?
                 || !self.same_digest_window(state, &known.output, &wanted.output)?

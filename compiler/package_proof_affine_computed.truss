@@ -5,16 +5,16 @@ const PACKAGE_AFFINE_COMPUTED_EXTENT: UnsignedWord = 180
 const PACKAGE_AFFINE_COMPUTED_SUMMARY: UnsignedWord = 181
 
 function package_affine_computed_requirements(state: &Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>,
-    node: UnsignedWord, first: UnsignedWord, depth: UnsignedWord)
+    node: UnsignedWord, first: UnsignedWord, depth: UnsignedWord, paired: Bool)
     -> UnsignedWord effects { read(state), read(plan), write(plan) } {
     if node == 0 { return first }
     if node > state[PARSER_PROOF_NODE_COUNT] or depth == 16 { return 0 }
     let row = proof_node_row(state, node)
     let op = state[row]
     if op == 40 {
-        let right = package_affine_computed_requirements(state, plan, state[row + 1], first, depth + 1)
+        let right = package_affine_computed_requirements(state, plan, state[row + 1], first, depth + 1, paired)
         if right == 0 { return 0 }
-        return package_affine_computed_requirements(state, plan, state[row + 2], right, depth + 1)
+        return package_affine_computed_requirements(state, plan, state[row + 2], right, depth + 1, paired)
     }
     if op == PROOF_TRUTH { return if state[row + 1] != 0 { first } else { 0 } }
     if op < 30 or op > 35 or op == 31 { return 0 }
@@ -22,7 +22,8 @@ function package_affine_computed_requirements(state: &Slice<UnsignedWord>, plan:
     let right = proof_node_row(state, state[row + 2])
     if state[left] != 3 or (state[left + 1] != 1 and state[left + 1] != 3)
         or state[right] != PROOF_LITERAL or state[right + 2] != 0 { return 0 }
-    let next = package_affine_instruction(plan, first, PACKAGE_AFFINE_COMPUTED_EXTENT, state[left + 1])
+    let operand = state[left + 1] + (if paired { 4 } else { 0 })
+    let next = package_affine_instruction(plan, first, PACKAGE_AFFINE_COMPUTED_EXTENT, operand)
     if next != 0 {
         plan[first + 2] = op
         plan[first + 3] = state[right + 1]
@@ -36,8 +37,9 @@ function package_affine_computed_summary_plan(state: &Slice<UnsignedWord>, plan:
     if scope.snapshot or reference == 0 or reference > state[PARSER_LEMMA_FIRST_FUNCTION]
         or parts == 0 or parts > state[PARSER_PROOF_NODE_COUNT] { return 0 }
     let windows = proof_node_row(state, parts)
+    let tail = state[windows]
     let proof_source = state[windows + 3]
-    if proof_source > state[PARSER_PROOF_NODE_COUNT] { return 0 }
+    if proof_source > state[PARSER_PROOF_NODE_COUNT] or tail != 0 and proof_source == 0 { return 0 }
     let checked = if proof_source == 0 { 0 } else { proof_node_row(state, proof_source) }
     let summary = if checked == 0 { reference } else { state[checked] }
     if summary == 0 or summary > state[PARSER_LEMMA_FIRST_FUNCTION] { return 0 }
@@ -54,16 +56,20 @@ function package_affine_computed_summary_plan(state: &Slice<UnsignedWord>, plan:
     if output == 0 { return 0 }
     let input = package_affine_history_window_plan(state, plan, scope, state[windows + 2], output, depth)
     if input == 0 { return 0 }
+    let tape = if tail == 0 { input } else { package_affine_history_window_plan(state, plan, scope, tail, input, depth) }
+    if tape == 0 { return 0 }
     let conditions = package_affine_computed_requirements(state, plan,
-        state[proof_function_row(state, reference - 1)], input, 0)
+        state[proof_function_row(state, reference - 1)], tape, 0, tail != 0)
     if conditions == 0 { return 0 }
     let requirements = if summary == reference { conditions } else {
-        package_affine_computed_requirements(state, plan, state[proof_function_row(state, summary - 1)], conditions, 0)
+        package_affine_computed_requirements(state, plan,
+            state[proof_function_row(state, summary - 1)], conditions, 0, tail != 0)
     }
     if requirements == 0 { return 0 }
     let operands = proof_node_row(state, state[guarantee + 2])
     let recipe = proof_node_row(state, state[operands + 3])
-    package_affine_digest_recipe(state, plan, state[guarantee + 1], recipe, requirements, PACKAGE_AFFINE_COMPUTED_SUMMARY)
+    package_affine_digest_recipe(state, plan, state[guarantee + 1], recipe, requirements,
+        PACKAGE_AFFINE_COMPUTED_SUMMARY, tail != 0)
 }
 
 function package_affine_computed_extent(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord, world: &Slice<UnsignedWord>,
@@ -71,9 +77,13 @@ function package_affine_computed_extent(rows: &mutable Slice<UnsignedWord>, symb
     roots: &mutable Slice<UnsignedWord>) -> Bool
     effects { read(rows), write(rows), read(world), read(plan), read(leaves), write(leaves), read(roots), write(roots) } {
     let height = world[frame + 1]
-    if height < 6 { return false }
     let operand = plan[at + 1]
-    let length = world[frame + PACKAGE_AFFINE_STACK + height - (if operand == 1 { 4 } else { 1 })]
+    let paired = operand >= 4
+    if height < (if paired { 9 } else { 6 }) { return false }
+    let stack = frame + PACKAGE_AFFINE_STACK + height
+    let length = if operand modulo 4 == 1 { world[stack - (if paired { 7 } else { 4 })] }
+        else if paired { package_affine_absolute_index(rows, symbols, world[stack - 4], world[stack - 1]) }
+        else { world[stack - 1] }
     let bound = package_affine_literal(rows, symbols, plan[at + 3])
     if length == 0 or length >= PACKAGE_AFFINE_POINTER_BASE or bound == 0 { return false }
     let op = plan[at + 2]

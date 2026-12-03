@@ -11,6 +11,9 @@ function checked_offer(cursor: U.Utf8Cursor, input: &Slice<UInt8>, visited: Unsi
         apply U.append_offer(visited, delivered, offers, examined, offered)
         assert U.work_bound(visited, offers) + to_natural(examined) + 1
             <= U.work_bound(delivered, offers) + to_natural(offered) + 1
+        assert if examined > 0 and report.cursor.upper == 143 {
+            input[examined - 1] == 244 and report.cursor.remaining == 3
+        } else { true }
     }
     report
 }

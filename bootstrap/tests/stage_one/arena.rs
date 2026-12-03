@@ -114,21 +114,24 @@ fn both_compilers_check_aligned_arena_reservations_and_reset() {
         }
     }
 
-    let provider = package.join("packages/truss/memory/arena/inline/1.0.0/inline_arena.truss");
+    let fresh = fresh_provider(&fixture, "memory/arena/inline");
+    let provider = fresh.join("inline_arena.truss");
     let original = fs::read_to_string(&provider).unwrap();
     let bad = original.replace(
         "slots > MAX_SLOTS { return failure }",
-        "slots > MAX_SLOTS { cursor.slots = previous; return failure }",
+        "slots > MAX_SLOTS { cursor.slots = 0; return failure }",
     );
     assert_ne!(bad, original);
-    fs::write(provider, bad).unwrap();
-    succeed(cli(stage_zero, &package, &["lock".as_ref()]));
     for compiler in [stage_zero, stage_one.as_path()] {
-        let output = cli(compiler, &package, &["check".as_ref()]);
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success() && error.contains("source verification failed"),
-            "{error}"
+        fs::write(&provider, &original).unwrap();
+        succeed(check_provider_source(compiler, &fresh));
+        fs::write(&provider, &bad).unwrap();
+        assert_rejected(
+            &check_provider_source(compiler, &fresh),
+            &[
+                "proof.postcondition",
+                "could not derive a required package.proof witness",
+            ],
         );
     }
 }

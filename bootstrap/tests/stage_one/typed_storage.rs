@@ -377,7 +377,7 @@ fn both_compilers_check_tagged_storage_initialization_width() {
     let source = r#"
 record Entry {
     a: UInt64, b: UInt64, c: UInt64, d: UInt64,
-    e: UInt64, f: UInt64, g: UInt64,
+    e: UInt64, f: UInt64, g: UInt64, h: UInt64,
 }
 
 function main() -> UInt8 effects { host_io } {
@@ -386,22 +386,22 @@ function main() -> UInt8 effects { host_io } {
         Error(_) => { return 1 },
     }
     defer release_storage(slots)
-    let entry = Entry { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7 }
+    let entry = Entry { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }
     match try_initialize_next(slots, entry) {
         Success(_) => {},
         Error(_) => { return 2 },
     }
-    let incoming = Entry { a: 2, b: 3, c: 4, d: 5, e: 6, f: 7, g: 8 }
+    let incoming = Entry { a: 2, b: 3, c: 4, d: 5, e: 6, f: 7, g: 8, h: 9 }
     match try_initialize_next(slots, incoming) {
         Success(_) => 3,
-        Error(retained) => if retained.g == 8 and slots.len == 1 and slots[0].g == 7 { 0 } else { 4 },
+        Error(retained) => if retained.h == 9 and slots.len == 1 and slots[0].h == 8 { 0 } else { 4 },
     }
 }
 "#;
     let too_wide = source
-        .replace("g: UInt64,", "g: UInt64, h: UInt64,")
-        .replace("g: 7 }", "g: 7, h: 8 }")
-        .replace("g: 8 }", "g: 8, h: 9 }");
+        .replace("h: UInt64,", "h: UInt64, i: UInt64,")
+        .replace("h: 8 }", "h: 8, i: 9 }")
+        .replace("h: 9 }", "h: 9, i: 10 }");
     let entry = package.join("main.truss");
     let invoke = |compiler: &Path, action: &str| {
         bounded_output(
@@ -411,10 +411,11 @@ function main() -> UInt8 effects { host_io } {
                 .arg(action),
         )
     };
+    // Both native backends limit storage elements to eight words.
     for (compiler, diagnostic) in [
         (
             Path::new(env!("CARGO_BIN_EXE_truss")),
-            "try_initialize_next requires an element that fits in seven words",
+            "lowering main: invalid storage element extent",
         ),
         (
             self_hosted.as_path(),
@@ -425,7 +426,7 @@ function main() -> UInt8 effects { host_io } {
         succeed(invoke(compiler, "lock"));
         succeed(invoke(compiler, "run"));
         fs::write(&entry, &too_wide).unwrap();
-        assert_rejected(&invoke(compiler, "check"), &[diagnostic]);
+        assert_rejected(&invoke(compiler, "build"), &[diagnostic]);
     }
 }
 

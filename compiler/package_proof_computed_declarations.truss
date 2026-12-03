@@ -92,6 +92,11 @@ function package_computed_agrees(state: &Slice<UnsignedWord>, words: &Slice<Unsi
     let input = package_computed_window(state, lemma, state[a + 2])
     let same_input = package_computed_window(state, lemma, state[b + 2])
     if package_computed_same_window(state, &input, &same_input) == false { return false }
+    if state[a] != 0 or state[b] != 0 {
+        let tail = package_computed_window(state, lemma, state[a])
+        let other_tail = package_computed_window(state, lemma, state[b])
+        if package_computed_same_window(state, &tail, &other_tail) == false { return false }
+    }
     let output = package_computed_window(state, lemma, state[a + 1])
     let other = package_computed_window(state, lemma, state[b + 1])
     package_computed_equal_outputs(state, lemma, asserted, &output, &other)

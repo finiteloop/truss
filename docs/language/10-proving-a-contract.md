@@ -900,8 +900,10 @@ When two checked fingerprints cover equal-length byte windows with a proved `sam
 
 In a public model, `computed_bytes(Definition.emit, "…", output, input)`
 states that the output window holds the result of the pinned operation for
-the input window and a zero-filled destination of the same length. Supply one
-`byte_window` for each argument. The contract manifest binds the `Definition`
+the input window and a zero-filled destination of the same length. Supply a
+`byte_window` for the output. The input is a `byte_window` or, with a checked
+block-digest proof source, a `byte_concat` of two windows in message order.
+The concatenation is erased and adds no runtime allocation. The contract manifest binds the `Definition`
 role. The pin is the SHA-256 of the concatenated binary digests of the
 contract manifest, contract source snapshot, provider manifest, and
 provider source snapshot, in that order. The version 2 lock records those

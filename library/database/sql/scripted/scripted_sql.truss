@@ -44,6 +44,15 @@ implementation ScriptedSql of Sql {
     model predicate row_ready(connection: &Connection) {
         connection.state.len > 0 and connection.state[0].phase_code == 2
     }
+    model predicate can_step(connection: &Connection) {
+        connection.state.len >= 1
+            and connection.state[0].phase_code >= 1 and connection.state[0].phase_code <= 2
+    }
+
+    model predicate same_progress(next: &Connection, before: &Connection) {
+        same_elements(next.state, before.state)
+    }
+
     model predicate complete(connection: &Connection) {
         connection.state.len > 0 and connection.state[0].phase_code == 3
     }

@@ -17,7 +17,7 @@ amd64=x86_64-unknown-linux-gnu
 for compiler in "$bootstrap" "$self_hosted"; do
     "$compiler" --help > "$work/help"
     grep -F "The supported targets are $darwin, $linux, and $amd64." "$work/help" > /dev/null
-    grep -F "build-native --self-hosted LINUX_PROFILE --target $amd64 [--replay-only]" "$work/help" > /dev/null
+    grep -E 'build-native --self-hosted LINUX_PROFILE \[--target [^]]+\] \[--replay-only\]' "$work/help" > /dev/null
 done
 suite="$work/suite"
 app="$suite/tests/target-check"

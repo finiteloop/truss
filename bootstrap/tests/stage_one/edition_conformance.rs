@@ -72,9 +72,28 @@ fn package_entry_point_requires_a_parameterless_uint8_function() {
                 } else {
                     ["expected a main() -> UInt8 entry point"]
                 };
-                assert_rejected(&check, &expected);
+                if name == "missing" {
+                    // Source-only check still validates the package. Image
+                    // production requires a process entry point.
+                    succeed(check);
+                } else {
+                    assert_rejected(&check, &expected);
+                }
                 assert_rejected(&build, &expected);
                 assert!(!image.exists(), "{stage} published an image for {name}");
+            }
+        }
+        if name == "missing" {
+            fs::write(
+                package.join("main.truss"),
+                "function status() -> UInt8 ensures result == 38 { 37 }",
+            )
+            .unwrap();
+            for compiler in [Path::new(env!("CARGO_BIN_EXE_truss")), stage_one.as_path()] {
+                assert_rejected(
+                    &command(compiler, &package, &["check", "--diagnostic-format=json"]),
+                    &["proof.postcondition"],
+                );
             }
         }
     }

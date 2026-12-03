@@ -129,6 +129,9 @@ implementation InlinePostgresScramAuth of PostgresScramAuth {
 
     function verify_server(expected: &Slice<UInt8>, verifier: &Slice<UInt8>) -> ScramVerification imports E = Base64 {
         if expected.len != SCRAM_AUTH_KEY_BYTES or verifier.len != SCRAM_AUTH_PROOF_BYTES { return InvalidScramVerifier }
+        if verifier[SCRAM_AUTH_PROOF_BYTES - 2] == '=' or verifier[SCRAM_AUTH_PROOF_BYTES - 1] != '=' {
+            return InvalidScramVerifier
+        }
         let mutable decoded: [UInt8; SCRAM_AUTH_KEY_BYTES] = [0; SCRAM_AUTH_KEY_BYTES]
         match E.decode(verifier, &mutable decoded) {
             InvalidInput => { return InvalidScramVerifier },

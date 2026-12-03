@@ -302,7 +302,9 @@ function package_bounded_field_prefix(input: &Slice<UInt8>, tokens: &Slice<Unsig
         syntax.split - (if old { 1 } else { 0 }), part.used)
     let field = package_bounded_field(input, tokens, &scope, &place)
     let domain = package_bounded_domain(&state[part.template_row..part.template_row + GENERIC_FUNCTION_WORDS], field.ty)
-    if field.ty == 0 or package_bounded_copy_type(field.ty) or declaration_type_parameter(field.ty) and (domain == 0 or domain == GENERIC_DOMAIN_EQUATABLE)
+    let equatable = domain == GENERIC_DOMAIN_EQUATABLE
+    if field.ty == 0 or package_bounded_copy_type(field.ty) or declaration_type_parameter(field.ty) and domain == 0
+        or equatable and syntax.operator != 30 and syntax.operator != 31
         or field.end - field.first != 1 or same_name(input, tokens, field.first, binder) == false {
         return package_bounded_bad()
     }
@@ -321,8 +323,9 @@ function package_bounded_field_prefix(input: &Slice<UInt8>, tokens: &Slice<Unsig
     let base = package_bounded_view_argument(plan, guarded, field.slot)
     if base == 0 { return package_bounded_bad() }
     let argument = package_bounded_part(part, syntax.split + 1, last, base)
+    let expected = if equatable { PACKAGE_BOUNDED_EQUALITY_OPERAND } else { field.ty }
     let key = if dependent { package_bounded_value(plan, base, 3, 0, 64) }
-        else { package_bounded_expression(input, tokens, state, scope, plan, &argument, field.ty) }
+        else { package_bounded_expression(input, tokens, state, scope, plan, &argument, expected) }
     if key.ty != field.ty or key.used == 0 { return package_bounded_bad() }
     let result = package_bounded_value(plan, key.used, PACKAGE_AFFINE_PREFIX, PACKAGE_AFFINE_RECORD_PREFIX_FIELD + field.ordinal, 2)
     if result.used == 0 { return package_bounded_bad() }

@@ -7,7 +7,7 @@ function first_two(query: &Slice<UInt8>, packet: &Slice<UInt8>) -> Bool imports 
         MalformedDnsResponse => { return false }, DnsResponseLimit => { return false }, DnsNoAddress => { return false }, DnsFollowAlias(_) => { return false },
         DnsNameError => { return false }, DnsAliasCycle => { return false }, DnsAliasDepth => { return false },
     }
-    if window.count != 2 or window.kind != 1 { return false }
+    if window.count != 2 or window.kind != 1 or window.start != query.len { return false }
     let one = match X.next_address(packet, &window, window.start) {
         Some(result) => result, None => { return false },
     }
@@ -28,7 +28,7 @@ function category(query: &Slice<UInt8>, packet: &Slice<UInt8>, truncated: Bool, 
 }
 
 function v4() -> UInt8 {
-    let query: [UInt8; 19] = [18, 52, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 0, 0, 1, 0, 1]
+    let mutable query: [UInt8; 19] = [18, 52, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 0, 0, 1, 0, 1]
     let mutable packet: [UInt8; 51] = [
         18, 52, 129, 128, 0, 1, 0, 2, 0, 0, 0, 0, 1, 'A', 0, 0, 1, 0, 1,
         192, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1,
@@ -48,6 +48,10 @@ function v4() -> UInt8 {
     packet[13] = 'a'
     packet[18] = 2
     if category(&query, &packet, false, 2) != 2 { return 7 }
+    if category(&query, &packet, true, 2) != 2 { return 13 }
+    query[18] = 2
+    if category(&query, &packet, false, 2) != 1 { return 14 }
+    query[18] = 1
     packet[18] = 1
     packet[16] = 28
     if category(&query, &packet, false, 2) != 2 { return 8 }

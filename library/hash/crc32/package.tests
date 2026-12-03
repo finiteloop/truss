@@ -1,3 +1,5 @@
 vectors run tracked
 vectors-replay at tests/vectors replay
+partition run tracked
+partition-replay at tests/partition replay
 reject-empty reject proof.assertion

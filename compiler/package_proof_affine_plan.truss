@@ -314,6 +314,23 @@ function package_affine_instruction(plan: &mutable Slice<UnsignedWord>, at: Unsi
 
 record PackageAffineGhost { id: UnsignedWord, slots: UnsignedWord, current: Bool, snapshot: Bool, bound: Bool, projected: Bool }
 
+function package_affine_readonly_byte_scope(state: &Slice<UnsignedWord>, id: UnsignedWord)
+    -> Bool effects { read(state) } {
+    let signature = function_record(id)
+    if state[signature + 5] >= 8 or package_affine_writes(state, id) { return false }
+    let mutable seen = false
+    let mutable parameter: UnsignedWord = 0
+    while parameter < state[signature + 1] {
+        let ty = state[signature + 8 + parameter]
+        if slice_type(ty) {
+            if mutable_borrow(ty) or package_affine_slice_element(state, ty) != 8 { return false }
+            seen = true
+        } else if package_affine_scalar(ty) == false { return false };
+        parameter = parameter + 1
+    }
+    seen
+}
+
 function package_affine_readonly_model_views(state: &Slice<UnsignedWord>, id: UnsignedWord)
     -> Bool effects { read(state) } {
     let signature = function_record(id)
@@ -461,6 +478,9 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
                 return package_affine_model_plan(state, plan, scope, node, first)
             };
         };
+        if op == PROOF_LOGIC_FORALL and package_affine_readonly_byte_scope(state, scope.id) {
+            return package_affine_model_plan(state, plan, scope, node, first)
+        }
         if op == PROOF_LOGIC_FORALL and package_affine_record_storage_element(state, state[function_record(scope.id) + 2]) != 0 {
             return package_affine_record_forall_plan(state, plan, scope, node, 0, first, depth)
         }
@@ -533,6 +553,9 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
             or package_affine_readonly_word_scope(state, scope.id) {
             return package_affine_ghost(state, plan, a, first, depth + 1, scope)
         }
+        if package_affine_readonly_byte_scope(state, scope.id) {
+            return package_affine_ghost(state, plan, a, first, depth + 1, scope)
+        }
         if package_affine_has_record_owner(state, function_record(scope.id)) == false { return 0 }
         let signature = function_record(scope.id)
         if package_affine_owner_product(state, signature) and package_affine_allocating_owner_product(state, signature) == false {
@@ -551,7 +574,8 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
     }
     if op == PROOF_LOGIC_TYPED_TERM {
         if package_affine_has_record_owner(state, function_record(scope.id)) == false
-            and package_affine_readonly_model_views(state, scope.id) == false { return 0 }
+            and package_affine_readonly_model_views(state, scope.id) == false
+            and package_affine_readonly_byte_scope(state, scope.id) == false { return 0 }
         let value = package_affine_ghost(state, plan, a, first, depth + 1, scope)
         if value == 0 or portable_store_word(b) == false { return 0 }
         return package_affine_instruction(plan, value, 36, b)
@@ -571,7 +595,8 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
         return package_affine_instruction(plan, extent, 19, 0)
     }
     if op == PROOF_LOGIC_SEQUENCE_READ {
-        if scope.bound and c == 8 and package_affine_readonly_model_views(state, scope.id) {
+        if c == 8 and (scope.bound and package_affine_readonly_model_views(state, scope.id)
+                or package_affine_readonly_byte_scope(state, scope.id)) {
             let view = package_affine_readonly_bytes_snapshot(state, plan, scope, a, first, depth + 1)
             if view == 0 { return 0 }
             let index = package_affine_ghost(state, plan, b, view, depth + 1, scope)
@@ -1795,6 +1820,7 @@ function package_affine_assertion(state: &Slice<UnsignedWord>, plan: &mutable Sl
     let model = (package_affine_owner_product(state, signature) and package_affine_allocating_owner_product(state, signature) == false
             or package_affine_readonly_word_scope(state, scope.id) and package_affine_readonly_guarded_statement(state, guarantee)
             or package_affine_readonly_model_views(state, scope.id)
+            or package_affine_readonly_byte_scope(state, scope.id)
             or package_affine_word_frame_slot(state, scope.id) != 0)
         and proof_lemma_is_published(state, row)
         and (package_affine_model_contains_quantifier(state, guarantee, 0) or package_affine_word_equality_lemma(state, guarantee))

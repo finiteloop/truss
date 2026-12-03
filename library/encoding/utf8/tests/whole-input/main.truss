@@ -1,3 +1,13 @@
+// The split traversal needs only the pending continuation count.
+function feed_for_split(cursor: S.Utf8Cursor, input: &Slice<UInt8>) -> S.Utf8ChunkStep
+    imports S = StreamingUtf8 effects { read(input) }
+    requires cursor.remaining <= 3
+    ensures result.cursor.remaining <= 3
+    terminates
+{
+    S.accept_chunk(cursor, input)
+}
+
 // Compare the checked scalar traversal with the existing single-buffer and
 // streaming entry points at every two-offer partition of the supplied case.
 function same_at_every_split(input: &Slice<UInt8>, expected: Bool) -> Bool
@@ -6,6 +16,7 @@ function same_at_every_split(input: &Slice<UInt8>, expected: Bool) -> Bool
 {
     let proved = validate_complete_prefix(input)
     let observed = U.validate(input)
+    proof { assert U.covered_prefix(snapshot(input), observed.prefix) }
     if proved.valid != expected or observed.valid != proved.valid or observed.prefix != proved.prefix {
         return false
     }
@@ -14,9 +25,9 @@ function same_at_every_split(input: &Slice<UInt8>, expected: Bool) -> Bool
         invariant cut <= input.len
         decreases input.len - cut
     {
-        let first = S.accept_chunk(S.begin(), &input[0..cut])
+        let first = feed_for_split(S.begin(), &input[0..cut])
         let streamed = if first.malformed { false } else {
-            let second = S.accept_chunk(first.cursor, &input[cut..input.len])
+            let second = feed_for_split(first.cursor, &input[cut..input.len])
             second.malformed == false and second.cursor.remaining == 0
         }
         if streamed != expected { return false }

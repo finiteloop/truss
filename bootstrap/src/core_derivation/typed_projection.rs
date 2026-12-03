@@ -839,6 +839,7 @@ pub(super) fn predicate(
         Predicate::Truth(value) => value.to_string(),
         Predicate::Boolean(slot) => format!("(local {slot})"),
         Predicate::BooleanField { local, offset } => format!("(bool-field {local} {offset})"),
+        Predicate::BooleanTerm(value) => format!("(bool-term {})", term(value)?),
         Predicate::Unchanged(slot) => format!("(unchanged {slot})"),
         Predicate::AllocationRejected {
             local,
@@ -871,7 +872,7 @@ pub(super) fn predicate(
             format!(
                 "(computed-bytes {operation} {} {})",
                 byte_window(&spec.output)?,
-                byte_window(&spec.input)?,
+                byte_parts(&spec.input)?,
             )
         }
         Predicate::BytePatternAbsent(spec) => {

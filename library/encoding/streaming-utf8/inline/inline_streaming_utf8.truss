@@ -49,7 +49,18 @@ implementation InlineStreamingUtf8 of StreamingUtf8 {
             invariant at <= input.len
             invariant calls(accept) == to_natural(at)
             invariant if at == 0 { pending.remaining == cursor.remaining
-                and pending.lower == cursor.lower and pending.upper == cursor.upper } else { true }
+                    and pending.lower == cursor.lower and pending.upper == cursor.upper } else { true }
+            invariant if at > 0 {
+                (pending.lower == 128 and pending.upper == 191)
+                    or (pending.lower == 144 and pending.upper == 191
+                            and input[at - 1] == 240 and pending.remaining == 3)
+                    or (pending.lower == 160 and pending.upper == 191
+                            and input[at - 1] == 224 and pending.remaining == 2)
+                    or (pending.lower == 128 and pending.upper == 143
+                            and input[at - 1] == 244 and pending.remaining == 3)
+                    or (pending.lower == 128 and pending.upper == 159
+                            and input[at - 1] == 237 and pending.remaining == 2)
+            } else { true }
             decreases input.len - at
         {
             let next = accept(pending, input[at])

@@ -44,6 +44,11 @@ function main() -> UInt8 imports Map = WordMap {
 }
 "#;
 
+const MAP_MANIFEST: &str = r#"package "word-map-consumer" {
+    requires WordMap from "truss/collections/word-map" version "1.0.0"
+    bind WordMap to provider "truss/collections/word-map/inline" version "1.0.0"
+}"#;
+
 #[test]
 fn both_compilers_check_word_map_probe_bounds_and_failure_preservation() {
     let fixture = Fixture::new();
@@ -51,14 +56,7 @@ fn both_compilers_check_word_map_probe_bounds_and_failure_preservation() {
     let c0 = Path::new(env!("CARGO_BIN_EXE_truss"));
     let package = fixture.0.join("word-map-consumer");
     fs::create_dir(&package).unwrap();
-    fs::write(
-        package.join("package.truss"),
-        r#"package "word-map-consumer" {
-    requires WordMap from "truss/collections/word-map" version "1.0.0"
-    bind WordMap to provider "truss/collections/word-map/inline" version "1.0.0"
-}"#,
-    )
-    .unwrap();
+    fs::write(package.join("package.truss"), MAP_MANIFEST).unwrap();
     fs::write(package.join("main.truss"), MAP_APPLICATION).unwrap();
     compiler_package::copy_dependencies(&package);
     succeed(cli(c0, &package, "lock", &[]));
@@ -73,23 +71,35 @@ fn both_compilers_check_word_map_probe_bounds_and_failure_preservation() {
         succeed(Command::new(image).output().unwrap());
     }
 
-    let provider =
-        package.join("packages/truss/collections/word-map/inline/1.0.0/inline_word_map.truss");
+    let (source_package, provider) = fresh_provider_consumer(
+        &fixture,
+        "collections/word-map/inline",
+        "WordMap",
+        MAP_MANIFEST,
+        MAP_APPLICATION,
+    );
+    let provider = provider.join("inline_word_map.truss");
     let original = fs::read_to_string(&provider).unwrap();
+    for tool in [c0, stage_one.as_path()] {
+        succeed(cli(tool, &source_package, "check", &[]));
+    }
     let mutated = original.replace(
         "if position == 0 { return failure }",
         "if position == 0 { if storage.len > 0 { storage[0] = 77 }; return failure }",
     );
     assert_ne!(mutated, original);
     fs::write(provider, mutated).unwrap();
-    succeed(cli(c0, &package, "lock", &[]));
+    succeed(cli(c0, &source_package, "lock", &[]));
     for tool in [c0, stage_one.as_path()] {
-        let output = cli(tool, &package, "check", &[]);
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success() && error.contains("source verification failed"),
-            "{error}"
+        let rejected = cli(
+            tool,
+            &source_package,
+            "check",
+            &["--diagnostic-format=json".as_ref()],
         );
+        assert_rejected(&rejected, &["\"code\":\"proof.postcondition\""]);
+        let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+        assert!(diagnostic.contains("unchanged(storage)"), "{diagnostic}");
     }
 }
 

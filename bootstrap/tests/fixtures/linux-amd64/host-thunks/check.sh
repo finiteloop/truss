@@ -93,7 +93,7 @@ for stage in c0 c2; do
     app="$work/$stage"
     mkdir "$app"
     cp "$source/replace/"*.truss "$source/replace/package.lock" "$app/"
-    for file in amd64_host amd64_daemon_host amd64_network_host sha256; do
+    for file in amd64_host amd64_daemon_host amd64_network_host amd64_thread_runtime sha256; do
         cp "$repo/compiler/$file.truss" "$app/"
     done
     {

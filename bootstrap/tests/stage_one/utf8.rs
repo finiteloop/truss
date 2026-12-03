@@ -89,6 +89,8 @@ fn both_compilers_replay_public_scalar_spellings() {
     let utf8_path = package.join("packages/truss/encoding/utf8/inline/1.0.0/inline_utf8.truss");
     let json = fs::read_to_string(&json_path).unwrap();
     let utf8 = fs::read_to_string(&utf8_path).unwrap();
+    let fresh_json = fresh_provider(&fixture, "encoding/json/inline");
+    let fresh_utf8 = fresh_provider(&fixture, "encoding/utf8/inline");
     let targets = [Path::new(env!("CARGO_BIN_EXE_truss")), stage_one.as_path()];
     let command = |target: &Path, args: &[&str]| {
         let mut process = Command::new(target);
@@ -111,6 +113,18 @@ fn both_compilers_replay_public_scalar_spellings() {
         succeed(bounded_output(&mut Command::new(package.join(
             "build/aarch64-apple-darwin/json-public-scalar-roundtrip",
         ))));
+        let fresh_check = |root: &Path| {
+            bounded_output_for(
+                Command::new(target)
+                    .env("PATH", "/nonexistent")
+                    .current_dir(root)
+                    .args(["check", "--offline", "--locked", "--diagnostic-format=json"]),
+                std::time::Duration::from_secs(90),
+            )
+        };
+        for root in [&fresh_json, &fresh_utf8] {
+            succeed(fresh_check(root));
+        }
         let raw_width_boundary = "if first <= 239 { return read_raw_three(content, offset) }";
         let fresh_default = [
             "proof.assertion",
@@ -157,31 +171,39 @@ fn both_compilers_replay_public_scalar_spellings() {
             ),
         ] {
             assert_eq!(before.matches(guard).count(), 1);
-            fs::write(path, before.replace(guard, changed)).unwrap();
+            let mutated = before.replace(guard, changed);
+            fs::write(path, &mutated).unwrap();
             succeed(command(target, &["lock"]));
-            let fresh_codes = if guard == raw_width_boundary {
-                &fresh_boundary[..]
-            } else {
-                &fresh_default[..]
-            };
-            assert_rejected(
-                &command(target, &["check", "--diagnostic-format=json"]),
-                fresh_codes,
-            );
             assert_rejected(
                 &command(
                     target,
                     &["check", "--replay-only", "--diagnostic-format=json"],
                 ),
                 &[
-                    "proof.stale-evidence",
-                    "proof.unestablished",
-                    "proof.call-precondition",
-                    "proof.assertion",
+                    "proof.invalid-evidence",
+                    "stale package.proof",
+                    "dependency package.proof pin mismatch",
                 ],
             );
             fs::write(path, before).unwrap();
             fs::write(package.join("package.lock"), &lock).unwrap();
+
+            let root = if path == &json_path {
+                &fresh_json
+            } else {
+                &fresh_utf8
+            };
+            let edited = root.join(path.file_name().unwrap());
+            fs::write(&edited, mutated).unwrap();
+            let fresh_codes = if target == stage_one.as_path() {
+                &["could not derive a required package.proof witness"][..]
+            } else if guard == raw_width_boundary {
+                &fresh_boundary[..]
+            } else {
+                &fresh_default[..]
+            };
+            assert_rejected(&fresh_check(root), fresh_codes);
+            fs::write(edited, before).unwrap();
         }
         succeed(command(target, &["check", "--replay-only"]));
         fs::remove_dir_all(package.join("build")).unwrap();

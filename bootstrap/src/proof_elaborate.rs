@@ -41,6 +41,13 @@ pub(super) enum ProofClause {
     Assertion,
 }
 
+#[derive(Clone, Copy)]
+enum ProofProjection {
+    Integer,
+    Equality,
+    CopyValue,
+}
+
 struct PredicateContext<'model> {
     conditionals: usize,
     allow_frames: bool,
@@ -528,6 +535,17 @@ impl<'a> Builder<'a, '_> {
         scope: &Scope<'a>,
         context: &mut PredicateContext<'a>,
     ) -> Check<Term> {
+        self.proof_projected_field(source, scope, context, ProofProjection::Integer)
+            .map(|(term, _)| term)
+    }
+
+    fn proof_projected_field(
+        &self,
+        source: &'a Expr,
+        scope: &Scope<'a>,
+        context: &mut PredicateContext<'a>,
+        projection: ProofProjection,
+    ) -> Check<(Term, Ty)> {
         let mut base = source;
         let mut fields = Vec::new();
         loop {
@@ -575,39 +593,272 @@ impl<'a> Builder<'a, '_> {
                 ty = field.ty;
                 offset += field.offset;
             }
-            if ty.integer_bits().is_none() {
-                return Err("proof field is not an integer".into());
-            }
+            let scalar = self.proof_field_scalar(ty, projection)?;
             let index = self.proof_term_inner(index, scope, context)?;
             if index.is_lex_rank() {
                 return Err("a sequence index must be an integer".into());
             }
             if local.proof_entry {
-                return Ok(Term::EntryIndex {
-                    local: local.id,
-                    storage: storage_offset.map(|field| (field, element)),
-                    index: Box::new(index),
-                    projection: PrefixProjection::Record { record, offset, ty },
-                });
+                return Ok((
+                    Term::EntryIndex {
+                        local: local.id,
+                        storage: storage_offset.map(|field| (field, element)),
+                        index: Box::new(index),
+                        projection: PrefixProjection::Record {
+                            record,
+                            offset,
+                            ty: scalar,
+                        },
+                    },
+                    ty,
+                ));
             }
-            return Ok(Term::RecordIndex {
-                local: local.id,
-                storage_offset,
-                index: Box::new(index),
-                record,
-                offset,
+            return Ok((
+                Term::RecordIndex {
+                    local: local.id,
+                    storage_offset,
+                    index: Box::new(index),
+                    record,
+                    offset,
+                    ty: scalar,
+                },
                 ty,
-            });
+            ));
         }
         let (local, field) = self.record_place(source, scope)?;
-        if field.ty.integer_bits().is_none() {
-            return Err("proof field is not an integer".into());
+        let scalar = self.proof_field_scalar(field.ty, projection)?;
+        Ok((
+            local.observe(Term::Field {
+                local: local.id,
+                offset: field.offset,
+                ty: scalar,
+            }),
+            field.ty,
+        ))
+    }
+
+    fn proof_field_scalar(&self, ty: Ty, projection: ProofProjection) -> Check<Ty> {
+        match projection {
+            ProofProjection::Integer if ty.integer_bits().is_some() => Ok(ty),
+            ProofProjection::Equality if ty == Ty::Bool => Ok(ty),
+            ProofProjection::Equality if self.proof_enum_type(ty) => Ok(Ty::Unsigned(64)),
+            ProofProjection::CopyValue => Ok(ty),
+            _ => Err("proof field is not an integer or an admitted equality operand".into()),
         }
-        Ok(local.observe(Term::Field {
-            local: local.id,
-            offset: field.offset,
-            ty: field.ty,
-        }))
+    }
+
+    fn proof_copy_operand(
+        &self,
+        source: &'a Expr,
+        scope: &Scope<'a>,
+        context: &mut PredicateContext<'a>,
+    ) -> Check<(Term, Ty)> {
+        if let Expr::Name(name) = source {
+            let local = lookup(scope, name)?;
+            if local.proof_offset.is_none() && !matches!(local.ty, Ty::Aggregate { .. }) {
+                return Ok((local.observe(Term::Local(local.id)), local.ty));
+            }
+        }
+        match source {
+            Expr::Name(_) | Expr::Field(..) => {
+                self.proof_projected_field(source, scope, context, ProofProjection::CopyValue)
+            }
+            _ => Err("expected a copyable value place".into()),
+        }
+    }
+
+    fn proof_copy_lanes(&self, ty: Ty, offset: usize, lanes: &mut Vec<(usize, Ty)>) -> Check<()> {
+        if ty == Ty::Bool || ty.integer_bits().is_some() || self.proof_enum_type(ty) {
+            lanes.push((offset, ty));
+            return Ok(());
+        }
+        for field in self.types.record(ty)?.values() {
+            self.proof_copy_lanes(field.ty, offset + field.offset, lanes)?;
+        }
+        Ok(())
+    }
+
+    fn proof_copy_lane(term: &Term, lane: usize, scalar: Ty) -> Check<Term> {
+        Ok(match term {
+            Term::Local(_) if lane == 0 => term.clone(),
+            Term::Field { local, offset, .. } => Term::Field {
+                local: *local,
+                offset: offset + lane,
+                ty: scalar,
+            },
+            Term::RecordIndex {
+                local,
+                storage_offset,
+                index,
+                record,
+                offset,
+                ..
+            } => Term::RecordIndex {
+                local: *local,
+                storage_offset: *storage_offset,
+                index: index.clone(),
+                record: *record,
+                offset: offset + lane,
+                ty: scalar,
+            },
+            Term::EntryIndex {
+                local,
+                storage,
+                index,
+                projection: PrefixProjection::Record { record, offset, .. },
+            } => Term::EntryIndex {
+                local: *local,
+                storage: *storage,
+                index: index.clone(),
+                projection: PrefixProjection::Record {
+                    record: *record,
+                    offset: offset + lane,
+                    ty: scalar,
+                },
+            },
+            Term::Old(inner) => Term::Old(Box::new(Self::proof_copy_lane(inner, lane, scalar)?)),
+            _ => return Err("unsupported proof value projection".into()),
+        })
+    }
+
+    fn proof_indexed_copy_equality(
+        &self,
+        left: &'a Expr,
+        right: &'a Expr,
+        scope: &Scope<'a>,
+        context: &mut PredicateContext<'a>,
+    ) -> Check<Option<Predicate>> {
+        let (Ok((left, left_ty)), Ok((right, right_ty))) = (
+            self.proof_copy_operand(left, scope, context),
+            self.proof_copy_operand(right, scope, context),
+        ) else {
+            return Ok(None);
+        };
+        if left.contains_index() || !right.contains_index() {
+            return Ok(None);
+        }
+        if left_ty != right_ty {
+            return Err("copy equality requires the same type".into());
+        }
+        let mut lanes = Vec::new();
+        self.proof_copy_lanes(left_ty, 0, &mut lanes)?;
+        let mut equality = Predicate::Truth(true);
+        for (lane, ty) in lanes {
+            let scalar = if self.proof_enum_type(ty) {
+                Ty::Unsigned(64)
+            } else {
+                ty
+            };
+            let point = Self::proof_equality_comparison(
+                Comparison::Equal,
+                Self::proof_copy_lane(&left, lane, scalar)?,
+                Self::proof_copy_lane(&right, lane, scalar)?,
+                ty,
+            );
+            equality = Predicate::And(Box::new(equality), Box::new(point));
+        }
+        context.uses_indexed_reads = true;
+        Ok(Some(equality))
+    }
+
+    fn proof_enum_type(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Aggregate { words: 1, .. }) && self.types.supports_equality(ty)
+    }
+
+    fn proof_typed_equality_operand(
+        &self,
+        source: &'a Expr,
+        scope: &Scope<'a>,
+        context: &mut PredicateContext<'a>,
+        expected: Option<Ty>,
+    ) -> Check<(Term, Ty)> {
+        match source {
+            Expr::Bool(value) => Ok((Term::Constant(i128::from(*value)), Ty::Bool)),
+            Expr::Name(name)
+                if let Some(local) = scope.get(name.as_str())
+                    && local.ty == Ty::Bool
+                    && local.proof_offset.is_none() =>
+            {
+                Ok((local.observe(Term::Local(local.id)), Ty::Bool))
+            }
+            Expr::Name(name) if scope.get(name.as_str()).is_none() => {
+                let ty = expected.ok_or("proof enum constant needs a typed operand")?;
+                let tag = self
+                    .types
+                    .tags(ty)?
+                    .iter()
+                    .find(|tag| tag.name == name)
+                    .ok_or("unknown proof enum constant")?;
+                Ok((Term::Constant(i128::from(tag.index)), ty))
+            }
+            Expr::Call {
+                path,
+                type_arguments,
+                args,
+                ..
+            } if path == &["old"] && type_arguments.is_empty() => {
+                let [operand] = args.as_slice() else {
+                    return Err("old requires one proof operand".into());
+                };
+                let (term, ty) =
+                    self.proof_typed_equality_operand(operand, scope, context, expected)?;
+                Ok((Term::Old(Box::new(term)), ty))
+            }
+            Expr::Name(_) | Expr::Field(..) => {
+                self.proof_projected_field(source, scope, context, ProofProjection::Equality)
+            }
+            _ => Err("expected a boolean or enum proof operand".into()),
+        }
+    }
+
+    fn proof_typed_equality(
+        &self,
+        left: &'a Expr,
+        right: &'a Expr,
+        scope: &Scope<'a>,
+        context: &mut PredicateContext<'a>,
+    ) -> Check<Option<(Term, Term, Ty)>> {
+        let (left, right, left_ty, right_ty) =
+            if let Ok((left, ty)) = self.proof_typed_equality_operand(left, scope, context, None) {
+                let right = self.proof_typed_equality_operand(right, scope, context, Some(ty));
+                let (right, right_ty) = match right {
+                    Err(_) if ty == Ty::Bool => return Ok(None),
+                    other => other?,
+                };
+                (left, right, ty, right_ty)
+            } else if let Ok((right, ty)) =
+                self.proof_typed_equality_operand(right, scope, context, None)
+            {
+                let left = self.proof_typed_equality_operand(left, scope, context, Some(ty));
+                let (left, left_ty) = match left {
+                    Err(_) if ty == Ty::Bool => return Ok(None),
+                    other => other?,
+                };
+                (left, right, left_ty, ty)
+            } else {
+                return Ok(None);
+            };
+        if left_ty != right_ty {
+            return Err("typed proof equality requires operands of the same type".into());
+        }
+        Ok(Some((left, right, left_ty)))
+    }
+
+    fn proof_equality_comparison(
+        comparison: Comparison,
+        left: Term,
+        right: Term,
+        ty: Ty,
+    ) -> Predicate {
+        if ty == Ty::Bool {
+            Predicate::EqualBool(
+                Box::new(Predicate::BooleanTerm(Box::new(left))),
+                Box::new(Predicate::BooleanTerm(Box::new(right))),
+                comparison == Comparison::Equal,
+            )
+        } else {
+            Predicate::Compare(comparison, left, right)
+        }
     }
 
     pub(super) fn proof_predicate(
@@ -1737,6 +1988,13 @@ impl<'a> Builder<'a, '_> {
                 }
             }
             Expr::Field(..) | Expr::Length(..) => {
+                if let Ok((term, Ty::Bool)) =
+                    self.proof_projected_field(source, scope, context, ProofProjection::Equality)
+                    && term.contains_index()
+                {
+                    context.uses_indexed_reads = true;
+                    return Ok(Predicate::BooleanTerm(Box::new(term)));
+                }
                 let (local, field) = self.record_place(source, scope)?;
                 if field.ty != Ty::Bool {
                     return Err("proof field is not boolean".into());
@@ -2703,15 +2961,15 @@ impl<'a> Builder<'a, '_> {
                 }).transpose()?;
                 let output = self.parse_byte_parts(output, scope, context)?;
                 let input = self.parse_byte_parts(input, scope, context)?;
-                if output.last.is_some() || input.last.is_some() {
-                    return Err("computed_bytes requires two single byte windows".into());
+                if output.last.is_some() || input.last.is_some() && summary.is_none() {
+                    return Err("computed_bytes requires a single output window and a checked digest summary for concatenated input".into());
                 }
                 context.uses_indexed_reads = true;
                 Predicate::ComputedBytes(Box::new(crate::proof::ComputedBytesSpec {
                     callee,
                     summary,
                     output: output.first,
-                    input: input.first,
+                    input,
                 }))
             }
             Expr::Call {
@@ -3027,6 +3285,11 @@ impl<'a> Builder<'a, '_> {
                 let [left, right] = args.as_slice() else {
                     return Err("same_element_value requires two typed values".into());
                 };
+                if let Some(equality) =
+                    self.proof_indexed_copy_equality(left, right, scope, context)?
+                {
+                    return Ok(equality);
+                }
                 let (left, left_ty) =
                     self.proof_element_value_place("same_element_value", left, scope)?;
                 let (right, right_ty) =
@@ -3478,6 +3741,16 @@ impl<'a> Builder<'a, '_> {
                         self.proof_result_error_comparison(left, right, scope, comparison)
                 {
                     return Ok(predicate);
+                }
+                if matches!(comparison, Comparison::Equal | Comparison::NotEqual)
+                    && let Some((left, right, ty)) =
+                        self.proof_typed_equality(left, right, scope, context)?
+                {
+                    let indexed = left.contains_index() || right.contains_index();
+                    if indexed || ty != Ty::Bool {
+                        context.uses_indexed_reads |= indexed;
+                        return Ok(Self::proof_equality_comparison(comparison, left, right, ty));
+                    }
                 }
                 match (
                     self.proof_term_inner(left, scope, context),

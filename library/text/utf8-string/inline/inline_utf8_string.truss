@@ -73,8 +73,17 @@ implementation InlineUtf8String of Utf8String {
         if 8 <= source.len - offset { pack_complete(source, offset) } else { pack_tail(source, offset) }
     }
 
-    function from_bytes(input: &Slice<UInt8>) -> TextCreate imports U = Utf8 {
-        let parsed = U.validate(input)
+    private function validate_input(input: &Slice<UInt8>) -> U.Utf8Validation
+        imports U = Utf8 effects { read(input) }
+        ensures if result.valid { result.prefix == input.len }
+            else { result.prefix < input.len }
+        terminates
+    {
+        U.validate(input)
+    }
+
+    function from_bytes(input: &Slice<UInt8>) -> TextCreate {
+        let parsed = validate_input(input)
         if parsed.valid == false { return TextMalformed(parsed.prefix) }
         let extra: UnsignedWord = if input.len modulo 8 == 0 { 0 } else { 1 }
         let count = input.len / 8 + extra + 1
@@ -102,8 +111,8 @@ implementation InlineUtf8String of Utf8String {
         TextCreated(Text { chunks: chunks }, input.len)
     }
 
-    function append(text: Text, input: &Slice<UInt8>) -> TextAppend imports U = Utf8 {
-        let parsed = U.validate(input)
+    function append(text: Text, input: &Slice<UInt8>) -> TextAppend {
+        let parsed = validate_input(input)
         if parsed.valid == false { return TextAppendMalformed(text, parsed.prefix) }
         let original = text.chunks
         let original_size = read_length(&original)

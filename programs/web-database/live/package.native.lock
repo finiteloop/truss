@@ -1,5 +1,5 @@
 truss-native-tls-engine-lock-v1
 target aarch64-apple-darwin
 backend rustls
-package-lock 6dca9302f0fa4072dcc8bb621117040718c425b93d5d4ab42163e5e03ee8e3fc
+package-lock 6c3e9ca0f44c96ac65dd4bc4adf7aefe22d1108d0efc5794f926e492cf2aeea2
 libtruss-tls-engine.dylib eba07f62af5867d4813d7edbb6dc3955789e409823b0a2e47503e85e2dc4e931

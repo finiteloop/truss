@@ -634,6 +634,47 @@ pub(super) fn retain_advanced(path: &mut Path, following: &[Fact]) -> Check<()> 
     Ok(())
 }
 
+pub(super) fn packed_equal(
+    path: &Path,
+    left: (usize, &Linear),
+    right: (usize, &Linear),
+    length: &Linear,
+) -> Check<bool> {
+    let matches_output = |fact: &Fact, (origin, start): (usize, &Linear)| -> Check<bool> {
+        if fact.output.origin != origin
+            || !windows::direct_equality(path, &fact.output.start, start)?
+        {
+            return Ok(false);
+        }
+        let extent = fact.output.length.clone().sub(length.clone())?;
+        Ok(known_inequality(&path.facts, &extent)
+            && known_inequality(&path.facts, &extent.scale(-1)?))
+    };
+    for first in &path.histories {
+        if first.packed_stride.is_none() || !matches_output(first, left)? {
+            continue;
+        }
+        for second in &path.histories {
+            if first.packed_stride == second.packed_stride
+                && first.operation == second.operation
+                && first.width == second.width
+                && matches_output(second, right)?
+                && first.seed.same(path, &second.seed)?
+                && windows::direct_equality(path, &first.count, &second.count)?
+                && same_processed_bytes(
+                    path,
+                    &first.transcript,
+                    &second.transcript,
+                    &first.count.clone().scale(first.width)?,
+                )?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn forget(path: &mut Path, origin: usize) {
     digest::forget(path, origin);
     path.literal_cells.remove(&origin);

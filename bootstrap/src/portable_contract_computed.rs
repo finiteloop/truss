@@ -4,7 +4,7 @@
 
 use crate::{
     ir::{self, Element, Stmt, Ty},
-    proof::{ByteWindow, Predicate, ProofSequence, Term},
+    proof::{ByteParts, ByteWindow, Predicate, ProofSequence, Term},
 };
 
 fn scalar_same(first: &Term, second: &Term) -> bool {
@@ -37,6 +37,20 @@ fn span_equals(window: &ByteWindow, sequence: &ProofSequence, start: &Term, coun
     window.sequence.local == sequence.local
         && scalar_same(&window.start, start)
         && scalar_same(&window.length, count)
+}
+
+fn same_inputs(function: &ir::Function, first: &ByteParts, second: &ByteParts) -> bool {
+    let same_window = |a: &ByteWindow, b: &ByteWindow| {
+        byte_argument(function, &a.sequence)
+            && byte_argument(function, &b.sequence)
+            && span_equals(a, &b.sequence, &b.start, &b.length)
+    };
+    same_window(&first.first, &second.first)
+        && match (&first.last, &second.last) {
+            (None, None) => true,
+            (Some(a), Some(b)) => same_window(a, b),
+            _ => false,
+        }
 }
 
 fn same_outputs(
@@ -80,20 +94,9 @@ pub(super) fn agrees(function: &ir::Function) -> bool {
     function.body.tail.is_none()
         && function.proof.lemma_rank.is_none()
         && first.callee == second.callee
-        && [
-            &first.input.sequence,
-            &second.input.sequence,
-            &first.output.sequence,
-            &second.output.sequence,
-        ]
-        .into_iter()
-        .all(|source| byte_argument(function, source))
-        && span_equals(
-            &first.input,
-            &second.input.sequence,
-            &second.input.start,
-            &second.input.length,
-        )
+        && byte_argument(function, &first.output.sequence)
+        && byte_argument(function, &second.output.sequence)
+        && same_inputs(function, &first.input, &second.input)
         && same_outputs(function, &first.output, &second.output, asserted)
         && same_outputs(function, &first.output, &second.output, goal)
 }

@@ -254,7 +254,7 @@ fn assume(
             }
             Ok(paths)
         }
-        Predicate::BooleanField { .. } => {
+        Predicate::BooleanField { .. } | Predicate::BooleanTerm(_) => {
             Err("native call precondition uses a record field".into())
         }
     }

@@ -51,6 +51,7 @@ struct Scope<'a> {
     entry: &'a [Value],
     old: bool,
     readonly: bool,
+    readonly_bytes: bool,
     borrowed_product: bool,
     openings: &'a [Linear],
     remaining: &'a mut usize,
@@ -88,6 +89,7 @@ impl QuantifiedScope for Scope<'_> {
 
     fn sequence_length(&mut self, sequence: QuantifiedSequence<Linear, View>) -> Operand {
         if (self.path.word_frame.is_some()
+            || self.readonly_bytes
             || self.borrowed_product
             || self.path.owner_product
             || self.path.scoped_owner)
@@ -100,6 +102,7 @@ impl QuantifiedScope for Scope<'_> {
 
     fn resolved_term(&mut self, term: Operand) -> Check<Operand> {
         if (self.path.word_frame.is_some()
+            || self.readonly_bytes
             || self.path.owner_product
             || matches!(&term, Operand::WordArgument { .. }))
             && let Some(value) = known_scalar(&term, &self.path.facts)?
@@ -207,7 +210,8 @@ impl QuantifiedScope for Scope<'_> {
         }
         if self.readonly
             && (view.mutable
-                || !self.borrowed_product && !matches!(view.element, Ty::Unsigned(16 | 32 | 64))
+                || !self.borrowed_product
+                    && !matches!(view.element, Ty::Unsigned(8 | 16 | 32 | 64))
                 || !self.path.immutable_slices.contains(&view.origin))
         {
             return Err(OUTSIDE.into());
@@ -247,6 +251,18 @@ pub(super) fn holds(
     roots: &mut BTreeMap<Key, Judgment>,
 ) -> Check<bool> {
     let readonly = !path.owner_product && path.word_frame.is_none();
+    let readonly_bytes = readonly && readonly_byte_scope(path, entry);
+    if readonly_bytes
+        && !matches!(
+            claim.formula,
+            QuantifiedBody::Quantify {
+                existential: false,
+                ..
+            }
+        )
+    {
+        return Ok(false);
+    }
     let borrowed_product = readonly
         && entry
             .iter()
@@ -254,6 +270,7 @@ pub(super) fn holds(
     if path.allocations.is_some() && path.word_frame.is_none() && !path.scoped_owner
         || readonly
             && !borrowed_product
+            && !readonly_bytes
             && (!guarded_word_statement(claim)
                 || !super::scalar_prefix::readonly_word_scope(path, entry))
         || path.word_frame.is_some()
@@ -267,6 +284,7 @@ pub(super) fn holds(
         entry,
         old,
         readonly,
+        readonly_bytes,
         borrowed_product,
         openings: &[],
         remaining,
@@ -278,15 +296,21 @@ pub(super) fn holds(
         Err(message) if message == OUTSIDE => return Ok(false),
         Err(message) => return Err(message),
     };
-    if path
-        .model_facts
-        .iter()
-        .any(|prior| prior.as_ref() == &formula)
-    {
+    if path.model_facts.iter().any(|prior| {
+        prior.as_ref() == &formula
+            || readonly_bytes
+                && crate::proof::congruent_formula(prior, &formula, &|left, right| {
+                    windows::direct_equality(path, left, right).unwrap_or(false)
+                })
+    }) {
         return Ok(true);
     }
     if require {
-        if !((borrowed_product || path.scoped_owner) && retained_record_prefix(path, &formula)?)
+        let empty = readonly_bytes
+            && matches!(&formula, Formula::Quantify { existential: false, extent: Operand::Free(extent), .. }
+                if windows::direct_equality(path, extent, &Linear::constant(0))?);
+        if !empty
+            && !((borrowed_product || path.scoped_owner) && retained_record_prefix(path, &formula)?)
             && !pointwise_frame(path, &formula, roots)?
         {
             return Ok(false);
@@ -453,6 +477,17 @@ pub(super) fn scoped_comparison(
     compare_at(path, &resolved, roots)
 }
 
+pub(super) fn readonly_byte_statement(
+    mut path: Path,
+    entry: &[Value],
+    claim: &QuantifiedClaim,
+    remaining: &mut usize,
+    roots: &mut BTreeMap<Key, Judgment>,
+) -> Check<Conditions> {
+    let formula = scoped_scope(&mut path, entry, &[], remaining, roots).formula(&claim.formula)?;
+    evaluate_instance(path, &formula, roots)
+}
+
 fn compare_at(
     path: Path,
     formula: &Formula,
@@ -507,11 +542,13 @@ fn scoped_scope<'a>(
     remaining: &'a mut usize,
     roots: &'a mut BTreeMap<Key, Judgment>,
 ) -> Scope<'a> {
+    let readonly_bytes = readonly_byte_scope(path, entry);
     Scope {
         path,
         entry,
         old: false,
-        readonly: false,
+        readonly: readonly_bytes,
+        readonly_bytes,
         borrowed_product: false,
         openings,
         remaining,
@@ -671,7 +708,7 @@ fn known_scalar(term: &Operand, facts: &[Linear]) -> Check<Option<Linear>> {
     })
 }
 
-fn source_bounded(formula: &QuantifiedBody<Term, QuantifiedPlace>) -> bool {
+pub(super) fn source_bounded(formula: &QuantifiedBody<Term, QuantifiedPlace>) -> bool {
     match formula {
         QuantifiedBody::Quantify { .. } => true,
         QuantifiedBody::And(left, right) | QuantifiedBody::Or(left, right) => {
@@ -702,8 +739,27 @@ pub(super) fn readonly_lemma(
     entry: &[Value],
     guarantee: &crate::proof::Predicate,
 ) -> bool {
-    matches!(guarantee, crate::proof::Predicate::Quantified(claim) if guarded_word_statement(claim))
-        && super::scalar_prefix::readonly_word_scope(path, entry)
+    matches!(guarantee, crate::proof::Predicate::Quantified(claim) if
+        readonly_byte_scope(path, entry)
+            || guarded_word_statement(claim)
+                && super::scalar_prefix::readonly_word_scope(path, entry))
+}
+
+pub(super) fn readonly_byte_scope(path: &Path, entry: &[Value]) -> bool {
+    // Use only bytes whose entry view stays immutable for the whole proof.
+    let mut seen = false;
+    entry.iter().all(|value| match value {
+        Value::Scalar(_) => true,
+        Value::Slice(view) if immutable_byte_view(path, view) => {
+            seen = true;
+            true
+        }
+        _ => false,
+    }) && seen
+}
+
+fn immutable_byte_view(path: &Path, view: &Slice) -> bool {
+    !view.mutable && view.element == Ty::Unsigned(8) && path.immutable_slices.contains(&view.origin)
 }
 
 fn bounded_formula(formula: &Formula) -> bool {
@@ -1097,6 +1153,23 @@ impl FrameProof {
             Operand::Read {
                 sequence,
                 index,
+                ty: Ty::Unsigned(8),
+                projection: None,
+            } => self.byte(sequence, index)?,
+            Operand::SequenceRead {
+                sequence,
+                index,
+                ty: Ty::Unsigned(8),
+                projection: None,
+            } => {
+                let Some(view) = self.view(sequence)? else {
+                    return Ok(None);
+                };
+                self.byte(&view, index)?
+            }
+            Operand::Read {
+                sequence,
+                index,
                 ty,
                 projection: Some((record, offset)),
             } => self.field(sequence, index, *record, *offset, *ty)?,
@@ -1123,6 +1196,22 @@ impl FrameProof {
             }
             _ => None,
         })
+    }
+
+    fn byte(&mut self, view: &View, index: &Operand) -> Check<Option<Linear>> {
+        if view.generation != 0 || !immutable_byte_view(&self.path, &view.backing) {
+            return Ok(None);
+        }
+        let Some(index) = self.affine(index)? else {
+            return Ok(None);
+        };
+        Ok(Some(self.path.read(
+            view.backing.clone(),
+            index,
+            Ty::Unsigned(8),
+            false,
+            &mut self.reads,
+        )?))
     }
 
     fn field(

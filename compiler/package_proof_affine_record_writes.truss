@@ -310,7 +310,7 @@ function package_affine_abstract_observation(rows: &mutable Slice<UnsignedWord>,
                             return package_affine_fresh_range(rows, symbols, world, frame, integer_lower_bound(SIGNED_INTEGER_BASE + 64), integer_upper_bound(64))
                         }
                         if point.ty == PACKAGE_AFFINE_ABSTRACT_COPY {
-                            return package_affine_fresh_range(rows, symbols, world, frame, proof_integer(0), proof_integer(0))
+                            return package_affine_fresh(rows, symbols, world, frame, 64)
                         }
                         return package_affine_fresh(rows, symbols, world, frame, point.ty)
                     }
