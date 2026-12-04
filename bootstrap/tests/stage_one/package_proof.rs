@@ -20248,6 +20248,38 @@ fn both_compilers_replay_checked_variable_remainder() {
 }
 
 #[test]
+fn both_compilers_preserve_affine_row_index_identity() {
+    let fixture = Fixture::new();
+    let package = fixture.0.join("affine-row-index");
+    compiler_package::copy_to(&package);
+    let main = package.join("main.truss");
+    let source = fs::read_to_string(&main).unwrap().replacen(
+        "function main()",
+        "function saved_compiler_main()",
+        1,
+    );
+    fs::write(
+        main,
+        source + include_str!("../fixtures/affine-row-index.truss"),
+    )
+    .unwrap();
+    let bootstrap_image = fixture.0.join("affine-row-index-bootstrap");
+    fixture.bootstrap(&package, &bootstrap_image);
+    succeed(bounded_output(&mut Command::new(bootstrap_image)));
+
+    let self_hosted = fixture.stage_one();
+    let self_hosted_image = fixture.0.join("affine-row-index-self-hosted");
+    succeed(bounded_output(
+        Command::new(self_hosted)
+            .env("PATH", "/nonexistent")
+            .current_dir(&package)
+            .args(["build", "--output"])
+            .arg(&self_hosted_image),
+    ));
+    succeed(bounded_output(&mut Command::new(self_hosted_image)));
+}
+
+#[test]
 fn both_compilers_replay_affine_premise_subsumption() {
     let fixture = Fixture::new();
     let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));

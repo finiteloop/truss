@@ -1,0 +1,59 @@
+// Copyright Bret Taylor
+
+const AFFINE_INDEX_TRIALS: UnsignedWord = 24
+const AFFINE_INDEX_RESULTS: UnsignedWord = 5 * AFFINE_INDEX_TRIALS
+
+function affine_index_probe(rows: &mutable Slice<UnsignedWord>, seen: &mutable Slice<UnsignedWord>)
+    -> Bool effects { read(rows), write(rows), write(seen) } {
+    let symbols: UnsignedWord = 4
+    if package_affine_initial_rows(rows, symbols) == false { return false }
+    let seed = rows[PACKAGE_AFFINE_COUNT]
+    let mutable trial: UnsignedWord = 0
+    while trial < AFFINE_INDEX_TRIALS {
+        let const_five = package_affine_literal(rows, symbols, 5)
+        let seven = package_affine_literal(rows, symbols, 7)
+        let term = package_affine_product(rows, symbols, 1, seven)
+        // The sole nonzero cells (0, 5) and (2, 7) yield the same fingerprint.
+        if const_five == 0 or term == 0 or const_five == term
+            or linear_row_fingerprint(&rows, const_five, symbols) != linear_row_fingerprint(&rows, term, symbols) {
+            return false
+        }
+        // Exercise lookups below the indexed width before returning to it.
+        let width = trial modulo 3
+        let narrow = package_affine_literal(rows, width, trial)
+        let widened = package_affine_literal(rows, symbols, trial)
+        let repeat = package_affine_literal(rows, symbols, 5)
+        let base = 5 * trial
+        seen[base] = const_five
+        seen[base + 1] = term
+        seen[base + 2] = narrow
+        seen[base + 3] = widened
+        seen[base + 4] = repeat
+        if narrow == 0 or widened == 0 or repeat != const_five { return false }
+        // Reuse these row numbers with different coefficients on the next trial.
+        rows[PACKAGE_AFFINE_COUNT] = seed
+        trial = trial + 1
+    }
+    true
+}
+
+function main() -> UInt8 effects { host_io } {
+    let mutable dense = match workspace_words(PACKAGE_AFFINE_COUNT + 1) {
+        Success(values) => values, Error(_) => { return 1 },
+    }
+    defer release_storage(dense)
+    let mutable indexed = match workspace_words(PACKAGE_AFFINE_INDEX_WORDS) {
+        Success(values) => values, Error(_) => { return 1 },
+    }
+    defer release_storage(indexed)
+    let mutable reference: [UnsignedWord; AFFINE_INDEX_RESULTS] = [0; AFFINE_INDEX_RESULTS]
+    let mutable observed: [UnsignedWord; AFFINE_INDEX_RESULTS] = [0; AFFINE_INDEX_RESULTS]
+    if affine_index_probe(&mutable dense, &mutable reference) == false
+        or affine_index_probe(&mutable indexed, &mutable observed) == false { return 2 }
+    let mutable at: UnsignedWord = 0
+    while at < observed.len {
+        if observed[at] != reference[at] { return 3 }
+        at = at + 1
+    }
+    0
+}

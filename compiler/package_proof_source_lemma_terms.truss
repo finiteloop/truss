@@ -36,7 +36,7 @@ function scoped_lemma_row(id: UnsignedWord) -> UnsignedWord { 4 * id - 3 }
 function scoped_lemma_get(nodes: &Slice<UnsignedWord>, id: UnsignedWord) -> ScopedLemmaNode
     effects { read(nodes) } {
     if id == 0 or id > nodes[0] { return ScopedLemmaNode { kind: 0, a: 0, b: 0, c: 0 } }
-    let row = scoped_lemma_row(id)
+    let row = 4 * id - 3
     ScopedLemmaNode { kind: nodes[row], a: nodes[row + 1], b: nodes[row + 2], c: nodes[row + 3] }
 }
 

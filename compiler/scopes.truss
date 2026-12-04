@@ -8,6 +8,7 @@
 
 const SCOPE_CONTRACT_ENUM: UnsignedWord = 1
 const SCOPE_PRIVATE_LAYOUT: UnsignedWord = 3
+const SCOPE_FILE_WORDS: UnsignedWord = 2
 const SCOPE_BINDING_WORDS: UnsignedWord = 21
 const SCOPE_CHECK_DEFINITION: UnsignedWord = 14
 const SCOPE_DEFINITION_ID: UnsignedWord = 10
@@ -21,11 +22,17 @@ const SCOPE_UNBOUND_INTERFACE: UnsignedWord = 18446744073709551615
 const CALLER_STUB_ALL: UnsignedWord = 1
 const CALLER_STUB_SELECTED: UnsignedWord = 2
 
+function scope_file_row(state: &Slice<UnsignedWord>, file: UnsignedWord) -> UnsignedWord
+    effects { read(state) }
+{
+    state[PARSER_FILE_OFFSET] + SCOPE_FILE_WORDS * file
+}
+
 function scope_file(state: &Slice<UnsignedWord>, file: UnsignedWord) -> UnsignedWord
     effects { read(state) }
 {
     if state[SCOPE_FILE_COUNT] == 0 { return 0 }
-    state[state[PARSER_FILE_OFFSET] + file]
+    state[scope_file_row(state, file)]
 }
 
 function scope_binding_row(state: &Slice<UnsignedWord>, binding: UnsignedWord) -> UnsignedWord effects { read(state) } {
@@ -148,19 +155,24 @@ function load_compile_metadata(
         and (stubs > metadata.len or bindings != metadata.len - stubs) { return false }
     let mutable file: UnsignedWord = 0
     while file < files {
-        state[state[PARSER_FILE_OFFSET] + file] = metadata[3 + file]
+        state[scope_file_row(&state, file)] = metadata[3 + file]
         file = file + 1
     }
     if files > 0 {
-        file = 1
+        file = 0
         let mutable at: UnsignedWord = 0
         while at + 1 < count {
             let kind = raw_token_kind(tokens, count, at)
             if kind == 0 { return false }
-            if kind == FILE_FENCE { file = file + 1 }
+            if kind == FILE_FENCE {
+                if file + 1 == files { return false }
+                state[scope_file_row(&state, file) + 1] = at
+                file = file + 1
+            };
             at = at + 1
         }
-        if file != files { return false }
+        if file + 1 != files { return false }
+        state[scope_file_row(&state, file) + 1] = count - 1
     }
     let mutable binding: UnsignedWord = 0
     while binding < bindings {
@@ -206,10 +218,10 @@ function load_compile_metadata(
     true
 }
 
-function skip_source_file(tokens: &Slice<UnsignedWord>, state: &mutable Slice<UnsignedWord>) -> ()
-    effects { read(tokens), read(state), write(state) }
+function skip_source_file(state: &mutable Slice<UnsignedWord>, file: UnsignedWord) -> ()
+    effects { read(state), write(state) }
 {
-    while current_token(tokens, &state) != 0 { state[0] = state[0] + 1 }
+    state[0] = state[scope_file_row(&state, file) + 1]
 }
 
 function scope_binding_name(
@@ -339,16 +351,33 @@ function collect_contract_companions(
     owner: UnsignedWord,
 ) -> Bool effects { read(input), read(tokens), read(state), write(state) } {
     state[0] = 0
+    let files = state[SCOPE_FILE_COUNT]
+    if files == 0 { return collect_companion_span(input, tokens, state, state[1] - 1) }
     let mutable file: UnsignedWord = 0
-    while raw_token_kind(tokens, state[1], state[0]) != 0 {
+    let mutable first: UnsignedWord = 0
+    while file < files {
+        let row = scope_file_row(&state, file)
+        let fence = state[row + 1]
+        if state[row] == owner {
+            state[0] = first
+            if collect_companion_span(input, tokens, state, fence) == false { return false }
+        };
+        first = fence + 1
+        file = file + 1
+    }
+    state[0] = state[1] - 1
+    true
+}
+
+function collect_companion_span(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &mutable Slice<UnsignedWord>,
+    end: UnsignedWord,
+) -> Bool effects { read(input), read(tokens), read(state), write(state) } {
+    while state[0] < end {
         let at = state[0]
         let kind = raw_token_kind(tokens, state[1], at)
-        if kind == FILE_FENCE {
-            state[0] = at + 1
-            file = file + 1
-        } else if scope_file(&state, file) != owner {
-            skip_source_file(tokens, state)
-        } else if token_is(input, tokens, at, &"const") {
+        if kind == 0 { return true }
+        if token_is(input, tokens, at, &"const") {
             if collect_constant(input, tokens, state) == false { return false }
         } else if token_is(input, tokens, at, &"record") or token_is(input, tokens, at, &"enum") {
             let tagged = token_is(input, tokens, at, &"enum")

@@ -26,6 +26,9 @@ function scoped_lemma_assume(nodes: &Slice<UnsignedWord>, scope: &mutable Slice<
 
 function scoped_lemma_alias_entries(nodes: &mutable Slice<UnsignedWord>, facts: &Slice<UnsignedWord>, formula: UnsignedWord)
     -> UnsignedWord effects { read(nodes), write(nodes), read(facts) } {
+    if facts.len == 0 or formula == 0 { return formula }
+    let view = nodes[SCOPED_WORD_STORE_VIEW]
+    let stored_point = if view == 0 { 0 } else { scoped_lemma_get(&nodes, view).b }
     let mutable result = formula
     let mutable index = facts.len
     while index > 0 and result != 0 {
@@ -34,9 +37,8 @@ function scoped_lemma_alias_entries(nodes: &mutable Slice<UnsignedWord>, facts: 
         if fact.kind == 30 {
             let left = scoped_lemma_get(&nodes, fact.a)
             let right = scoped_lemma_get(&nodes, fact.b)
-            let stored = scoped_lemma_get(&nodes, nodes[SCOPED_WORD_STORE_VIEW])
-            let arbitrary = if left.kind == SCOPED_LEMMA_ARBITRARY and (scoped_lemma_entry_word(&nodes, &right) or stored.b == fact.b) { fact.a }
-                else if right.kind == SCOPED_LEMMA_ARBITRARY and (scoped_lemma_entry_word(&nodes, &left) or stored.b == fact.a) { fact.b } else { 0 }
+            let arbitrary = if left.kind == SCOPED_LEMMA_ARBITRARY and (scoped_lemma_entry_word(&nodes, &right) or stored_point == fact.b) { fact.a }
+                else if right.kind == SCOPED_LEMMA_ARBITRARY and (scoped_lemma_entry_word(&nodes, &left) or stored_point == fact.a) { fact.b } else { 0 }
             if arbitrary != 0 {
                 let variable = scoped_lemma_get(&nodes, arbitrary)
                 let replacement = if arbitrary == fact.a { fact.b } else { fact.a }
@@ -144,13 +146,45 @@ function scoped_lemma_entry_word(nodes: &Slice<UnsignedWord>, node: &ScopedLemma
         and scoped_lemma_get(nodes, node.a).kind == SCOPED_LEMMA_VIEW
 }
 
+function scoped_lemma_prepare_rewrites(nodes: &mutable Slice<UnsignedWord>, facts: &Slice<UnsignedWord>)
+    -> Bool effects { read(nodes), write(nodes), read(facts) } {
+    if nodes.len < SCOPED_LEMMA_SCOPE or facts.len > SCOPED_LEMMA_FACTS - 2 { return false }
+    let view = nodes[SCOPED_WORD_STORE_VIEW]
+    let mutating = nodes[SCOPED_LEMMA_REWRITE_CACHE] != facts.len or nodes[SCOPED_LEMMA_REWRITE_CACHE + 1] != view
+    if mutating == false {
+        let mutable matched: UnsignedWord = 0
+        while matched < facts.len and nodes[SCOPED_LEMMA_REWRITE_FACTS + matched] == facts[matched] {
+            matched = matched + 1
+        }
+        if matched == facts.len { return true }
+    };
+    // Paths can replace a premise without changing the scope's length.
+    // Compare its complete ordered contents and the current write overlay.
+    nodes[SCOPED_LEMMA_REWRITE_CACHE] = facts.len
+    nodes[SCOPED_LEMMA_REWRITE_CACHE + 1] = view
+    let mutable index: UnsignedWord = 0
+    while index < facts.len {
+        nodes[SCOPED_LEMMA_REWRITE_FACTS + index] = facts[index]
+        nodes[SCOPED_LEMMA_REWRITE_RESULTS + index] = 0
+        index = index + 1
+    }
+    true
+}
+
 function scoped_lemma_known(nodes: &mutable Slice<UnsignedWord>, facts: &Slice<UnsignedWord>, wanted: UnsignedWord)
     -> Bool effects { read(nodes), write(nodes), read(facts) } {
     if wanted == 0 { return false }
     let goal = scoped_lemma_get(&nodes, wanted)
+    let cached = scoped_lemma_prepare_rewrites(nodes, facts)
     let mutable i: UnsignedWord = 0
     while i < facts.len {
-        if scoped_lemma_rewrite(nodes, facts, facts[i]) == wanted { return true }
+        let slot = SCOPED_LEMMA_REWRITE_RESULTS + i
+        let mutable normalized = if cached { nodes[slot] } else { 0 }
+        if normalized == 0 {
+            normalized = scoped_lemma_rewrite(nodes, facts, facts[i])
+            if cached { nodes[slot] = normalized };
+        };
+        if normalized == wanted { return true }
         if goal.kind == 32 {
             let fact = scoped_lemma_get(&nodes, facts[i])
             if fact.kind == 30 {
@@ -228,7 +262,10 @@ function scoped_lemma_in_interval(nodes: &mutable Slice<UnsignedWord>, scope: &m
 
 const SCOPED_RUNTIME_VIEW_PROFILE: UnsignedWord = SCOPED_WORD_STORE_END
 const SCOPED_LEMMA_INDEX: UnsignedWord = SCOPED_RUNTIME_VIEW_PROFILE + 1
-const SCOPED_LEMMA_SCOPE: UnsignedWord = SCOPED_LEMMA_INDEX + SCOPED_LEMMA_INDEX_SLOTS
+const SCOPED_LEMMA_REWRITE_CACHE: UnsignedWord = SCOPED_LEMMA_INDEX + SCOPED_LEMMA_INDEX_SLOTS
+const SCOPED_LEMMA_REWRITE_FACTS: UnsignedWord = SCOPED_LEMMA_REWRITE_CACHE + 2
+const SCOPED_LEMMA_REWRITE_RESULTS: UnsignedWord = SCOPED_LEMMA_REWRITE_FACTS + SCOPED_LEMMA_FACTS - 2
+const SCOPED_LEMMA_SCOPE: UnsignedWord = SCOPED_LEMMA_REWRITE_RESULTS + SCOPED_LEMMA_FACTS - 2
 const SCOPED_LEMMA_ROWS: UnsignedWord = SCOPED_LEMMA_SCOPE + SCOPED_LEMMA_FACTS
 const SCOPED_LEMMA_ROOTS: UnsignedWord = SCOPED_LEMMA_ROWS + PACKAGE_AFFINE_COUNT + 1
 const SCOPED_LEMMA_WORK: UnsignedWord = SCOPED_LEMMA_ROOTS + PACKAGE_AFFINE_ROOT_WORDS

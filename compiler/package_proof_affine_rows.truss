@@ -11,19 +11,43 @@ const PACKAGE_AFFINE_LEAF_HEADER: UnsignedWord = 35
 const PACKAGE_AFFINE_LEAF_ROW_HEADER: UnsignedWord = 17
 const PACKAGE_AFFINE_LEAF_TERM_BYTES: UnsignedWord = 17
 
+const PACKAGE_AFFINE_INDEX_SLOTS: UnsignedWord = 1024
+const PACKAGE_AFFINE_INDEX_WIDTH: UnsignedWord = PACKAGE_AFFINE_COUNT + 1
+const PACKAGE_AFFINE_INDEX_COUNT: UnsignedWord = PACKAGE_AFFINE_INDEX_WIDTH + 1
+const PACKAGE_AFFINE_INDEX_HEADS: UnsignedWord = PACKAGE_AFFINE_INDEX_COUNT + 1
+const PACKAGE_AFFINE_INDEX_LINKS: UnsignedWord = PACKAGE_AFFINE_INDEX_HEADS + PACKAGE_AFFINE_INDEX_SLOTS
+const PACKAGE_AFFINE_INDEX_BUCKETS: UnsignedWord = PACKAGE_AFFINE_INDEX_LINKS + PACKAGE_AFFINE_ROWS
+const PACKAGE_AFFINE_INDEX_WORDS: UnsignedWord = PACKAGE_AFFINE_INDEX_BUCKETS + PACKAGE_AFFINE_ROWS
+
 function package_affine_new_row(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
     left: UnsignedWord, right: UnsignedWord, subtract: Bool, shift: ProofInteger, normalize: Bool)
     -> UnsignedWord effects { read(rows), write(rows) } {
     let next = rows[PACKAGE_AFFINE_COUNT]
     if next >= PACKAGE_AFFINE_ROWS or left >= next or right >= next or shift.valid == false { return 0 }
-    let mutable column: UnsignedWord = 0
-    while column <= symbols {
-        let a = linear_coefficient(&rows, left, column)
-        let b = linear_coefficient(&rows, right, column)
-        let joined = if subtract { proof_integer_subtract(a, b) } else { proof_integer_add(a, b) }
-        let value = if column == 0 { proof_integer_add(joined, shift) } else { joined }
-        if linear_set_coefficient(rows, next, column, value) == false { return 0 }
-        column = column + 1
+    let destination = next * LINEAR_ROW_WORDS
+    let left_base = left * LINEAR_ROW_WORDS
+    let right_base = right * LINEAR_ROW_WORDS
+    let end = 2 * (symbols + 1)
+    let mutable at: UnsignedWord = 0
+    while at < end {
+        let low = rows[left_base + at]
+        let high = rows[left_base + at + 1]
+        let right_low = rows[right_base + at]
+        let right_high = rows[right_base + at + 1]
+        if right_low == 0 and right_high == 0 and (at != 0 or shift.low == 0 and shift.high == 0) {
+            rows[destination + at] = low
+            rows[destination + at + 1] = high
+        } else {
+            let a = ProofInteger { low: low, high: high, valid: true }
+            let b = ProofInteger { low: right_low, high: right_high, valid: true }
+            let joined = if subtract { proof_integer_subtract(a, b) } else if low == 0 and high == 0 { b }
+                else { proof_integer_add(a, b) }
+            let value = if at == 0 { proof_integer_add(joined, shift) } else { joined }
+            if value.valid == false { return 0 }
+            rows[destination + at] = value.low
+            rows[destination + at + 1] = value.high
+        };
+        at = at + 2
     }
     if normalize and linear_normalize(rows, next, symbols) == false { return 0 }
     package_affine_intern_row(rows, symbols, next)
@@ -31,6 +55,12 @@ function package_affine_new_row(rows: &mutable Slice<UnsignedWord>, symbols: Uns
 
 function package_affine_intern_row(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
     next: UnsignedWord) -> UnsignedWord effects { read(rows), write(rows) } {
+    if rows.len == PACKAGE_AFFINE_INDEX_WORDS {
+        package_affine_index_rewind(rows, next)
+        if symbols == rows[PACKAGE_AFFINE_INDEX_WIDTH] {
+            return package_affine_index_intern(rows, symbols, next)
+        }
+    };
     let mutable seen: UnsignedWord = 1
     while seen < next {
         if linear_same_row(&rows, seen, next, symbols) { return seen }
@@ -38,6 +68,57 @@ function package_affine_intern_row(rows: &mutable Slice<UnsignedWord>, symbols: 
     }
     rows[PACKAGE_AFFINE_COUNT] = next + 1
     next
+}
+
+// Completed rows in the package-plan arena stay immutable until their IDs
+// are reused. Restore each bucket's previous head before indexing that ID.
+function package_affine_index_rewind(rows: &mutable Slice<UnsignedWord>, next: UnsignedWord)
+    -> () effects { read(rows), write(rows) } {
+    let mutable indexed = rows[PACKAGE_AFFINE_INDEX_COUNT]
+    while indexed > next {
+        indexed = indexed - 1
+        let bucket = rows[PACKAGE_AFFINE_INDEX_BUCKETS + indexed]
+        rows[bucket] = rows[PACKAGE_AFFINE_INDEX_LINKS + indexed]
+    }
+    rows[PACKAGE_AFFINE_INDEX_COUNT] = indexed
+}
+
+function package_affine_index_bucket(rows: &Slice<UnsignedWord>, index: UnsignedWord, symbols: UnsignedWord)
+    -> UnsignedWord effects { read(rows) } {
+    let key = linear_row_fingerprint(rows, index, symbols)
+    PACKAGE_AFFINE_INDEX_HEADS + bitwise_and(bitwise_xor(key, shift_right(key, 32)), PACKAGE_AFFINE_INDEX_SLOTS - 1)
+}
+
+function package_affine_index_insert(rows: &mutable Slice<UnsignedWord>, index: UnsignedWord, bucket: UnsignedWord)
+    -> () effects { read(rows), write(rows) } {
+    rows[PACKAGE_AFFINE_INDEX_LINKS + index] = rows[bucket]
+    rows[PACKAGE_AFFINE_INDEX_BUCKETS + index] = bucket
+    rows[bucket] = index
+    rows[PACKAGE_AFFINE_INDEX_COUNT] = index + 1
+}
+
+function package_affine_index_intern(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord, next: UnsignedWord)
+    -> UnsignedWord effects { read(rows), write(rows) } {
+    // Index seed rows and rows installed while comparing a different width.
+    let mutable index = rows[PACKAGE_AFFINE_INDEX_COUNT]
+    while index < next {
+        let bucket = package_affine_index_bucket(&rows, index, symbols)
+        package_affine_index_insert(rows, index, bucket)
+        index = index + 1
+    }
+    let bucket = package_affine_index_bucket(&rows, next, symbols)
+    let mutable prior = rows[bucket]
+    let mutable first = next
+    while prior != 0 {
+        // Bucket links descend in row order. Retain the lowest exact match.
+        if linear_same_row(&rows, prior, next, symbols) { first = prior };
+        prior = rows[PACKAGE_AFFINE_INDEX_LINKS + prior]
+    }
+    if first == next {
+        package_affine_index_insert(rows, next, bucket)
+        rows[PACKAGE_AFFINE_COUNT] = next + 1
+    };
+    first
 }
 
 function package_affine_product(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
@@ -64,6 +145,10 @@ function package_affine_literal(rows: &mutable Slice<UnsignedWord>, symbols: Uns
 
 function package_affine_initial_rows(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord)
     -> Bool effects { read(rows), write(rows) } {
+    if rows.len == PACKAGE_AFFINE_INDEX_WORDS {
+        rows[PACKAGE_AFFINE_INDEX_WIDTH] = symbols
+        rows[PACKAGE_AFFINE_INDEX_COUNT] = 1
+    };
     rows[PACKAGE_AFFINE_COUNT] = symbols + 1
     let mutable symbol: UnsignedWord = 1
     while symbol <= symbols {
@@ -78,14 +163,23 @@ function package_affine_covers_fact(rows: &Slice<UnsignedWord>, symbols: Unsigne
     premise: UnsignedWord, wanted: UnsignedWord) -> Bool effects { read(rows) } {
     if wanted == 0 or premise == 0 { return false }
     if premise == wanted { return true }
-    if package_affine_coefficients_match(rows, premise, wanted, symbols) == false { return false }
-    let lower = linear_coefficient(rows, premise, 0)
-    let higher = linear_coefficient(rows, wanted, 0)
-    if lower.valid == false or higher.valid == false { return false }
-    let lower_negative = proof_integer_negative(lower)
-    let higher_negative = proof_integer_negative(higher)
-    if lower_negative != higher_negative { return lower_negative }
-    lower.high < higher.high or lower.high == higher.high and lower.low <= higher.low
+    package_affine_covers_row(rows, premise, rows, wanted, symbols)
+}
+
+function package_affine_covers_row(rows: &Slice<UnsignedWord>, premise: UnsignedWord,
+    goals: &Slice<UnsignedWord>, wanted: UnsignedWord, symbols: UnsignedWord) -> Bool effects { read(rows), read(goals) } {
+    let first = premise * LINEAR_ROW_WORDS
+    let last = wanted * LINEAR_ROW_WORDS
+    let lower = bitwise_xor(rows[first + 1], PROOF_SIGN_BIT)
+    let upper = bitwise_xor(goals[last + 1], PROOF_SIGN_BIT)
+    if lower > upper or lower == upper and rows[first] > goals[last] { return false }
+    let end = 2 * (symbols + 1)
+    let mutable cell: UnsignedWord = 2
+    while cell < end {
+        if rows[first + cell] != goals[last + cell] or rows[first + cell + 1] != goals[last + cell + 1] { return false }
+        cell = cell + 2
+    }
+    true
 }
 
 const PACKAGE_AFFINE_DIFFERENCE_ENDPOINTS: UnsignedWord = LINEAR_SYMBOLS + 1
@@ -95,19 +189,19 @@ record PackageAffineDifference { valid: Bool, positive: UnsignedWord, negative: 
 function package_affine_difference(rows: &Slice<UnsignedWord>, symbols: UnsignedWord, row: UnsignedWord)
     -> PackageAffineDifference effects { read(rows) } {
     let invalid = PackageAffineDifference { valid: false, positive: 0, negative: 0 }
-    let one = proof_integer(1)
-    let minus_one = proof_integer_negate(one)
     let mutable positive: UnsignedWord = 0
     let mutable negative: UnsignedWord = 0
+    let mutable at = row * LINEAR_ROW_WORDS + 2
     let mutable symbol: UnsignedWord = 1
     while symbol <= symbols {
-        let coefficient = linear_coefficient(rows, row, symbol)
-        if coefficient.valid == false { return invalid }
-        if proof_integer_zero(coefficient) == false {
-            if positive == 0 and proof_integer_order(coefficient, one) == 0 { positive = symbol }
-            else if negative == 0 and proof_integer_order(coefficient, minus_one) == 0 { negative = symbol }
+        let low = rows[at]
+        let high = rows[at + 1]
+        if low != 0 or high != 0 {
+            if positive == 0 and low == 1 and high == 0 { positive = symbol }
+            else if negative == 0 and low == PROOF_WORD_MAX and high == PROOF_WORD_MAX { negative = symbol }
             else { return invalid }
         };
+        at = at + 2
         symbol = symbol + 1
     }
     PackageAffineDifference { valid: positive != 0 or negative != 0, positive: positive, negative: negative }
@@ -176,12 +270,26 @@ function package_affine_covers_goal(rows: &Slice<UnsignedWord>, symbols: Unsigne
     let mutable pair: [UnsignedWord; PACKAGE_AFFINE_PAIR_WORDS] = [0; PACKAGE_AFFINE_PAIR_WORDS]
     linear_copy_row(&mutable pair, 1, rows, goal, symbols)
     if linear_normalize(&mutable pair, 1, symbols) == false { return false }
+    let mutable pivot: UnsignedWord = 1
+    while pivot <= symbols and proof_integer_zero(linear_coefficient(&pair, 1, pivot)) { pivot = pivot + 1 }
+    if pivot > symbols { return false }
+    let target = linear_coefficient(&pair, 1, pivot)
+    let negative = proof_integer_negative(target)
     let mutable index: UnsignedWord = 0
     while index < premises.len {
         let premise = premises[index]
-        if package_affine_covers_fact(rows, symbols, premise, goal) { return true }
-        linear_copy_row(&mutable pair, 2, rows, premise, symbols)
-        if linear_normalize(&mutable pair, 2, symbols) and package_affine_covers_fact(&pair, symbols, 2, 1) { return true }
+        let coefficient = linear_coefficient(rows, premise, pivot)
+        // Normalization leaves nonzero variable coefficients with their sign.
+        if proof_integer_zero(coefficient) == false and proof_integer_negative(coefficient) == negative {
+            if package_affine_covers_fact(rows, symbols, premise, goal) { return true }
+            if coefficient.low == 1 and coefficient.high == 0
+                or coefficient.low == PROOF_WORD_MAX and coefficient.high == PROOF_WORD_MAX {
+                if package_affine_covers_row(rows, premise, &pair, 1, symbols) { return true }
+            } else {
+                linear_copy_row(&mutable pair, 2, rows, premise, symbols)
+                if linear_normalize(&mutable pair, 2, symbols) and package_affine_covers_fact(&pair, symbols, 2, 1) { return true }
+            };
+        };
         index = index + 1
     }
     package_affine_covers_difference_chain(rows, &pair, symbols, premises, 1)

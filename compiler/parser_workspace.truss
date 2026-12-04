@@ -8,6 +8,7 @@ const PARSER_FUNCTION_BASE: UnsignedWord = 159
 const FUNCTION_ROW_WORDS: UnsignedWord = 33
 const FUNCTION_BORROW_PARAMETER: UnsignedWord = 32
 const PARSER_PLAN_WORDS: UnsignedWord = 13
+const PARSER_LINKED_HINT_LIMIT: UnsignedWord = 131072
 const LAYOUT_HEADER_WORDS: UnsignedWord = 32
 const LAYOUT_ROW_WORDS: UnsignedWord = 27
 const LAYOUT_ID: UnsignedWord = 28
@@ -53,6 +54,33 @@ function parser_initial_plan(
     if plan[2] <= WORKSPACE_MAX_WORDS / 64 { plan[9] = 64 * plan[2] }
 }
 
+function parser_hint_linked_plan(count: UnsignedWord, bindings: UnsignedWord, plan: &mutable Slice<UnsignedWord>)
+    -> Bool effects { read(plan), write(plan) } {
+    if bindings == 0 or count < 4096 { return false }
+    // Proof nodes can grow with source size even when few functions use them.
+    plan[7] = if count < PARSER_LINKED_HINT_LIMIT { count } else { PARSER_LINKED_HINT_LIMIT }
+    if bindings >= 32 {
+        // A release can be elaborated in several binding contexts. Size the
+        // concrete declarations and their workspaces for that expansion.
+        let expanded: [UnsignedWord; 7] = [0, 2, 3, 6, 8, 9, 10]
+        let mutable at: UnsignedWord = 0
+        while at < expanded.len {
+            let field = expanded[at]
+            if plan[field] <= PARSER_LINKED_HINT_LIMIT / 4 { plan[field] = 4 * plan[field] };
+            at = at + 1
+        }
+    };
+    true
+}
+
+function parser_reserve_workspace(plan: &Slice<UnsignedWord>, files: UnsignedWord, bindings: UnsignedWord)
+    -> Result<Storage<UnsignedWord>, AllocationError> effects { host_io, read(plan) } {
+    let mutable header: [UnsignedWord; PARSER_FUNCTION_BASE] = [0; PARSER_FUNCTION_BASE]
+    let size = parser_layout_workspace(plan, files, bindings, &mutable header)
+    if size == 0 { return Error(AllocationError.SizeOverflow) }
+    workspace_words(size)
+}
+
 // Return a checked total and initialize all slab offsets in an available
 // header. Multiplication is checked before any offset can be formed.
 function parser_layout_workspace(
@@ -75,8 +103,8 @@ function parser_layout_workspace(
     if plan[3] > (WORKSPACE_MAX_WORDS - end) / 7 { return 0 }
     end = end + plan[3] * 7
     state[PARSER_FILE_OFFSET] = end
-    if files > (WORKSPACE_MAX_WORDS - end) / 1 { return 0 }
-    end = end + files * 1
+    if files > (WORKSPACE_MAX_WORDS - end) / SCOPE_FILE_WORDS { return 0 }
+    end = end + files * SCOPE_FILE_WORDS
     state[PARSER_BINDING_OFFSET] = end
     if bindings > (WORKSPACE_MAX_WORDS - end) / SCOPE_BINDING_WORDS { return 0 }
     end = end + bindings * SCOPE_BINDING_WORDS

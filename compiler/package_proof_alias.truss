@@ -177,7 +177,7 @@ function package_proof_alias_body(state: &Slice<UnsignedWord>, words: &Slice<Uns
 
 function package_proof_alias_equivalent(state: &Slice<UnsignedWord>, words: &Slice<UnsignedWord>,
     heads: &Slice<UnsignedWord>, next: &Slice<UnsignedWord>, first: UnsignedWord, second: UnsignedWord)
-    -> Bool effects { read(state), read(words), read(heads), read(next) } {
+    -> Bool effects { host_io, read(state), read(words), read(heads), read(next) } {
     let left = scope_binding_row(state, first)
     let right = scope_binding_row(state, second)
     // Both contexts re-elaborate the exact contract and implementation.
@@ -188,9 +188,15 @@ function package_proof_alias_equivalent(state: &Slice<UnsignedWord>, words: &Sli
         if state[left + part] == 0 or state[left + part] != state[right + part] { return false }
         part = part + 1
     }
+    let checked_definition = state[left + SCOPE_CHECK_DEFINITION]
+    let contextual = state[PARSER_HAS_COMPUTED_MODEL] != 0 or state[PARSER_PROOF_BLOCK_HISTORIES] != 0
+    // Deterministic-byte declarations retain complete bodies even without
+    // caller stubs. Computed and history proofs can depend on the context
+    // that requested a definition, so keep reconstructing those aliases.
     if state[PARSER_CALLER_ONLY] != 0
         or state[left + SCOPE_STUB_PROVIDER] != 0 or state[right + SCOPE_STUB_PROVIDER] != 0
-        or state[left + SCOPE_CHECK_DEFINITION] != 0 or state[right + SCOPE_CHECK_DEFINITION] != 0
+        or checked_definition != state[right + SCOPE_CHECK_DEFINITION]
+        or checked_definition != 0 and contextual
         or state[left + SCOPE_PUBLISHED_INTERFACE] != state[right + SCOPE_PUBLISHED_INTERFACE] { return false }
     let functions = state[PARSER_FUNCTION_COUNT]
     let scopes = PackageProofAliasScopes { first: scope_provider(first), second: scope_provider(second) }
@@ -204,6 +210,12 @@ function package_proof_alias_equivalent(state: &Slice<UnsignedWord>, words: &Sli
         if id >= functions or peer >= functions
             or package_proof_alias_signature(state, id, peer, &scopes) == false
             or package_proof_alias_body(state, words, id, peer, &scopes) == false { return false }
+        // A retained definition still gets its own deterministic-byte check.
+        if checked_definition != 0 {
+            let marked = state[proof_function_row(state, id) + PROOF_DETERMINISTIC_BYTES]
+            let peer_marked = state[proof_function_row(state, peer) + PROOF_DETERMINISTIC_BYTES]
+            if marked != peer_marked or proof_check_deterministic_byte_operation(words, state, peer) == false { return false }
+        };
         current = next[id]
         other = next[peer]
     }

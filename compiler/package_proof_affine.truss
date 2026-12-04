@@ -120,7 +120,7 @@ function package_affine_word_call_plan(plan: &Slice<UnsignedWord>, end: Unsigned
 function package_affine_attempt(state: &Slice<UnsignedWord>, plan: &Slice<UnsignedWord>,
     machine: &PackageAffinePlan, id: UnsignedWord, leaves: &mutable Slice<UInt8>, roots: &mutable Slice<UnsignedWord>)
     -> Bool effects { host_io, read(state), read(plan), read(machine), read(leaves), write(leaves), read(roots), write(roots) } {
-    let mutable rows = match workspace_words(PACKAGE_AFFINE_COUNT + 1) {
+    let mutable rows = match workspace_words(PACKAGE_AFFINE_INDEX_WORDS) {
         Success(values) => values, Error(_) => { return false },
     }
     defer release_storage(rows)

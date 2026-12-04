@@ -9,12 +9,13 @@ record PackageAffineDivision {
 
 function package_affine_coefficients_match(rows: &Slice<UnsignedWord>, a: UnsignedWord, b: UnsignedWord,
     symbols: UnsignedWord) -> Bool effects { read(rows) } {
-    let mutable column: UnsignedWord = 1
-    while column <= symbols {
-        let left = linear_coefficient(rows, a, column)
-        let right = linear_coefficient(rows, b, column)
-        if left.low != right.low or left.high != right.high { return false }
-        column = column + 1
+    let mutable left = a * LINEAR_ROW_WORDS + 2
+    let mutable right = b * LINEAR_ROW_WORDS + 2
+    let end = left + 2 * symbols
+    while left < end {
+        if rows[left] != rows[right] or rows[left + 1] != rows[right + 1] { return false }
+        left = left + 2
+        right = right + 2
     }
     true
 }

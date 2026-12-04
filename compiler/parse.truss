@@ -235,7 +235,7 @@ function collect_signatures(
             state[0] = state[0] + 1
             file = file + 1
         } else if scope_file(&state, file) != 0 {
-            skip_source_file(tokens, state)
+            skip_source_file(state, file)
         } else if token_is(input, tokens, state[0], &"const") {
             let named = find_constant(input, tokens, &state, state[0] + 1)
             if named == 0 { return false }
@@ -1562,17 +1562,28 @@ function compile_package_selected(
 ) -> UnsignedWord effects { host_io, read(input), write(input), read(tokens), read(words), write(words), read(metadata),
     read(selection), read(portable_identities), read(hints), write(hints) } {
     if metadata.len < 3 { return 0 }
+    let mutable initial: [UnsignedWord; PARSER_PLAN_WORDS] = [0; PARSER_PLAN_WORDS]
+    parser_initial_plan(&input, tokens, metadata[0], &mutable initial)
     let mutable plan: [UnsignedWord; PARSER_PLAN_WORDS] = [0; PARSER_PLAN_WORDS]
-    parser_initial_plan(&input, tokens, metadata[0], &mutable plan)
+    proof_copy_flow(&mutable plan, &initial)
+    let mutable hinted = parser_hint_linked_plan(metadata[0], metadata[2], &mutable plan)
     let unbound = if proof_mode == COMPILE_PROOF_PACKAGE {
         package_unbound_interface_capacity(&input, tokens, metadata)
     } else { 0 }
     let scopes = metadata[2] + unbound
-    let mutable header: [UnsignedWord; PARSER_FUNCTION_BASE] = [0; PARSER_FUNCTION_BASE]
     while true {
-        let size = parser_layout_workspace(&plan, metadata[1], scopes, &mutable header)
-        if size == 0 { save_compile_error(tokens, metadata[0], words, 41, 0, 0); return 0 }
-        let mutable state = match workspace_words(size) {
+        let workspace: Result<Storage<UnsignedWord>, AllocationError> =
+        match parser_reserve_workspace(&plan, metadata[1], scopes) {
+            Success(region) => Success(region),
+            Error(error) => {
+                if hinted {
+                    proof_copy_flow(&mutable plan, &initial)
+                    hinted = false
+                    parser_reserve_workspace(&plan, metadata[1], scopes)
+                } else { Error(error) }
+            },
+        }
+        let mutable state = match workspace {
             Success(region) => region,
             Error(_) => { save_compile_error(tokens, metadata[0], words, 41, 0, 0); return 0 },
         }
@@ -2149,24 +2160,7 @@ function skip_braced(tokens: &Slice<UnsignedWord>, state: &mutable Slice<Unsigne
 function collect_layouts(
     input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, state: &mutable Slice<UnsignedWord>
 ) -> Bool effects { read(input), read(tokens), read(state), write(state) } {
-    let mutable file: UnsignedWord = 0
-    while raw_token_kind(tokens, state[1], state[0]) != 0 {
-        let tagged = token_is(input, tokens, state[0], &"enum")
-        if raw_token_kind(tokens, state[1], state[0]) == FILE_FENCE {
-            state[0] = state[0] + 1
-            file = file + 1
-        } else if scope_file(&state, file) != 0 {
-            skip_source_file(tokens, state)
-        } else if token_is(input, tokens, state[0], &"const") {
-            if collect_constant(input, tokens, state) == false { return false }
-        } else if tagged or token_is(input, tokens, state[0], &"record") {
-            if collect_layout_declaration(input, tokens, state, tagged) == false { return false }
-        } else if current_token(tokens, &state) == '{' {
-            if skip_braced(tokens, state) == false { return false }
-        } else {
-            state[0] = state[0] + 1
-        };
-    }
+    if collect_contract_companions(input, tokens, state, 0) == false { return false }
     let mutable binding: UnsignedWord = 1
     while binding <= state[SCOPE_BINDING_COUNT] {
         let row = scope_binding_row(&state, binding)
