@@ -19,7 +19,6 @@ pub(super) const RUN: &[u32] = &[
     0x3500_0a69, // cbnz w9, failed
     0xf140_407f, // cmp x3, #65536
     0x5400_0a28, // b.hi failed
-
     0xd120_83ff, // sub sp, sp, #2080
     0x9100_83ec, // add x12, sp, #32
     0xf900_0180, // str x0, [x12]
@@ -43,7 +42,6 @@ pub(super) const RUN: &[u32] = &[
     0x54ff_fea3, // b.lo next_argument
     // arguments_done:
     0xf829_799f, // str xzr, [x12, x9, lsl #3]
-
     0x9100_03e0, // mov x0, sp
     0x52a0_0101, // mov w1, #0x80000
     0xd280_0768, // mov x8, #59
@@ -59,7 +57,6 @@ pub(super) const RUN: &[u32] = &[
     0xf100_001f, // cmp x0, #0
     0x5400_04eb, // b.lt clone_failed
     0x5400_0620, // b.eq child
-
     0xb900_0be0, // str w0, [sp, #8]
     0xb940_07e0, // ldr w0, [sp, #4]
     0xd280_0728, // mov x8, #57
@@ -100,7 +97,6 @@ pub(super) const RUN: &[u32] = &[
     // signaled:
     0x1102_0120, // add w0, w9, #128
     0x1400_0008, // b restore
-
     // clone_failed:
     0xb940_07e0, // ldr w0, [sp, #4]
     0xd280_0728, // mov x8, #57
@@ -116,7 +112,6 @@ pub(super) const RUN: &[u32] = &[
     // failed:
     0x5280_2000, // mov w0, #256
     0xd65f_03c0, // ret
-
     // child:
     0xb940_03e0, // ldr w0, [sp]
     0xd280_0728, // mov x8, #57
@@ -147,10 +142,9 @@ pub(super) const RUN: &[u32] = &[
 // Environment pointers are built in 1024 private stack bytes above the
 // existing process frame. Nothing in the old inherited thunk is changed.
 const REPLACE_ENTRY: [u32; 24] = [
-    0xf14040bf, 0x540002a8, 0xd11003ff, 0x910003ec, 0xd2800009, 0xd280000a,
-    0xb40001a5, 0xf101e13f, 0x540001a2, 0x8b0a008b, 0xf829798b, 0x91000529,
-    0x386a688d, 0x9100054a, 0xeb05015f, 0x3400006d, 0x54ffff83, 0xb400009f,
-    0x54fffea3, 0xf829799f, 0xb400009f, 0x911003ff, 0x52802000, 0xd65f03c0,
+    0xf14040bf, 0x540002a8, 0xd11003ff, 0x910003ec, 0xd2800009, 0xd280000a, 0xb40001a5, 0xf101e13f,
+    0x540001a2, 0x8b0a008b, 0xf829798b, 0x91000529, 0x386a688d, 0x9100054a, 0xeb05015f, 0x3400006d,
+    0x54ffff83, 0xb400009f, 0x54fffea3, 0xf829799f, 0xb400009f, 0x911003ff, 0x52802000, 0xd65f03c0,
 ];
 pub(super) const REPLACE: [u32; REPLACE_ENTRY.len() + RUN.len()] = explicit_environment();
 

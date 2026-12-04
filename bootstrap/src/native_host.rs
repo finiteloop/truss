@@ -206,14 +206,20 @@ fn verify_linked(
             )
             .unwrap();
         }
-        if matches!(site.kind, SiteKind::Inline(InlineOperation::EnvironmentByte)) {
+        if matches!(
+            site.kind,
+            SiteKind::Inline(InlineOperation::EnvironmentByte)
+        ) {
             let Range { start, end } = site.range;
-            writeln!(report, "environment site {name} __text+{start:#x}..{end:#x} env_value_byte")
-                .unwrap();
+            writeln!(
+                report,
+                "environment site {name} __text+{start:#x}..{end:#x} env_value_byte"
+            )
+            .unwrap();
         }
         for &(offset, import) in &site.imports {
-            let clears_child_nonblocking = matches!(site.kind, SiteKind::SubprocessStdio)
-                && import == Import::SetCloseOnExec; // Same _fcntl symbol, distinct command.
+            let clears_child_nonblocking =
+                matches!(site.kind, SiteKind::SubprocessStdio) && import == Import::SetCloseOnExec; // Same _fcntl symbol, distinct command.
             let operation = match site.kind {
                 SiteKind::PipeNoSignal => "pipe_no_signal",
                 SiteKind::PollBatch => "darwin_poll_batch",
@@ -260,9 +266,13 @@ fn verify_linked(
     if assumptions.contains(&Import::SetIpv6Only.assumption()) {
         report.push_str("premise Darwin setsockopt applies IPV6_V6ONLY to the supplied live IPv6 socket before bind on success\n");
     }
-    if [Import::TlsEngineOpen, Import::TlsEngineCall, Import::TlsEngineClose]
-        .into_iter()
-        .any(|import| assumptions.contains(&import.assumption()))
+    if [
+        Import::TlsEngineOpen,
+        Import::TlsEngineCall,
+        Import::TlsEngineClose,
+    ]
+    .into_iter()
+    .any(|import| assumptions.contains(&import.assumption()))
     {
         report.push_str("premise the pinned Rustls engine accepts the counted configuration and supplies TLS cryptography, certificate validation and record processing\n\
                          premise engine calls receive a live serialized session and access only their submitted spans without retaining the borrowed addresses\n\
@@ -288,7 +298,10 @@ fn verify_linked(
     {
         report.push_str("premise Darwin fcntl with F_SETNOSIGPIPE suppresses SIGPIPE for writes through the configured descriptor\n");
     }
-    if sites.iter().any(|site| matches!(site.kind, SiteKind::PollBatch)) {
+    if sites
+        .iter()
+        .any(|site| matches!(site.kind, SiteKind::PollBatch))
+    {
         report.push_str("scope capacity, alignment and timeout projection for bounded Darwin poll batches\n\
                          premise Darwin poll copies only the submitted one to sixteen private eight-byte rows and reports readiness through their revents fields\n");
     }
@@ -306,15 +319,24 @@ fn verify_linked(
         report.push_str("scope private selection mask and selected signal projection\n\
                          premise selected signals stay blocked and an observed pending signal stays available until sigwait under the single-consumer premise\n");
     }
-    if sites.iter().any(|site| matches!(site.kind, SiteKind::EnvironmentFind)) {
+    if sites
+        .iter()
+        .any(|site| matches!(site.kind, SiteKind::EnvironmentFind))
+    {
         report.push_str("scope bounded process environment name search and value reads\n\
                          premises Darwin _NSGetEnviron supplies a live null-terminated pointer table of NUL-terminated strings that remains stable during lookup. Byte reads use a returned value and stop at its first NUL\n");
     }
-    if sites.iter().any(|site| matches!(site.kind, SiteKind::SubprocessStdio)) {
+    if sites
+        .iter()
+        .any(|site| matches!(site.kind, SiteKind::SubprocessStdio))
+    {
         report.push_str("scope bounded explicit child argv/envp, private file actions and selected stdin/stdout destinations\n\
                          premises Darwin makes distinct child descriptors blocking, preserves close-on-exec for untransferred descriptors, and honors explicit posix_spawn file actions and live byte spans\n");
     }
-    if sites.iter().any(|site| matches!(site.kind, SiteKind::SubprocessReplace)) {
+    if sites
+        .iter()
+        .any(|site| matches!(site.kind, SiteKind::SubprocessReplace))
+    {
         report.push_str("scope bounded explicit child argv and envp tables, spawn, and exact-child wait\n\
                          premises Darwin posix_spawn consumes the live NUL-terminated spans and copies exactly the supplied envp for the child. waitpid reports the selected child's state\n");
     }
@@ -714,8 +736,12 @@ fn verify_sites(
                     HostCall::External(Import::PipeNoSignal) => SiteKind::PipeNoSignal,
                     HostCall::External(Import::DarwinPollBatch) => SiteKind::PollBatch,
                     HostCall::External(Import::DarwinEnvFind) => SiteKind::EnvironmentFind,
-                    HostCall::External(Import::DarwinSubprocessReplace) => SiteKind::SubprocessReplace,
-                    HostCall::External(Import::DarwinSubprocessSpawnStdio) => SiteKind::SubprocessStdio,
+                    HostCall::External(Import::DarwinSubprocessReplace) => {
+                        SiteKind::SubprocessReplace
+                    }
+                    HostCall::External(Import::DarwinSubprocessSpawnStdio) => {
+                        SiteKind::SubprocessStdio
+                    }
                     _ => SiteKind::Adapter,
                 },
             });

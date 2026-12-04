@@ -2223,10 +2223,6 @@ pub(crate) fn subject<'a>(
     )?;
     let mut seal = b"truss-package-generic-record-owner-v1\0".to_vec();
     seal.extend_from_slice(definition.as_bytes());
-    let subject = subject_for_judgments(
-        truss::digest::sha256(&seal),
-        &interface.name,
-        &roots,
-    )?;
+    let subject = subject_for_judgments(truss::digest::sha256(&seal), &interface.name, &roots)?;
     Ok((subject, roots, projector.dependencies))
 }

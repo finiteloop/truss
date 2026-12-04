@@ -400,7 +400,11 @@ pub(crate) fn verify(image: &[u8], object: &Object) -> Result<(), String> {
         }
     }
     for (host, length, digest) in linux_amd64_concurrency::AUDITED_THUNKS {
-        if object.calls.iter().any(|call| call.target == CallTarget::Host(host)) {
+        if object
+            .calls
+            .iter()
+            .any(|call| call.target == CallTarget::Host(host))
+        {
             let bytes = image
                 .get(end..end + length)
                 .ok_or_else(|| format!("missing amd64 {host:?} concurrency thunk"))?;
@@ -411,8 +415,13 @@ pub(crate) fn verify(image: &[u8], object: &Object) -> Result<(), String> {
             end += length;
         }
     }
-    if object.calls.iter().any(|call| call.target == CallTarget::Host(Syscall::ImageIdentity)) {
-        let expected = b"\x31\xc0\x48\x83\xfe\x10\x72\x1f\x48\x8b\x15\x19\x00\x00\x00\x48\x8b\x0d\x1a\x00\
+    if object
+        .calls
+        .iter()
+        .any(|call| call.target == CallTarget::Host(Syscall::ImageIdentity))
+    {
+        let expected =
+            b"\x31\xc0\x48\x83\xfe\x10\x72\x1f\x48\x8b\x15\x19\x00\x00\x00\x48\x8b\x0d\x1a\x00\
                 \x00\x00\x49\x89\xd0\x49\x09\xc8\x74\x09\x48\x89\x17\x48\x89\x4f\x08\xff\xc0\xc3";
         if image.get(end..end + expected.len()) != Some(expected) {
             return Err("changed amd64 ImageIdentity syscall thunk".into());

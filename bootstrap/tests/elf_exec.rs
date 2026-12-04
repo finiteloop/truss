@@ -187,16 +187,21 @@ fn linux_package_links_scoped_threads_and_checks_their_thunks() {
 
     let verify = |path: &std::path::Path| {
         fixture.package_command(
-            "verify", &["--target", TARGET, "--image", path.to_str().unwrap()],
+            "verify",
+            &["--target", TARGET, "--image", path.to_str().unwrap()],
         )
     };
     let report = verify(&executable);
     assert!(report.status.success(), "{report:?}");
-    assert!(String::from_utf8_lossy(&report.stdout).contains("checked scoped thread links and thunks"));
+    assert!(
+        String::from_utf8_lossy(&report.stdout).contains("checked scoped thread links and thunks")
+    );
 
     let mut changed = image;
-    let clone = changed.chunks_exact(4)
-        .position(|word| word == 0xd280_1b88u32.to_le_bytes()).unwrap();
+    let clone = changed
+        .chunks_exact(4)
+        .position(|word| word == 0xd280_1b88u32.to_le_bytes())
+        .unwrap();
     changed[4 * clone] ^= 0x20;
     let mutated = fixture.0.join("mutated");
     fs::write(&mutated, changed).unwrap();
@@ -453,7 +458,10 @@ fn linux_descriptor_io_preserves_calls_and_rejects_mutations() {
     );
 
     let mutated = fixture.0.join("invalid-fd-image");
-    let cloexec = (open..close).step_by(4).find(|&at| word(at) == 0x72a0_0109).unwrap();
+    let cloexec = (open..close)
+        .step_by(4)
+        .find(|&at| word(at) == 0x72a0_0109)
+        .unwrap();
     let mut changed = image.clone();
     changed[cloexec..cloexec + 4].copy_from_slice(&(word(cloexec) ^ (8 << 5)).to_le_bytes());
     fs::write(&mutated, changed).unwrap();
@@ -572,7 +580,11 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
         let output = fixture.package_command(command, &["--target", TARGET]);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-file-metadata");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-file-metadata");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -582,20 +594,29 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("Linux fstat writes the ARM64 128-byte stat layout"), "{report}");
-    assert!(report.contains("Linux getdents64 honors the submitted mutable span up to INT_MAX"), "{report}");
+    assert!(
+        report.contains("Linux fstat writes the ARM64 128-byte stat layout"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Linux getdents64 honors the submitted mutable span up to INT_MAX"),
+        "{report}"
+    );
 
     let image = fs::read(&executable).unwrap();
     // Independently assemble the syscall adapters as ARM64 instructions.
     let expected: [u32; 17] = [
-        0xf81f0fe1, 0xd2800a08, 0xd4000001, 0xf84107e1, 0xb50000a0,
-        0xb9401029, 0xf940182a, 0x79000829, 0xf900302a, 0xd65f03c0,
-        0xd35ffc49, 0xb5000089, 0xd28007a8, 0xd4000001, 0xd65f03c0, 0x928002a0, 0xd65f03c0,
+        0xf81f0fe1, 0xd2800a08, 0xd4000001, 0xf84107e1, 0xb50000a0, 0xb9401029, 0xf940182a,
+        0x79000829, 0xf900302a, 0xd65f03c0, 0xd35ffc49, 0xb5000089, 0xd28007a8, 0xd4000001,
+        0xd65f03c0, 0x928002a0, 0xd65f03c0,
     ];
     let thunks = image.len() - 4 * expected.len();
     let word = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
     assert_eq!(
-        (thunks..image.len()).step_by(4).map(word).collect::<Vec<_>>(),
+        (thunks..image.len())
+            .step_by(4)
+            .map(word)
+            .collect::<Vec<_>>(),
         expected
     );
     let directory = thunks + 40;
@@ -606,8 +627,16 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
         .unwrap();
     let mutated = fixture.0.join("mutated-metadata");
     for (at, replacement, diagnostic) in [
-        (thunks + 20, word(thunks + 20) ^ 0x400, "ELF file descriptor I/O thunk"),
-        (directory, word(directory) ^ 0x400, "ELF file descriptor I/O thunk"),
+        (
+            thunks + 20,
+            word(thunks + 20) ^ 0x400,
+            "ELF file descriptor I/O thunk",
+        ),
+        (
+            directory,
+            word(directory) ^ 0x400,
+            "ELF file descriptor I/O thunk",
+        ),
         (call, branch(call, thunks), "ELF file descriptor I/O call"),
     ] {
         let mut changed = image.clone();
@@ -624,7 +653,10 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
         linux_packages::prepare_file_metadata(&fixture.0);
-        let status = Command::new(executable).current_dir(&fixture.0).status().unwrap();
+        let status = Command::new(executable)
+            .current_dir(&fixture.0)
+            .status()
+            .unwrap();
         assert_eq!(status.code(), Some(42));
     }
 
@@ -632,8 +664,9 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
     let locked = fixture.package_command("lock", &[]);
     assert!(!locked.status.success(), "{locked:?}");
     assert!(
-        String::from_utf8_lossy(&locked.stderr)
-            .contains("truss/io/regular-files/system has no package variant for aarch64-apple-darwin"),
+        String::from_utf8_lossy(&locked.stderr).contains(
+            "truss/io/regular-files/system has no package variant for aarch64-apple-darwin"
+        ),
         "{locked:?}"
     );
     assert!(!fixture.0.join("package.lock").exists());
@@ -647,7 +680,11 @@ fn linux_file_publication_is_checked() {
         let output = fixture.package_command(command, &["--target", TARGET]);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-file-publication");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-file-publication");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -657,19 +694,21 @@ fn linux_file_publication_is_checked() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked file publication links and thunks"), "{report}");
+    assert!(
+        report.contains("checked file publication links and thunks"),
+        "{report}"
+    );
     assert!(report.contains("renameat2 with flags zero"), "{report}");
 
     // AArch64 instruction words independently assembled with LLVM.
     let publication = [
         // renameat2
-        0xaa0103e3, 0xaa0003e1, 0x92800c60, 0xaa0003e2, 0xd2800004, 0xd2802288, 0xd4000001, 0xd65f03c0,
-        // unlinkat
+        0xaa0103e3, 0xaa0003e1, 0x92800c60, 0xaa0003e2, 0xd2800004, 0xd2802288, 0xd4000001,
+        0xd65f03c0, // unlinkat
         0xaa0003e1, 0x92800c60, 0x52800002, 0xd2800468, 0xd4000001, 0xd65f03c0,
         // mkdirat
-        0x7107fc3f, 0x540000e8, 0x2a0103e2, 0xaa0003e1, 0x92800c60, 0xd2800448, 0xd4000001, 0xd65f03c0,
-        0x928002a0, 0xd65f03c0,
-        // fchmod
+        0x7107fc3f, 0x540000e8, 0x2a0103e2, 0xaa0003e1, 0x92800c60, 0xd2800448, 0xd4000001,
+        0xd65f03c0, 0x928002a0, 0xd65f03c0, // fchmod
         0x7107fc3f, 0x54000088, 0xd2800688, 0xd4000001, 0xd65f03c0, 0x928002a0, 0xd65f03c0,
     ];
     let image = fs::read(&executable).unwrap();
@@ -682,8 +721,14 @@ fn linux_file_publication_is_checked() {
         truss::digest::sha256(&image[open_at..open_end]).to_string(),
         linux_packages::OPEN_THUNK_DIGEST
     );
-    let exclusive = (open_at..open_end).step_by(4).find(|&at| word(at) == 0x5280_1842).unwrap();
-    let follow_read = (open_at..open_end).step_by(4).find(|&at| word(at) == 0x5280_0089).unwrap();
+    let exclusive = (open_at..open_end)
+        .step_by(4)
+        .find(|&at| word(at) == 0x5280_1842)
+        .unwrap();
+    let follow_read = (open_at..open_end)
+        .step_by(4)
+        .find(|&at| word(at) == 0x5280_0089)
+        .unwrap();
     assert_eq!(words(rename, image.len()), publication);
 
     let branch = |from, to| 0x9400_0000_u32 | ((to - from) / 4) as u32;
@@ -693,9 +738,21 @@ fn linux_file_publication_is_checked() {
         .unwrap();
     let invalid = fixture.0.join("changed-publication");
     for (at, replacement, diagnostic) in [
-        (exclusive, word(exclusive) ^ 0x1000, "ELF file descriptor I/O thunk"),
-        (follow_read, word(follow_read) ^ 0x40, "ELF file descriptor I/O thunk"),
-        (rename + 16, word(rename + 16) ^ 0x20, "ELF file publication thunk"),
+        (
+            exclusive,
+            word(exclusive) ^ 0x1000,
+            "ELF file descriptor I/O thunk",
+        ),
+        (
+            follow_read,
+            word(follow_read) ^ 0x40,
+            "ELF file descriptor I/O thunk",
+        ),
+        (
+            rename + 16,
+            word(rename + 16) ^ 0x20,
+            "ELF file publication thunk",
+        ),
         (call, branch(call, rename + 32), "ELF file publication call"),
     ] {
         let mut changed = image.clone();
@@ -711,7 +768,10 @@ fn linux_file_publication_is_checked() {
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
-        let status = Command::new(executable).current_dir(&fixture.0).status().unwrap();
+        let status = Command::new(executable)
+            .current_dir(&fixture.0)
+            .status()
+            .unwrap();
         assert_eq!(status.code(), Some(42));
         linux_packages::check_file_publication(&fixture.0);
     }
@@ -727,7 +787,11 @@ fn linux_process_run_checks_launch_wait_and_linked_code() {
         let output = fixture.package_command(command, &["--target", TARGET]);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-process-run");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-process-run");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -737,8 +801,14 @@ fn linux_process_run_checks_launch_wait_and_linked_code() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked process run entry, links, and thunk"), "{report}");
-    assert!(report.contains("closes the private failure pipe on successful execve"), "{report}");
+    assert!(
+        report.contains("checked process run entry, links, and thunk"),
+        "{report}"
+    );
+    assert!(
+        report.contains("closes the private failure pipe on successful execve"),
+        "{report}"
+    );
 
     let image = fs::read(&executable).unwrap();
     let run = image.len() - 116 * 4;
@@ -749,7 +819,12 @@ fn linux_process_run_checks_launch_wait_and_linked_code() {
     );
     let word = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
     let branch = |from, to| 0x9400_0000_u32 | ((to - from) / 4) as u32;
-    let find = |encoded| (run..image.len()).step_by(4).find(|&at| word(at) == encoded).unwrap();
+    let find = |encoded| {
+        (run..image.len())
+            .step_by(4)
+            .find(|&at| word(at) == encoded)
+            .unwrap()
+    };
     let call = (212..run)
         .step_by(4)
         .find(|&at| word(at) == branch(at, run))
@@ -759,7 +834,11 @@ fn linux_process_run_checks_launch_wait_and_linked_code() {
     let invalid = fixture.0.join("changed-process-run");
     for (at, replacement, diagnostic) in [
         (192, word(192) ^ 1, "ELF process argument entry"),
-        (close_on_exec, word(close_on_exec) ^ 0x100, "ELF process run thunk"),
+        (
+            close_on_exec,
+            word(close_on_exec) ^ 0x100,
+            "ELF process run thunk",
+        ),
         (wait, word(wait) ^ 0x20, "ELF process run thunk"),
         (call, branch(call, run + 4), "ELF process run call"),
     ] {
@@ -788,7 +867,11 @@ fn linux_compiler_files_check_descriptor_paths_and_locks() {
         let output = fixture.package_command(command, &["--target", TARGET]);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-compiler-files");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-compiler-files");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -798,8 +881,14 @@ fn linux_compiler_files_check_descriptor_paths_and_locks() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("Linux flock supplies blocking advisory locking"), "{report}");
-    assert!(report.contains("checked workspace descriptor path link and thunk"), "{report}");
+    assert!(
+        report.contains("Linux flock supplies blocking advisory locking"),
+        "{report}"
+    );
+    assert!(
+        report.contains("checked workspace descriptor path link and thunk"),
+        "{report}"
+    );
 
     let image = fs::read(&executable).unwrap();
     let path = image.len() - 60 * 4;
@@ -810,9 +899,17 @@ fn linux_compiler_files_check_descriptor_paths_and_locks() {
         sha256(&image[path..]).to_string(),
         "6135f375100e1f25507d2e5e6919edb372abb392ba9aeeea44595c3909983061"
     );
-    assert_eq!(sha256(&image[open..close]).to_string(), linux_packages::OPEN_THUNK_DIGEST);
+    assert_eq!(
+        sha256(&image[open..close]).to_string(),
+        linux_packages::OPEN_THUNK_DIGEST
+    );
     let word = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
-    let find = |start, end, encoded| (start..end).step_by(4).find(|&at| word(at) == encoded).unwrap();
+    let find = |start, end, encoded| {
+        (start..end)
+            .step_by(4)
+            .find(|&at| word(at) == encoded)
+            .unwrap()
+    };
     let flock = find(open, close, 0xd280_0408); // mov x8, #32
     let readlink = find(path, image.len(), 0xd280_09c8); // mov x8, #78
     let branch = |from, to| 0x9400_0000_u32 | ((to - from) / 4) as u32;
@@ -831,7 +928,10 @@ fn linux_compiler_files_check_descriptor_paths_and_locks() {
         fs::write(&invalid, changed).unwrap();
         let output = verify(&invalid);
         assert!(!output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{output:?}"
+        );
     }
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -848,7 +948,11 @@ fn linux_image_identity_is_checked_against_linked_bytes() {
         let output = fixture.package_command(command, &["--target", TARGET]);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-image-identity");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-image-identity");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -858,16 +962,22 @@ fn linux_image_identity_is_checked_against_linked_bytes() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked the final 16-byte SHA-256 image identity"), "{report}");
+    assert!(
+        report.contains("checked the final 16-byte SHA-256 image identity"),
+        "{report}"
+    );
 
     let image = fs::read(&executable).unwrap();
     let identity = image.len() - 16;
     let thunk = identity - 11 * 4;
-    assert_eq!(&image[identity..], &sha256(&image[..identity]).as_bytes()[..16]);
+    assert_eq!(
+        &image[identity..],
+        &sha256(&image[..identity]).as_bytes()[..16]
+    );
     // Pin the copy thunk against its independently assembled ARM64 instructions.
     let expected = [
-        0xf100403f, 0x54000103, 0x10000129, 0xa9402d2a, 0xaa0b0149, 0xb4000089,
-        0xa9002c0a, 0xd2800020, 0xd65f03c0, 0xd2800000, 0xd65f03c0,
+        0xf100403f, 0x54000103, 0x10000129, 0xa9402d2a, 0xaa0b0149, 0xb4000089, 0xa9002c0a,
+        0xd2800020, 0xd65f03c0, 0xd2800000, 0xd65f03c0,
     ];
     let words = image[thunk..identity]
         .chunks_exact(4)
@@ -917,7 +1027,8 @@ fn linux_files_provider_replays_and_checks_stable_thunks() {
     linux_packages::stage_files(&fixture.0);
     let locked = fixture.package_command("lock", &["--offline", "--target", TARGET]);
     assert!(locked.status.success(), "{locked:?}");
-    let built = fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
+    let built =
+        fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
     assert!(built.status.success(), "{built:?}");
     let executable = fixture.0.join("build").join(TARGET).join("linux-files");
     let verify = |path: &std::path::Path| {
@@ -929,7 +1040,10 @@ fn linux_files_provider_replays_and_checks_stable_thunks() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked stable-file pread64 failure normalization"), "{report}");
+    assert!(
+        report.contains("checked stable-file pread64 failure normalization"),
+        "{report}"
+    );
     let mut image = fs::read(&executable).unwrap();
     let start = image.len() - 20;
     // The reviewed pread64 adapter preserves a successful count and replaces
@@ -945,7 +1059,10 @@ fn linux_files_provider_replays_and_checks_stable_thunks() {
     fs::write(&mutated, image).unwrap();
     let rejected = verify(&mutated);
     assert!(!rejected.status.success(), "{rejected:?}");
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELF file descriptor I/O thunk"), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("ELF file descriptor I/O thunk"),
+        "{rejected:?}"
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     linux_packages::check_files(&executable, &fixture.0);
@@ -955,8 +1072,11 @@ fn linux_files_provider_replays_and_checks_stable_thunks() {
     assert!(locked.status.success(), "{locked:?}");
     let unsafe_route = fixture.package_command("check", &["--target", TARGET]);
     assert!(!unsafe_route.status.success(), "{unsafe_route:?}");
-    assert!(String::from_utf8_lossy(&unsafe_route.stderr)
-        .contains("a stable Linux file read requires linux_stable_read_at"), "{unsafe_route:?}");
+    assert!(
+        String::from_utf8_lossy(&unsafe_route.stderr)
+            .contains("a stable Linux file read requires linux_stable_read_at"),
+        "{unsafe_route:?}"
+    );
 }
 
 #[test]
@@ -967,7 +1087,8 @@ fn linux_tcp_provider_replays_and_checks_socket_thunks() {
     linux_packages::stage_tcp(&fixture.0);
     let locked = fixture.package_command("lock", &["--offline", "--target", TARGET]);
     assert!(locked.status.success(), "{locked:?}");
-    let built = fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
+    let built =
+        fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
     assert!(built.status.success(), "{built:?}");
     let executable = fixture.0.join("build").join(TARGET).join("linux-tcp");
     let verify = |path: &std::path::Path| {
@@ -979,8 +1100,14 @@ fn linux_tcp_provider_replays_and_checks_socket_thunks() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked TCP socket links and thunks"), "{report}");
-    assert!(report.contains("suppresses send SIGPIPE for MSG_NOSIGNAL"), "{report}");
+    assert!(
+        report.contains("checked TCP socket links and thunks"),
+        "{report}"
+    );
+    assert!(
+        report.contains("suppresses send SIGPIPE for MSG_NOSIGNAL"),
+        "{report}"
+    );
     let image = fs::read(&executable).unwrap();
     let start = image.len() - 304;
     // Pin every adapter against the independent LLVM assembly reference.
@@ -989,11 +1116,19 @@ fn linux_tcp_provider_replays_and_checks_socket_thunks() {
         "1b0957384121695cdd973f12d285d67a7ad3bd5537aecf553fbd5bed018273a2"
     );
     let word = |at| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
-    let find = |encoded| (start..image.len()).step_by(4).find(|&at| word(at) == encoded).unwrap();
+    let find = |encoded| {
+        (start..image.len())
+            .step_by(4)
+            .find(|&at| word(at) == encoded)
+            .unwrap()
+    };
     let signal = find(0xd2880003); // mov x3, #0x4000 (MSG_NOSIGNAL)
     let poll = find(0xd2800928); // mov x8, #73 (ppoll)
     let branch = |from, to| 0x9400_0000_u32 | ((to - from) / 4) as u32;
-    let call = (192..start).step_by(4).find(|&at| word(at) == branch(at, signal)).unwrap();
+    let call = (192..start)
+        .step_by(4)
+        .find(|&at| word(at) == branch(at, signal))
+        .unwrap();
     let invalid = fixture.0.join("mutated-tcp");
     for (at, replacement, diagnostic) in [
         (signal, 0xd2800003, "ELF TCP thunk"),
@@ -1023,7 +1158,8 @@ fn linux_entropy_provider_replays_and_checks_kernel_thunk() {
     linux_packages::stage_entropy(&fixture.0);
     let locked = fixture.package_command("lock", &["--offline", "--target", TARGET]);
     assert!(locked.status.success(), "{locked:?}");
-    let built = fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
+    let built =
+        fixture.package_command("build", &["--locked", "--replay-only", "--target", TARGET]);
     assert!(built.status.success(), "{built:?}");
     let executable = fixture.0.join("build").join(TARGET).join("linux-entropy");
     let verify = |path: &std::path::Path| {
@@ -1035,7 +1171,10 @@ fn linux_entropy_provider_replays_and_checks_kernel_thunk() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked bounded kernel entropy link and thunk"), "{report}");
+    assert!(
+        report.contains("checked bounded kernel entropy link and thunk"),
+        "{report}"
+    );
     let image = fs::read(&executable).unwrap();
     let start = image.len() - 60;
     assert_eq!(
@@ -1068,7 +1207,8 @@ fn linux_pipe_provider_checks_bounded_pipe_io_and_sigpipe() {
     use truss::digest::sha256;
 
     const PIPE_WAIT_SYSCALL_WORD: usize = 35;
-    const PIPE_THUNK_DIGEST: &str = "ed35f1088e49737e29b265a2e4369a5c9591532bacb9909d12ce3ab4332d0d8f";
+    const PIPE_THUNK_DIGEST: &str =
+        "ed35f1088e49737e29b265a2e4369a5c9591532bacb9909d12ce3ab4332d0d8f";
 
     let fixture = Fixture::new("linux-pipe");
     linux_packages::stage_pipe(&fixture.0);
@@ -1099,7 +1239,7 @@ fn linux_pipe_provider_checks_bounded_pipe_io_and_sigpipe() {
 
     let invalid = fixture.0.join("mutated-pipe");
     for (word, replacement) in [
-        (1, 0xd503_201f_u32), // Omit O_CLOEXEC from pipe2.
+        (1, 0xd503_201f_u32),                      // Omit O_CLOEXEC from pipe2.
         (PIPE_WAIT_SYSCALL_WORD, 0xd503_201f_u32), // Skip SIGPIPE consumption.
     ] {
         let mut changed = image.clone();
@@ -1131,7 +1271,11 @@ fn linux_process_workers_check_fork_wait_and_termination_thunks() {
             fixture.package_command(action, &["--locked", "--replay-only", "--target", TARGET]);
         assert!(result.status.success(), "{action}: {result:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-process-workers");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-process-workers");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -1141,7 +1285,10 @@ fn linux_process_workers_check_fork_wait_and_termination_thunks() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked process worker links and thunks"), "{report}");
+    assert!(
+        report.contains("checked process worker links and thunks"),
+        "{report}"
+    );
     let image = fs::read(&executable).unwrap();
     let start = image.len() - linux_packages::WORKER_THUNK_BYTES;
     assert_eq!(
@@ -1151,8 +1298,8 @@ fn linux_process_workers_check_fork_wait_and_termination_thunks() {
     let [fork, _, _, _, _, mask, pending, _] = linux_packages::WORKER_THUNK_OFFSETS;
     let invalid = fixture.0.join("mutated-workers");
     for (offset, replacement) in [
-        (fork, 0xd280_2220_u32),       // Add CLONE_VM to the fork flags.
-        (mask + 12, 0xd280_0020_u32),  // Use Linux SIG_UNBLOCK instead of SIG_BLOCK.
+        (fork, 0xd280_2220_u32),         // Add CLONE_VM to the fork flags.
+        (mask + 12, 0xd280_0020_u32),    // Use Linux SIG_UNBLOCK instead of SIG_BLOCK.
         (pending + 28, 0xd503_201f_u32), // Omit the termination mask filter.
     ] {
         let mut changed = image.clone();
@@ -1184,7 +1331,11 @@ fn linux_rooted_files_check_descriptor_relative_thunks() {
             fixture.package_command(action, &["--locked", "--replay-only", "--target", TARGET]);
         assert!(result.status.success(), "{action}: {result:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("linux-rooted-files");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("linux-rooted-files");
     let verify = |path: &std::path::Path| {
         fixture.package_command(
             "verify",
@@ -1194,7 +1345,10 @@ fn linux_rooted_files_check_descriptor_relative_thunks() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked descriptor-relative rooted file links and thunks"), "{report}");
+    assert!(
+        report.contains("checked descriptor-relative rooted file links and thunks"),
+        "{report}"
+    );
     let image = fs::read(&executable).unwrap();
     let start = image.len() - linux_packages::ROOTED_THUNK_BYTES;
     assert_eq!(
@@ -1204,7 +1358,7 @@ fn linux_rooted_files_check_descriptor_relative_thunks() {
     let [open, rename, unlink] = linux_packages::ROOTED_THUNK_OFFSETS;
     let invalid = fixture.0.join("mutated-rooted");
     for (offset, replacement) in [
-        (open + 4, 0x5288_0009_u32),   // Remove O_NOFOLLOW from the directory flag shape.
+        (open + 4, 0x5288_0009_u32), // Remove O_NOFOLLOW from the directory flag shape.
         (rename + 8, 0x5280_0002_u32), // Use descriptor zero for the destination directory.
         (unlink + 8, 0x5280_4002_u32), // Enable AT_REMOVEDIR.
     ] {
@@ -1247,7 +1401,10 @@ fn linux_poll_batch_checks_bounded_rows() {
     let checked = verify(&executable);
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked bounded poll batch link and thunk"), "{report}");
+    assert!(
+        report.contains("checked bounded poll batch link and thunk"),
+        "{report}"
+    );
     let image = fs::read(&executable).unwrap();
     let start = image.len() - linux_packages::POLL_BATCH_THUNK_BYTES;
     assert_eq!(
@@ -1283,14 +1440,21 @@ fn linux_tcp_reactor_replays_and_uses_batch_poll() {
             fixture.package_command(action, &["--locked", "--replay-only", "--target", TARGET]);
         assert!(result.status.success(), "{action}: {result:?}");
     }
-    let executable = fixture.0.join("build").join(TARGET).join("tcp-reactor-loopback");
+    let executable = fixture
+        .0
+        .join("build")
+        .join(TARGET)
+        .join("tcp-reactor-loopback");
     let checked = fixture.package_command(
         "verify",
         &["--target", TARGET, "--image", executable.to_str().unwrap()],
     );
     assert!(checked.status.success(), "{checked:?}");
     let report = String::from_utf8(checked.stdout).unwrap();
-    assert!(report.contains("checked bounded poll batch link and thunk"), "{report}");
+    assert!(
+        report.contains("checked bounded poll batch link and thunk"),
+        "{report}"
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert!(Command::new(executable).status().unwrap().success());

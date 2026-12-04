@@ -316,7 +316,9 @@ impl Generator<'_> {
                         pending.push(Task::Expression(first));
                     }
                     ExprKind::Channel(operation) => {
-                        if self.target == Target::LinuxArm64 && self.linux_native != LinuxNative::Static {
+                        if self.target == Target::LinuxArm64
+                            && self.linux_native != LinuxNative::Static
+                        {
                             return Err(LINUX_HOST_SCOPE.into());
                         }
                         self.schedule_channel(&mut pending, operation)?;

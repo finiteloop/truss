@@ -107,10 +107,7 @@ fn radix_fits_replays_prior_radix_fold_receipts() {
             "13f6cdf436a65aea7189d02f88238c383bd13278f5fe9b7122d3809808c20248",
         ),
     ] {
-        assert_eq!(
-            truss::digest::sha256(receipt).to_string(),
-            pin
-        );
+        assert_eq!(truss::digest::sha256(receipt).to_string(), pin);
         let cache = build.join(".proof-cache");
         fs::write(&cache, receipt).unwrap();
         succeed(run(compiler, package, &["check", "--replay-only"]));

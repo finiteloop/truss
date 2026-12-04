@@ -36,7 +36,6 @@ mod integer;
 #[path = "native_rotate.rs"]
 pub(crate) mod rotate;
 
-
 type Check<T> = Result<T, String>;
 type Path = Vec<Linear>;
 const MAX_NODES: usize = 80;

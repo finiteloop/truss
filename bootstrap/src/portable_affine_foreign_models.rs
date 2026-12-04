@@ -44,9 +44,8 @@ impl Facts {
                 self.positive.retain(|(id, _)| *id != owner.id);
             }
             Value::Reference(reference) if writes && reference.mutable => {
-                self.positive.retain(|(id, _)| {
-                    !reference.foreign.values().any(|owner| owner.id == *id)
-                });
+                self.positive
+                    .retain(|(id, _)| !reference.foreign.values().any(|owner| owner.id == *id));
             }
             Value::OwnedStorage { fields, .. } => {
                 for field in fields {

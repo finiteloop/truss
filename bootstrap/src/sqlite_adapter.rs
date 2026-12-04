@@ -12,7 +12,7 @@ pub(crate) fn emit_sqlite_projection(code: &mut String, import: Import) -> bool 
             // in-memory database without passing a caller filesystem path.
             code.push_str(concat!(
                 "    sub sp, sp, #32\n",
-                "    movz x9, #27962\n", // :m
+                "    movz x9, #27962\n",          // :m
                 "    movk x9, #28005, lsl #16\n", // em
                 "    movk x9, #29295, lsl #32\n", // or
                 "    movk x9, #14969, lsl #48\n", // y:

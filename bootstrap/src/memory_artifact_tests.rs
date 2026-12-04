@@ -97,7 +97,9 @@ impl Fixture {
         let endian = "frame-check/packages/net/big-endian-frame-length/1.0.0";
         self.write(
             &format!("{frame}/package.truss"),
-            include_str!("../../programs/frame-check/packages/net/frame-length/1.0.0/package.truss"),
+            include_str!(
+                "../../programs/frame-check/packages/net/frame-length/1.0.0/package.truss"
+            ),
         );
         self.write(
             &format!("{frame}/module.truss"),

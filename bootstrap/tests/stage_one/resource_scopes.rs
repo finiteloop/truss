@@ -2,10 +2,8 @@ use super::*;
 
 #[test]
 fn ownership_joins_preserve_agreement_and_check_each_conflicting_path() {
-    const MANIFEST: &str =
-        include_str!("../fixtures/ownership-join/package.truss");
-    const APPLICATION: &str =
-        include_str!("../fixtures/ownership-join/main.truss");
+    const MANIFEST: &str = include_str!("../fixtures/ownership-join/package.truss");
+    const APPLICATION: &str = include_str!("../fixtures/ownership-join/main.truss");
     let fixture = Fixture::new();
     let stage_one = fixture.build_stage_one_with_sources();
     let package = fixture.0.join("ownership-join");

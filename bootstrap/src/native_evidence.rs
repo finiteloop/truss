@@ -10,10 +10,7 @@ const MARKER: &[u8; 8] = b"TRUSSN\0\x01";
 const FOOTER_BYTES: usize = MARKER.len() + 32;
 
 pub(crate) fn managed_import(import: Import) -> bool {
-    matches!(
-        import.library(),
-        Library::LibTlsEngine
-    )
+    matches!(import.library(), Library::LibTlsEngine)
 }
 
 pub(crate) fn append(evidence: &mut Vec<u8>, lock: Digest) {

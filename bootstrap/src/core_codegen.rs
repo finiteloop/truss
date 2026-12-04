@@ -16,8 +16,8 @@ use crate::{
         CHANNEL_HEADER_BYTES, Callee, ChannelOperation, CheckedOperation, Element, Expr, ExprKind,
         Function, Program, Stmt, TagArm, Ty,
     },
-    target::Target,
     proof::Predicate,
+    target::Target,
 };
 
 // The live mapping contains a host thread ID, reserved scheduler word, and
@@ -40,8 +40,7 @@ impl LinuxNative {
         use crate::host::Library;
         matches!(
             (self, import.library()),
-            (Self::Sqlite, Library::LibSqlite3)
-                | (Self::Tls, Library::LibTlsEngine)
+            (Self::Sqlite, Library::LibSqlite3) | (Self::Tls, Library::LibTlsEngine)
         )
     }
 }
@@ -59,18 +58,29 @@ pub(crate) fn generate_for_target(
     generate_image(program, debug_traps, target, LinuxNative::Static, false)
 }
 
-pub(crate) fn generate_linux_sqlite(program: &Program, reachable_only: bool) -> Result<String, String> {
-    generate_image(program, false, Target::LinuxArm64, LinuxNative::Sqlite, reachable_only)
+pub(crate) fn generate_linux_sqlite(
+    program: &Program,
+    reachable_only: bool,
+) -> Result<String, String> {
+    generate_image(
+        program,
+        false,
+        Target::LinuxArm64,
+        LinuxNative::Sqlite,
+        reachable_only,
+    )
 }
 
-pub(crate) fn generate_linux_tls(
-    program: &Program,
-) -> Result<String, String> {
+pub(crate) fn generate_linux_tls(program: &Program) -> Result<String, String> {
     generate_image(program, false, Target::LinuxArm64, LinuxNative::Tls, true)
 }
 
 fn generate_image(
-    program: &Program, debug_traps: bool, target: Target, linux_native: LinuxNative, reachable_only: bool,
+    program: &Program,
+    debug_traps: bool,
+    target: Target,
+    linux_native: LinuxNative,
+    reachable_only: bool,
 ) -> Result<String, String> {
     let entry_id = program.executable_entry()?;
     let entry = program
@@ -105,7 +115,15 @@ fn generate_image(
 }
 
 pub(crate) fn check_linux_operations(program: &Program) -> Result<(), String> {
-    generate_functions(program, false, Target::LinuxArm64, LinuxNative::Static, None, String::new()).map(|_| ())
+    generate_functions(
+        program,
+        false,
+        Target::LinuxArm64,
+        LinuxNative::Static,
+        None,
+        String::new(),
+    )
+    .map(|_| ())
 }
 
 fn generate_functions(
@@ -222,7 +240,10 @@ impl<'a> Generator<'a> {
     }
 
     fn function(mut self, id: usize, function: &Function) -> Result<String, String> {
-        self.stable_file = matches!(function.proof.requires.first(), Some(Predicate::StableFile(_)));
+        self.stable_file = matches!(
+            function.proof.requires.first(),
+            Some(Predicate::StableFile(_))
+        );
         if function.parameters > function.locals.len() || function.parameters > CALL_PARAMETER_LIMIT
         {
             return Err("invalid native parameter count".into());
@@ -883,7 +904,8 @@ impl<'a> Generator<'a> {
     }
 
     fn finish_call(&mut self, callee: &Callee, slots: Vec<Slot>) -> Result<(), String> {
-        if self.target == Target::LinuxArm64 && self.stable_file
+        if self.target == Target::LinuxArm64
+            && self.stable_file
             && matches!(callee, Callee::External(Import::FileReadAt))
         {
             return Err("a stable Linux file read requires linux_stable_read_at".into());
@@ -893,12 +915,23 @@ impl<'a> Generator<'a> {
             && !self.linux_native.allows(import)
             && !crate::elf_tls::allows_local(import)
         {
-            return Err(format!("Linux TLS image rejected host operation {}", import.name()));
+            return Err(format!(
+                "Linux TLS image rejected host operation {}",
+                import.name()
+            ));
         }
         let static_concurrency = self.linux_native == LinuxNative::Static
-            && matches!(callee, Callee::ParallelEach(_) | Callee::Spawn { .. } | Callee::Join { .. }
-                | Callee::RequestCancellation { .. } | Callee::CancellationRequested | Callee::Mutex(_));
-        if self.target == Target::LinuxArm64 && !static_concurrency
+            && matches!(
+                callee,
+                Callee::ParallelEach(_)
+                    | Callee::Spawn { .. }
+                    | Callee::Join { .. }
+                    | Callee::RequestCancellation { .. }
+                    | Callee::CancellationRequested
+                    | Callee::Mutex(_)
+            );
+        if self.target == Target::LinuxArm64
+            && !static_concurrency
             && !matches!(
                 callee,
                 Callee::Function(_)
@@ -969,10 +1002,14 @@ impl<'a> Generator<'a> {
                             | Import::EnvValueByte
                             | Import::LinuxSubprocessReplace
                             | Import::LinuxSubprocessSpawnStdio
-                            | Import::LinuxUdpSocket | Import::LinuxUdpSendTo | Import::LinuxUdpRecvMsg
-                            | Import::SignalMask | Import::SignalTakePending
+                            | Import::LinuxUdpSocket
+                            | Import::LinuxUdpSendTo
+                            | Import::LinuxUdpRecvMsg
+                            | Import::SignalMask
+                            | Import::SignalTakePending
                     )
-            ) && !matches!(callee, Callee::External(import) if self.linux_native.allows(*import))
+            )
+            && !matches!(callee, Callee::External(import) if self.linux_native.allows(*import))
         {
             return Err(LINUX_HOST_SCOPE.into());
         }
@@ -1605,7 +1642,9 @@ impl<'a> Generator<'a> {
             self.code.push_str("    bl _truss_linux_process_pause\n");
         } else if operation == Import::LinuxSqliteVersion {
             if self.linux_native != LinuxNative::Sqlite {
-                return Err("linux_sqlite_version requires the approved Linux SQLite probe mode".into());
+                return Err(
+                    "linux_sqlite_version requires the approved Linux SQLite probe mode".into(),
+                );
             }
             self.code.push_str("    bl _sqlite3_libversion_number\n");
         } else if operation == Import::DarwinPollBatch {
@@ -1637,7 +1676,9 @@ impl<'a> Generator<'a> {
             self.code.push_str(include_str!("env_value_byte.s"));
         } else if operation == Import::DarwinSubprocessSpawnStdio {
             if self.target != Target::DarwinArm64 {
-                return Err("darwin_subprocess_spawn_stdio requires the ARM64 Darwin target".into());
+                return Err(
+                    "darwin_subprocess_spawn_stdio requires the ARM64 Darwin target".into(),
+                );
             }
             self.code.push_str(include_str!("darwin_spawn_stdio.s"));
         } else if operation == Import::DarwinSubprocessReplace {
@@ -1646,18 +1687,23 @@ impl<'a> Generator<'a> {
             if self.target != Target::LinuxArm64 {
                 return Err("linux_subprocess_spawn_stdio requires the ARM64 Linux target".into());
             }
-            self.code.push_str("    bl _truss_linux_subprocess_spawn_stdio\n");
+            self.code
+                .push_str("    bl _truss_linux_subprocess_spawn_stdio\n");
         } else if operation == Import::LinuxSubprocessReplace {
             if self.target != Target::LinuxArm64 {
                 return Err("linux_subprocess_replace requires the ARM64 Linux target".into());
             }
-            self.code.push_str("    bl _truss_linux_subprocess_replace\n");
+            self.code
+                .push_str("    bl _truss_linux_subprocess_replace\n");
         } else if operation == Import::LinuxUnixSocket {
             if self.target != Target::LinuxArm64 {
                 return Err("linux_unix_socket requires the ARM64 Linux target".into());
             }
             self.code.push_str("    bl _truss_linux_unix_socket\n");
-        } else if matches!(operation, Import::LinuxUdpSocket | Import::LinuxUdpSendTo | Import::LinuxUdpRecvMsg) {
+        } else if matches!(
+            operation,
+            Import::LinuxUdpSocket | Import::LinuxUdpSendTo | Import::LinuxUdpRecvMsg
+        ) {
             if self.target != Target::LinuxArm64 {
                 return Err("Linux UDP adapter requires the ARM64 Linux target".into());
             }

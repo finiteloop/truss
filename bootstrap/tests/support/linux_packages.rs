@@ -6,7 +6,8 @@ mod compiler_package;
 const LINUX_ARM64: &str = "aarch64-unknown-linux-gnu";
 
 pub(crate) const OPEN_THUNK_WORDS: usize = 75;
-pub(crate) const OPEN_THUNK_DIGEST: &str = "b6dc88a8fcc71502757827f76d072792b0cfdb25eb19b29f23cf907995e7776b";
+pub(crate) const OPEN_THUNK_DIGEST: &str =
+    "b6dc88a8fcc71502757827f76d072792b0cfdb25eb19b29f23cf907995e7776b";
 pub(crate) const PIPE_OPEN_THUNK_BYTES: usize = 5 * 4;
 pub(crate) const PIPE_THUNK_BYTES: usize = PIPE_OPEN_THUNK_BYTES + 43 * 4;
 pub(crate) const WORKER_THUNK_OFFSETS: [usize; 8] = [0, 32, 48, 60, 72, 84, 128, 168];
@@ -71,11 +72,17 @@ pub(crate) fn stage_tcp(destination: &Path) {
 }
 
 pub(crate) fn stage_entropy(destination: &Path) {
-    fs::copy(fixture("linux-entropy").join("package.truss"), destination.join("package.truss"))
-        .unwrap();
+    fs::copy(
+        fixture("linux-entropy").join("package.truss"),
+        destination.join("package.truss"),
+    )
+    .unwrap();
     let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library");
-    fs::copy(library.join("crypto/random/tests/entropy/main.truss"), destination.join("main.truss"))
-        .unwrap();
+    fs::copy(
+        library.join("crypto/random/tests/entropy/main.truss"),
+        destination.join("main.truss"),
+    )
+    .unwrap();
     compiler_package::copy_dependencies_for_target(destination, LINUX_ARM64);
 }
 
@@ -95,13 +102,21 @@ pub(crate) fn stage_poll_batch(destination: &Path, linux: bool) {
     let source = fixture("poll-batch");
     stage_entry(&source, destination);
     let store = destination.join("packages/test/poll-batch");
-    stage_release(&source.join("contract"), &store.join("1.0.0"), "poll_batch.truss");
+    stage_release(
+        &source.join("contract"),
+        &store.join("1.0.0"),
+        "poll_batch.truss",
+    );
 
     let provider = store.join("host/1.0.0");
     let host = source.join("host");
     fs::create_dir_all(&provider).unwrap();
     fs::copy(host.join("package.truss"), provider.join("package.truss")).unwrap();
-    let proof = if linux { "package.linux.proof" } else { "package.darwin.proof" };
+    let proof = if linux {
+        "package.linux.proof"
+    } else {
+        "package.darwin.proof"
+    };
     fs::copy(host.join(proof), provider.join("package.proof")).unwrap();
     let mut body = fs::read_to_string(host.join("poll_batch_host.truss")).unwrap();
     if linux {
@@ -112,7 +127,11 @@ pub(crate) fn stage_poll_batch(destination: &Path, linux: bool) {
 
 pub(crate) fn stage_tcp_reactor(destination: &Path, linux: bool) {
     stage_entry(&fixture("tcp-reactor"), destination);
-    let target = if linux { LINUX_ARM64 } else { "aarch64-apple-darwin" };
+    let target = if linux {
+        LINUX_ARM64
+    } else {
+        "aarch64-apple-darwin"
+    };
     compiler_package::copy_dependencies_for_target(destination, target);
 }
 
@@ -128,14 +147,24 @@ pub(crate) fn check_rooted_files(executable: &Path, parent: &Path) {
     symlink("child", root.join("dir-link")).unwrap();
     symlink("input", child.join("file-link")).unwrap();
 
-    let output = std::process::Command::new(executable).arg(root).output().unwrap();
+    let output = std::process::Command::new(executable)
+        .arg(root)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let published = child.join("published");
     assert_eq!(fs::read(&published).unwrap(), b"root\0ed");
-    assert_eq!(fs::metadata(published).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(published).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     for name in ["pending", "input", "file-link"] {
         let error = child.join(name).symlink_metadata().unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{name}: {error}");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "{name}: {error}"
+        );
     }
 }
 
@@ -144,7 +173,11 @@ pub(crate) fn stage_raw_stable_pread(destination: &Path) {
     let provider = store.join("io/files/local/1.0.0");
     let source = provider.join("linux/linux_files.truss");
     let body = fs::read_to_string(&source).unwrap();
-    fs::write(source, body.replace("\"linux_stable_read_at\"", "\"file_read_at\"")).unwrap();
+    fs::write(
+        source,
+        body.replace("\"linux_stable_read_at\"", "\"file_read_at\""),
+    )
+    .unwrap();
     fs::remove_file(provider.join("linux/package.proof")).unwrap();
 
     // Author fresh evidence for the altered provider. Check must fail at the
@@ -154,7 +187,11 @@ pub(crate) fn stage_raw_stable_pread(destination: &Path) {
         ("memory/bytes/1.0.0", "bytes.truss"),
         ("memory/bytes/inline/1.0.0", "inline_bytes.truss"),
     ] {
-        stage_release(&store.join(path), &provider.join("packages/truss").join(path), definition);
+        stage_release(
+            &store.join(path),
+            &provider.join("packages/truss").join(path),
+            definition,
+        );
     }
     for args in [&["lock", "--offline"][..], &["proof", "update"]] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_truss"))
@@ -171,11 +208,17 @@ pub(crate) fn stage_raw_stable_pread(destination: &Path) {
 pub(crate) fn check_files(executable: &Path, directory: &Path) {
     use std::os::unix::fs::PermissionsExt;
 
-    let run = std::process::Command::new(executable).current_dir(directory).output().unwrap();
+    let run = std::process::Command::new(executable)
+        .current_dir(directory)
+        .output()
+        .unwrap();
     assert_eq!(run.status.code(), Some(42), "{run:?}");
     let result = directory.join("files-fixture/result");
     assert_eq!(fs::read(&result).unwrap(), b"sou");
-    assert_eq!(fs::metadata(result).unwrap().permissions().mode() & 0o777, 0o755);
+    assert_eq!(
+        fs::metadata(result).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
     assert!(!directory.join("files-fixture/stage-000001").exists());
 }
 
@@ -207,7 +250,12 @@ pub(crate) fn check_compiler_files(executable: &Path, directory: &Path) {
         .spawn()
         .unwrap();
     let mut ready = [0];
-    child.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+    child
+        .stdout
+        .as_mut()
+        .unwrap()
+        .read_exact(&mut ready)
+        .unwrap();
     assert_eq!(ready, *b"R");
     std::thread::sleep(std::time::Duration::from_millis(40));
     assert!(child.try_wait().unwrap().is_none());
@@ -265,7 +313,9 @@ pub(crate) fn prepare_file_metadata(destination: &Path) {
 }
 
 fn fixture(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
 }
 
 fn stage_linux(destination: &Path, name: &str) {

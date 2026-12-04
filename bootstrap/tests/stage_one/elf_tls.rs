@@ -28,12 +28,21 @@ fn rustls_candidate_binds_only_the_engine(target: &str, machine: u16, glob_dat: 
     let candidate = |engine, replay| {
         let mut command = Command::new(&compiler);
         if machine == 62 {
-            command.args(["linux-amd64-native-candidate", if engine { "tls-engine" } else { "tls13" }]);
+            command.args([
+                "linux-amd64-native-candidate",
+                if engine { "tls-engine" } else { "tls13" },
+            ]);
         } else {
-            command.arg(if engine { "linux-tls-engine-candidate" } else { "linux-tls13-candidate" });
+            command.arg(if engine {
+                "linux-tls-engine-candidate"
+            } else {
+                "linux-tls13-candidate"
+            });
         };
         command.arg(&package).arg(&output);
-        if replay { command.arg("--replay-only"); }
+        if replay {
+            command.arg("--replay-only");
+        }
         bounded_output(&mut command)
     };
     succeed(candidate(true, false));
@@ -51,7 +60,10 @@ fn rustls_candidate_binds_only_the_engine(target: &str, machine: u16, glob_dat: 
     assert_eq!(double(data + 16 * 8 + 8), 3 * 24);
     for index in 0..3 {
         let at = data + 0x660 + index * 24;
-        assert_eq!(double(at), 0x400000 + data as u64 + 0x800 + 8 * index as u64);
+        assert_eq!(
+            double(at),
+            0x400000 + data as u64 + 0x800 + 8 * index as u64
+        );
         assert_eq!(double(at + 8), (((index + 1) as u64) << 32) | glob_dat);
     }
     assert_eq!(&image[data + 0x900..data + 0x920], &[0; 32]);

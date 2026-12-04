@@ -100,18 +100,18 @@ mod compiler_package;
 mod core_derivation;
 #[path = "stage_one/edition_conformance.rs"]
 mod edition_conformance;
-#[path = "stage_one/elf_native.rs"]
-mod elf_native;
 #[path = "stage_one/elf_dynamic.rs"]
 mod elf_dynamic;
+#[path = "stage_one/elf_native.rs"]
+mod elf_native;
 #[path = "stage_one/elf_sqlite.rs"]
 mod elf_sqlite;
 #[path = "stage_one/elf_tls.rs"]
 mod elf_tls;
 #[path = "stage_one/entropy_native.rs"]
 mod entropy_native;
-#[path = "stage_one/pipe_native.rs"]
-mod pipe_native;
+#[path = "stage_one/environment_native.rs"]
+mod environment_native;
 #[path = "stage_one/file_positions.rs"]
 mod file_positions;
 #[path = "stage_one/format.rs"]
@@ -146,6 +146,8 @@ mod package_stream;
 mod package_tests;
 #[path = "stage_one/parallel.rs"]
 mod parallel;
+#[path = "stage_one/pipe_native.rs"]
+mod pipe_native;
 #[path = "stage_one/pipeline.rs"]
 mod pipeline;
 #[path = "stage_one/private_functions.rs"]
@@ -166,6 +168,8 @@ mod relative_prefix;
 mod resource_scopes;
 #[path = "stage_one/result_sequences.rs"]
 mod result_sequences;
+#[path = "stage_one/retired_import.rs"]
+mod retired_import;
 #[path = "stage_one/returned_storage_prefix.rs"]
 mod returned_storage_prefix;
 #[path = "stage_one/returned_views.rs"]
@@ -174,6 +178,8 @@ mod returned_views;
 mod sequence_frame;
 #[path = "stage_one/sequence_prefix.rs"]
 mod sequence_prefix;
+#[path = "stage_one/signal_native.rs"]
+mod signal_native;
 #[path = "stage_one/signed_numbers.rs"]
 mod signed_numbers;
 #[path = "stage_one/slice_proofs.rs"]
@@ -182,6 +188,8 @@ mod slice_proofs;
 mod sort;
 #[path = "stage_one/split_borrows.rs"]
 mod split_borrows;
+#[path = "stage_one/sqlite_native.rs"]
+mod sqlite_native;
 #[path = "stage_one/stable_file.rs"]
 mod stable_file;
 #[path = "stage_one/stdout_preservation.rs"]
@@ -192,24 +200,16 @@ mod storage_identity;
 mod storage_sequences;
 #[path = "stage_one/store_order.rs"]
 mod store_order;
+#[path = "stage_one/stream_native.rs"]
+mod stream_native;
+#[path = "stage_one/subprocess_native.rs"]
+mod subprocess_native;
 #[path = "stage_one/tasks.rs"]
 mod tasks;
 #[path = "stage_one/tcp_connect.rs"]
 mod tcp_connect;
 #[path = "stage_one/tcp_ipv6.rs"]
 mod tcp_ipv6;
-#[path = "stage_one/retired_import.rs"]
-mod retired_import;
-#[path = "stage_one/sqlite_native.rs"]
-mod sqlite_native;
-#[path = "stage_one/environment_native.rs"]
-mod environment_native;
-#[path = "stage_one/subprocess_native.rs"]
-mod subprocess_native;
-#[path = "stage_one/stream_native.rs"]
-mod stream_native;
-#[path = "stage_one/signal_native.rs"]
-mod signal_native;
 #[path = "stage_one/transport_workers.rs"]
 mod transport_workers;
 #[path = "stage_one/typed_core.rs"]
@@ -441,8 +441,8 @@ fn check_provider_source(compiler: &Path, root: &Path) -> Output {
 fn both_compilers_replay_package_bound_resource_fields() {
     let fixture = Fixture::new();
     let stage_one = fixture.stage_one();
-    let check = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/imported-owner/check.sh");
+    let check =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/imported-owner/check.sh");
     let output = succeed(bounded_output(
         Command::new("/bin/sh")
             .arg(check)
@@ -458,8 +458,8 @@ fn both_compilers_replay_package_bound_resource_fields() {
 fn both_compilers_replay_bound_sql_owner_lifetimes() {
     let fixture = Fixture::new();
     let stage_one = fixture.stage_one();
-    let check = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/imported-owner/sql/check.sh");
+    let check =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/imported-owner/sql/check.sh");
     let output = succeed(bounded_output(
         Command::new("/bin/sh")
             .arg(check)
@@ -3253,9 +3253,6 @@ fn archived_proof(text: &str, expected_digest: &str) -> Vec<u8> {
                 .map(move |at| u8::from_str_radix(&line[at..at + 2], 16).unwrap())
         })
         .collect();
-    assert_eq!(
-        truss::digest::sha256(&bytes).to_string(),
-        expected_digest
-    );
+    assert_eq!(truss::digest::sha256(&bytes).to_string(), expected_digest);
     bytes
 }

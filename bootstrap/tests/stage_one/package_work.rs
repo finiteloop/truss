@@ -63,7 +63,11 @@ fn both_compilers_batch_check_and_build_linux_packages() {
         let packages = [target_root.join("first"), target_root.join("second")];
         for package in &packages {
             fs::create_dir_all(package).unwrap();
-            fs::write(package.join("package.truss"), "package \"batch-example\" {}\n").unwrap();
+            fs::write(
+                package.join("package.truss"),
+                "package \"batch-example\" {}\n",
+            )
+            .unwrap();
             fs::write(
                 package.join("main.truss"),
                 "function next(value: UInt8) -> UInt8 requires value < 255 ensures result > value terminates { value + 1 }\nfunction main() -> UInt8 { next(41) }\n",

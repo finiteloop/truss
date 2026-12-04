@@ -31,8 +31,10 @@ fn both_compilers_check_amd64_elf_relocation_and_image_bytes() {
 
 #[test]
 fn both_compilers_check_amd64_target_identity() {
-    assert!(amd64_fixture_report("target-selection")
-        .contains("C0 and C2 workspace development lock bytes agree for all three triples"));
+    assert!(
+        amd64_fixture_report("target-selection")
+            .contains("C0 and C2 workspace development lock bytes agree for all three triples")
+    );
 }
 
 #[test]
@@ -43,7 +45,10 @@ fn both_compilers_check_amd64_host_thunk_bytes() {
             "{stage} source, strict replay and exact byte parity across all 27 thunks pass"
         )));
     }
-    assert!(report.contains("linked checker rejects separate stdio, directory-lock and digest mutations"));
+    assert!(
+        report
+            .contains("linked checker rejects separate stdio, directory-lock and digest mutations")
+    );
 }
 
 #[test]
@@ -51,7 +56,9 @@ fn both_compilers_check_amd64_checked_core_emission() {
     let report = amd64_fixture_report("self-hosted-emission");
     for stage in ["c0", "c2"] {
         for role in ["straight-line", "control", "divide-zero"] {
-            assert!(report.contains(&format!("{stage} amd64 {role} fresh and replay outputs agree")));
+            assert!(report.contains(&format!(
+                "{stage} amd64 {role} fresh and replay outputs agree"
+            )));
         }
     }
     assert!(report.contains("rejected bad-proof before publishing an amd64 image"));
@@ -120,8 +127,12 @@ fn both_compilers_replay_amd64_borrowed_and_frame_results() {
 fn both_compilers_check_amd64_signed_arithmetic() {
     let report = amd64_fixture_report("self-hosted-signed");
     for stage in ["c0", "c2"] {
-        assert!(report.contains(&format!("{stage} amd64 checked Result built and strictly replayed")));
-        assert!(report.contains(&format!("{stage} rejected the false signed subtraction postcondition")));
+        assert!(report.contains(&format!(
+            "{stage} amd64 checked Result built and strictly replayed"
+        )));
+        assert!(report.contains(&format!(
+            "{stage} rejected the false signed subtraction postcondition"
+        )));
     }
 }
 
@@ -213,7 +224,9 @@ fn both_compilers_check_amd64_typed_storage() {
     let report = amd64_fixture_report("self-hosted-storage");
     for stage in ["c0", "c2"] {
         for role in ["owned-storage", "record-storage"] {
-            assert!(report.contains(&format!("{stage} {role} source, strict replay and linked map/unmap pass")));
+            assert!(report.contains(&format!(
+                "{stage} {role} source, strict replay and linked map/unmap pass"
+            )));
         }
     }
     assert!(report.contains("both stages reject reuse after release"));
@@ -223,7 +236,9 @@ fn both_compilers_check_amd64_typed_storage() {
 fn both_compilers_check_amd64_inline_array_copy() {
     let report = amd64_fixture_report("self-hosted-inline-array");
     for stage in ["c0", "c2"] {
-        assert!(report.contains(&format!("{stage} inline array copy checked, built, strictly replayed and linked")));
+        assert!(report.contains(&format!(
+            "{stage} inline array copy checked, built, strictly replayed and linked"
+        )));
     }
 }
 
@@ -356,8 +371,8 @@ function main() -> UInt8 {
 fn both_compilers_build_and_replay_linux_concurrency() {
     let fixture = Fixture::new();
     let compiler = fixture.stage_one();
-    let check = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/linux-concurrency/check.sh");
+    let check =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux-concurrency/check.sh");
     for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
         let images = fixture.0.join(target);
         succeed(bounded_output(
@@ -442,7 +457,8 @@ function main() -> UInt8 { increment(41) }
         let rejected = verify(&output, true);
         assert!(!rejected.status.success(), "{rejected:?}");
         assert!(
-            String::from_utf8_lossy(&rejected.stderr).contains("could not read retained proof cache")
+            String::from_utf8_lossy(&rejected.stderr)
+                .contains("could not read retained proof cache")
         );
         succeed(verify(&output, false));
         assert!(!cache.exists());
@@ -783,7 +799,10 @@ fn self_hosted_linux_file_metadata_and_directory_batches_match_bootstrap() {
                 .args([action, "--target", LINUX]),
         ));
     }
-    let executable = package.join("build").join(LINUX).join("linux-file-metadata");
+    let executable = package
+        .join("build")
+        .join(LINUX)
+        .join("linux-file-metadata");
     let self_hosted = fs::read(&executable).unwrap();
     let image = fixture.0.join("bootstrap-file-metadata");
     succeed(bounded_output(
@@ -807,7 +826,10 @@ fn self_hosted_linux_file_metadata_and_directory_batches_match_bootstrap() {
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
         linux_packages::prepare_file_metadata(&package);
-        let status = Command::new(executable).current_dir(&package).status().unwrap();
+        let status = Command::new(executable)
+            .current_dir(&package)
+            .status()
+            .unwrap();
         assert_eq!(status.code(), Some(42));
     }
 
@@ -834,7 +856,10 @@ fn self_hosted_linux_file_publication_matches_bootstrap() {
                 .args([action, "--target", LINUX]),
         ));
     }
-    let executable = package.join("build").join(LINUX).join("linux-file-publication");
+    let executable = package
+        .join("build")
+        .join(LINUX)
+        .join("linux-file-publication");
     let image = fixture.0.join("bootstrap-file-publication");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
@@ -848,15 +873,29 @@ fn self_hosted_linux_file_publication_matches_bootstrap() {
     assert_eq!(self_hosted[start..], bootstrap[bootstrap.len() - THUNKS..]);
     let calls = branch_link_destinations(&self_hosted, start);
     let close = 3 + linux_packages::OPEN_THUNK_WORDS;
-    let entries = [start, start + 12, start + 4 * close, start + 4 * (close + 3),
-        start + 4 * (close + 6), start + 4 * (close + 14), start + 4 * (close + 20),
-        start + 4 * (close + 30)];
+    let entries = [
+        start,
+        start + 12,
+        start + 4 * close,
+        start + 4 * (close + 3),
+        start + 4 * (close + 6),
+        start + 4 * (close + 14),
+        start + 4 * (close + 20),
+        start + 4 * (close + 30),
+    ];
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
-        let status = Command::new(executable).current_dir(&package).status().unwrap();
+        let status = Command::new(executable)
+            .current_dir(&package)
+            .status()
+            .unwrap();
         assert_eq!(status.code(), Some(42));
         linux_packages::check_file_publication(&package);
     }
@@ -889,7 +928,10 @@ fn self_hosted_linux_process_run_matches_bootstrap() {
     let self_hosted = fs::read(&executable).unwrap();
     let bootstrap = fs::read(image).unwrap();
     let start = self_hosted.len() - RUN_BYTES;
-    assert_eq!(self_hosted[start..], bootstrap[bootstrap.len() - RUN_BYTES..]);
+    assert_eq!(
+        self_hosted[start..],
+        bootstrap[bootstrap.len() - RUN_BYTES..]
+    );
     assert_eq!(self_hosted[176..196], bootstrap[176..196]);
     let calls = branch_link_destinations(&self_hosted, start);
     assert!(calls.contains(&start));
@@ -915,7 +957,10 @@ fn self_hosted_linux_compiler_file_thunks_match_bootstrap() {
                 .args([action, "--target", LINUX]),
         ));
     }
-    let executable = package.join("build").join(LINUX).join("linux-compiler-files");
+    let executable = package
+        .join("build")
+        .join(LINUX)
+        .join("linux-compiler-files");
     let image = fixture.0.join("bootstrap-compiler-files");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
@@ -935,7 +980,11 @@ fn self_hosted_linux_compiler_file_thunks_match_bootstrap() {
     );
     let entries = [start, start + 13 * 4, close, close + 3 * 4];
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     linux_packages::check_compiler_files(&executable, &package);
@@ -960,7 +1009,10 @@ fn self_hosted_linux_image_identity_matches_the_linked_prefix() {
                 .args([action, "--target", LINUX]),
         ));
     }
-    let executable = package.join("build").join(LINUX).join("linux-image-identity");
+    let executable = package
+        .join("build")
+        .join(LINUX)
+        .join("linux-image-identity");
     let image = fixture.0.join("bootstrap-image-identity");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
@@ -977,7 +1029,10 @@ fn self_hosted_linux_image_identity_matches_the_linked_prefix() {
         self_hosted[start..digest],
         bootstrap[bootstrap_digest - THUNK..bootstrap_digest]
     );
-    assert_eq!(self_hosted[digest..], sha256(&self_hosted[..digest]).as_bytes()[..DATA]);
+    assert_eq!(
+        self_hosted[digest..],
+        sha256(&self_hosted[..digest]).as_bytes()[..DATA]
+    );
     assert!(branch_link_destinations(&self_hosted, start).contains(&start));
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -994,30 +1049,45 @@ fn self_hosted_linux_files_provider_matches_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_files(&package);
     let command = |action| {
-        bounded_output(
-            Command::new(&compiler)
-                .current_dir(&package)
-                .args([action, "--offline", "--target", LINUX]),
-        )
+        bounded_output(Command::new(&compiler).current_dir(&package).args([
+            action,
+            "--offline",
+            "--target",
+            LINUX,
+        ]))
     };
     succeed(command("lock"));
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "build",
+            "--locked",
+            "--replay-only",
+            "--target",
+            LINUX,
+        ]),
     ));
     let executable = package.join("build").join(LINUX).join("linux-files");
     let image = fixture.0.join("bootstrap-files");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
             .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
     let self_hosted = fs::read(&executable).unwrap();
     let start = self_hosted.len() - STABLE_PREAD_BYTES;
-    assert_eq!(self_hosted[start..], bootstrap[bootstrap.len() - STABLE_PREAD_BYTES..]);
+    assert_eq!(
+        self_hosted[start..],
+        bootstrap[bootstrap.len() - STABLE_PREAD_BYTES..]
+    );
     assert!(branch_link_destinations(&self_hosted, start).contains(&start));
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
@@ -1028,7 +1098,11 @@ fn self_hosted_linux_files_provider_matches_bootstrap() {
     let unsafe_route = command("check");
     assert!(!unsafe_route.status.success(), "{unsafe_route:?}");
     let error = String::from_utf8_lossy(&unsafe_route.stderr);
-    assert!(error.contains("linux_files.truss") && error.contains("Linux packages do not support host I/O"), "{error}");
+    assert!(
+        error.contains("linux_files.truss")
+            && error.contains("Linux packages do not support host I/O"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1049,16 +1123,26 @@ fn both_compilers_use_the_linux_test_lock_and_baseline() {
         .unwrap();
         for (name, source) in [
             ("checked", "function main() -> UInt8 { 0 }\n"),
-            ("rejected", "function main() -> UInt8 { proof { assert 1 == 2 }; 0 }"),
+            (
+                "rejected",
+                "function main() -> UInt8 { proof { assert 1 == 2 }; 0 }",
+            ),
         ] {
             let package = suite.join("tests").join(name);
             fs::create_dir_all(&package).unwrap();
-            fs::write(package.join("package.truss"), format!("package \"{name}\" {{}}\n")).unwrap();
+            fs::write(
+                package.join("package.truss"),
+                format!("package \"{name}\" {{}}\n"),
+            )
+            .unwrap();
             fs::write(package.join("main.truss"), source).unwrap();
             succeed(bounded_output(
-                Command::new(compiler)
-                    .current_dir(&package)
-                    .args(["lock", "--offline", "--target", LINUX]),
+                Command::new(compiler).current_dir(&package).args([
+                    "lock",
+                    "--offline",
+                    "--target",
+                    LINUX,
+                ]),
             ));
             assert!(!package.join("package.lock").exists());
         }
@@ -1076,14 +1160,33 @@ fn both_compilers_use_the_linux_test_lock_and_baseline() {
         let diagnostics = String::from_utf8_lossy(&initial.stderr);
         for name in ["checked", "rejected"] {
             let expected = format!("test {name}");
-            assert!(diagnostics.lines().any(|line| line == expected), "{stage}: {diagnostics}");
+            assert!(
+                diagnostics.lines().any(|line| line == expected),
+                "{stage}: {diagnostics}"
+            );
         }
-        assert_eq!(succeed(run(&["--affected", "--list"])),
-            b"checked\tcheck\tunchanged\nrejected\treject\tunchanged\n");
-        assert!(suite.join("build").join(LINUX).join(".test-baseline").is_file());
-        assert!(!suite.join("build/aarch64-apple-darwin/.test-baseline").exists());
+        assert_eq!(
+            succeed(run(&["--affected", "--list"])),
+            b"checked\tcheck\tunchanged\nrejected\treject\tunchanged\n"
+        );
+        assert!(
+            suite
+                .join("build")
+                .join(LINUX)
+                .join(".test-baseline")
+                .is_file()
+        );
+        assert!(
+            !suite
+                .join("build/aarch64-apple-darwin/.test-baseline")
+                .exists()
+        );
         assert!(!run(&["--target", LINUX]).status.success());
-        fs::write(suite.join("tests/checked/package.aarch64-unknown-linux-gnu.lock"), "stale\n").unwrap();
+        fs::write(
+            suite.join("tests/checked/package.aarch64-unknown-linux-gnu.lock"),
+            "stale\n",
+        )
+        .unwrap();
         assert!(!run(&["--case", "checked"]).status.success());
     }
 }
@@ -1098,32 +1201,52 @@ fn self_hosted_linux_tcp_provider_matches_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_tcp(&package);
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["lock", "--offline", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "lock",
+            "--offline",
+            "--target",
+            LINUX,
+        ]),
     ));
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "build",
+            "--locked",
+            "--replay-only",
+            "--target",
+            LINUX,
+        ]),
     ));
     let executable = package.join("build").join(LINUX).join("linux-tcp");
     let image = fixture.0.join("bootstrap-tcp");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
             .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
     let self_hosted = fs::read(&executable).unwrap();
     let start = self_hosted.len() - TCP_BYTES;
-    assert_eq!(self_hosted[start..], bootstrap[bootstrap.len() - TCP_BYTES..]);
+    assert_eq!(
+        self_hosted[start..],
+        bootstrap[bootstrap.len() - TCP_BYTES..]
+    );
     let calls = branch_link_destinations(&self_hosted, start);
-    let entries = [0, 14, 17, 20, 27, 30, 33, 39, 45, 50, 55, 58]
-        .map(|words| start + 4 * words);
+    let entries = [0, 14, 17, 20, 27, 30, 33, 39, 45, 50, 55, 58].map(|words| start + 4 * words);
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert_eq!(Command::new(executable).status().unwrap().code(), Some(42));
@@ -1139,27 +1262,44 @@ fn self_hosted_linux_entropy_provider_matches_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_entropy(&package);
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["lock", "--offline", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "lock",
+            "--offline",
+            "--target",
+            LINUX,
+        ]),
     ));
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "build",
+            "--locked",
+            "--replay-only",
+            "--target",
+            LINUX,
+        ]),
     ));
     let executable = package.join("build").join(LINUX).join("linux-entropy");
     let image = fixture.0.join("bootstrap-entropy");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
             .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
     let self_hosted = fs::read(&executable).unwrap();
     let start = self_hosted.len() - ENTROPY_BYTES;
-    assert_eq!(self_hosted[start..], bootstrap[bootstrap.len() - ENTROPY_BYTES..]);
+    assert_eq!(
+        self_hosted[start..],
+        bootstrap[bootstrap.len() - ENTROPY_BYTES..]
+    );
     let calls = branch_link_destinations(&self_hosted, start);
     assert!(calls.contains(&start));
     assert!(calls.iter().all(|&entry| entry <= start));
@@ -1177,15 +1317,22 @@ fn self_hosted_linux_pipe_provider_matches_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_pipe(&package);
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["lock", "--offline", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "lock",
+            "--offline",
+            "--target",
+            LINUX,
+        ]),
     ));
     for action in ["check", "build"] {
         succeed(bounded_output(
-            Command::new(&compiler)
-                .current_dir(&package)
-                .args([action, "--locked", "--replay-only", "--target", LINUX]),
+            Command::new(&compiler).current_dir(&package).args([
+                action,
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+            ]),
         ));
     }
     let executable = package.join("build").join(LINUX).join("linux-pipe");
@@ -1193,7 +1340,14 @@ fn self_hosted_linux_pipe_provider_matches_bootstrap() {
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
             .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
@@ -1204,7 +1358,11 @@ fn self_hosted_linux_pipe_provider_matches_bootstrap() {
     let calls = branch_link_destinations(&self_hosted, start);
     let entries = [start, start + linux_packages::PIPE_OPEN_THUNK_BYTES];
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert!(Command::new(executable).status().unwrap().success());
@@ -1219,23 +1377,40 @@ fn self_hosted_linux_process_workers_match_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_process_workers(&package);
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["lock", "--offline", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "lock",
+            "--offline",
+            "--target",
+            LINUX,
+        ]),
     ));
     for action in ["check", "build"] {
         succeed(bounded_output(
-            Command::new(&compiler)
-                .current_dir(&package)
-                .args([action, "--locked", "--replay-only", "--target", LINUX]),
+            Command::new(&compiler).current_dir(&package).args([
+                action,
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+            ]),
         ));
     }
-    let executable = package.join("build").join(LINUX).join("linux-process-workers");
+    let executable = package
+        .join("build")
+        .join(LINUX)
+        .join("linux-process-workers");
     let image = fixture.0.join("bootstrap-workers");
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
             .current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
@@ -1246,7 +1421,11 @@ fn self_hosted_linux_process_workers_match_bootstrap() {
     let calls = branch_link_destinations(&self_hosted, start);
     let entries = linux_packages::WORKER_THUNK_OFFSETS.map(|offset| start + offset);
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert!(Command::new(executable).status().unwrap().success());
@@ -1261,22 +1440,37 @@ fn self_hosted_linux_rooted_files_match_bootstrap() {
     fs::create_dir(&package).unwrap();
     linux_packages::stage_rooted_files(&package);
     succeed(bounded_output(
-        Command::new(&compiler)
-            .current_dir(&package)
-            .args(["lock", "--offline", "--target", LINUX]),
+        Command::new(&compiler).current_dir(&package).args([
+            "lock",
+            "--offline",
+            "--target",
+            LINUX,
+        ]),
     ));
     for action in ["check", "build"] {
         succeed(bounded_output(
-            Command::new(&compiler)
-                .current_dir(&package)
-                .args([action, "--locked", "--replay-only", "--target", LINUX]),
+            Command::new(&compiler).current_dir(&package).args([
+                action,
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+            ]),
         ));
     }
     let executable = package.join("build").join(LINUX).join("linux-rooted-files");
     let image = fixture.0.join("bootstrap-rooted");
     succeed(bounded_output(
-        Command::new(env!("CARGO_BIN_EXE_truss")).current_dir(&package)
-            .args(["build", "--locked", "--replay-only", "--target", LINUX, "-o"])
+        Command::new(env!("CARGO_BIN_EXE_truss"))
+            .current_dir(&package)
+            .args([
+                "build",
+                "--locked",
+                "--replay-only",
+                "--target",
+                LINUX,
+                "-o",
+            ])
             .arg(&image),
     ));
     let bootstrap = fs::read(image).unwrap();
@@ -1287,7 +1481,11 @@ fn self_hosted_linux_rooted_files_match_bootstrap() {
     let calls = branch_link_destinations_from(&self_hosted, 212..start);
     let entries = linux_packages::ROOTED_THUNK_OFFSETS.map(|offset| start + offset);
     assert!(entries.iter().all(|entry| calls.contains(entry)));
-    assert!(calls.iter().all(|entry| *entry < start || entries.contains(entry)));
+    assert!(
+        calls
+            .iter()
+            .all(|entry| *entry < start || entries.contains(entry))
+    );
 
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     linux_packages::check_rooted_files(&executable, &fixture.0);
@@ -1305,8 +1503,12 @@ fn self_hosted_poll_batch_matches_bootstrap_on_both_targets() {
         fs::create_dir(&package).unwrap();
         linux_packages::stage_poll_batch(&package, target == LINUX);
         succeed(bounded_output(
-            Command::new(&compiler).current_dir(&package)
-                .args(["lock", "--offline", "--target", target]),
+            Command::new(&compiler).current_dir(&package).args([
+                "lock",
+                "--offline",
+                "--target",
+                target,
+            ]),
         ));
         let bootstrap_image = package.join("bootstrap");
         let self_hosted_image = package.join("stage-one");
@@ -1315,12 +1517,25 @@ fn self_hosted_poll_batch_matches_bootstrap_on_both_targets() {
             (bootstrap, &bootstrap_image),
         ] {
             succeed(bounded_output(
-                Command::new(engine).current_dir(&package)
-                    .args(["check", "--locked", "--replay-only", "--target", target]),
+                Command::new(engine).current_dir(&package).args([
+                    "check",
+                    "--locked",
+                    "--replay-only",
+                    "--target",
+                    target,
+                ]),
             ));
             succeed(bounded_output(
-                Command::new(engine).current_dir(&package)
-                    .args(["build", "--locked", "--replay-only", "--target", target, "-o"])
+                Command::new(engine)
+                    .current_dir(&package)
+                    .args([
+                        "build",
+                        "--locked",
+                        "--replay-only",
+                        "--target",
+                        target,
+                        "-o",
+                    ])
                     .arg(output),
             ));
         }
@@ -1331,14 +1546,24 @@ fn self_hosted_poll_batch_matches_bootstrap_on_both_targets() {
                 check_darwin_poll_batch_projection(executable);
             }
             let verify = |candidate: &Path| {
-                bounded_output(Command::new(bootstrap).current_dir(&package)
-                    .args(["verify", "--host", "--image"]).arg(candidate))
+                bounded_output(
+                    Command::new(bootstrap)
+                        .current_dir(&package)
+                        .args(["verify", "--host", "--image"])
+                        .arg(candidate),
+                )
             };
             let report = String::from_utf8(succeed(verify(&self_hosted_image))).unwrap();
-            assert!(report.contains("capacity, alignment and timeout projection for bounded Darwin poll batches"), "{report}");
+            assert!(
+                report.contains(
+                    "capacity, alignment and timeout projection for bounded Darwin poll batches"
+                ),
+                "{report}"
+            );
             let (mut changed, start) = darwin_poll_batch_bytes(&self_hosted_image);
             let timeout_guard = start + 9 * 4;
-            changed[timeout_guard..timeout_guard + 4].copy_from_slice(&0xd503_201f_u32.to_le_bytes());
+            changed[timeout_guard..timeout_guard + 4]
+                .copy_from_slice(&0xd503_201f_u32.to_le_bytes());
             let candidate = package.join("mutated-darwin-poll");
             fs::write(&candidate, changed).unwrap();
             assert!(!verify(&candidate).status.success());
@@ -1358,8 +1583,13 @@ fn self_hosted_poll_batch_matches_bootstrap_on_both_targets() {
 fn darwin_poll_batch_bytes(executable: &Path) -> (Vec<u8>, usize) {
     let image = fs::read(executable).unwrap();
     let prefix: Vec<_> = [0xf100_203f_u32, 0x5400_0183, 0xf102_003f, 0x5400_0148]
-        .into_iter().flat_map(u32::to_le_bytes).collect();
-    let start = image.windows(prefix.len()).position(|window| window == prefix).unwrap();
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let start = image
+        .windows(prefix.len())
+        .position(|window| window == prefix)
+        .unwrap();
     (image, start)
 }
 
@@ -1369,7 +1599,10 @@ fn check_darwin_poll_batch_projection(executable: &Path) {
     let (image, start) = darwin_poll_batch_bytes(executable);
     let mut table = image[start..start + 64].to_vec();
     let call = 44..48;
-    assert_eq!(u32::from_le_bytes(table[call.clone()].try_into().unwrap()) >> 26, 0b100101);
+    assert_eq!(
+        u32::from_le_bytes(table[call.clone()].try_into().unwrap()) >> 26,
+        0b100101
+    );
     table[call].copy_from_slice(&0x9400_0000_u32.to_le_bytes());
     assert_eq!(
         sha256(&table).to_string(),
@@ -1389,19 +1622,36 @@ fn self_hosted_tcp_reactor_loopback_on_both_targets() {
         fs::create_dir(&package).unwrap();
         linux_packages::stage_tcp_reactor(&package, target == LINUX);
         succeed(bounded_output(
-            Command::new(&compiler).current_dir(&package)
-                .args(["lock", "--offline", "--target", target]),
+            Command::new(&compiler).current_dir(&package).args([
+                "lock",
+                "--offline",
+                "--target",
+                target,
+            ]),
         ));
         let c0 = package.join("bootstrap");
         let c2 = package.join("self-hosted");
         for (engine, output) in [(compiler.as_path(), &c2), (bootstrap, &c0)] {
             succeed(bounded_output(
-                Command::new(engine).current_dir(&package)
-                    .args(["check", "--locked", "--replay-only", "--target", target]),
+                Command::new(engine).current_dir(&package).args([
+                    "check",
+                    "--locked",
+                    "--replay-only",
+                    "--target",
+                    target,
+                ]),
             ));
             succeed(bounded_output(
-                Command::new(engine).current_dir(&package)
-                    .args(["build", "--locked", "--replay-only", "--target", target, "-o"])
+                Command::new(engine)
+                    .current_dir(&package)
+                    .args([
+                        "build",
+                        "--locked",
+                        "--replay-only",
+                        "--target",
+                        target,
+                        "-o",
+                    ])
                     .arg(output),
             ));
         }
@@ -1410,16 +1660,22 @@ fn self_hosted_tcp_reactor_loopback_on_both_targets() {
                 succeed(bounded_output(&mut Command::new(executable)));
             }
             let report = String::from_utf8(succeed(bounded_output(
-                Command::new(bootstrap).current_dir(&package)
-                    .args(["verify", "--host", "--image"]).arg(&c2),
-            ))).unwrap();
+                Command::new(bootstrap)
+                    .current_dir(&package)
+                    .args(["verify", "--host", "--image"])
+                    .arg(&c2),
+            )))
+            .unwrap();
             assert!(report.contains("darwin_poll_batch"), "{report}");
         } else {
             let bootstrap_image = fs::read(c0).unwrap();
             let self_hosted = fs::read(c2).unwrap();
             let bytes = linux_packages::POLL_BATCH_THUNK_BYTES;
             let start = self_hosted.len() - bytes;
-            assert_eq!(self_hosted[start..], bootstrap_image[bootstrap_image.len() - bytes..]);
+            assert_eq!(
+                self_hosted[start..],
+                bootstrap_image[bootstrap_image.len() - bytes..]
+            );
             assert!(branch_link_destinations(&self_hosted, start).contains(&start));
         }
     }
@@ -1433,7 +1689,10 @@ fn both_compilers_check_the_http_reactor_wake_latch() {
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     for (target, expected) in [
         ("aarch64-apple-darwin", "c2 HTTP reactor passed"),
-        ("aarch64-unknown-linux-gnu", "checked bounded poll batch link and thunk"),
+        (
+            "aarch64-unknown-linux-gnu",
+            "checked bounded poll batch link and thunk",
+        ),
     ] {
         let report = String::from_utf8(succeed(bounded_output_for(
             Command::new("/bin/sh")

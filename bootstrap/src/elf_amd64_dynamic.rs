@@ -317,10 +317,22 @@ mod tests {
             entry: 0,
             functions: vec![0],
             calls: vec![
-                Call { offset: 0, target: CallTarget::Foreign(Import::TlsEngineCall) },
-                Call { offset: 5, target: CallTarget::Host(Syscall::OpenProfile) },
-                Call { offset: 10, target: CallTarget::Host(Syscall::SocketIpv6Only) },
-                Call { offset: 15, target: CallTarget::Host(Syscall::PollBatch) },
+                Call {
+                    offset: 0,
+                    target: CallTarget::Foreign(Import::TlsEngineCall),
+                },
+                Call {
+                    offset: 5,
+                    target: CallTarget::Host(Syscall::OpenProfile),
+                },
+                Call {
+                    offset: 10,
+                    target: CallTarget::Host(Syscall::SocketIpv6Only),
+                },
+                Call {
+                    offset: 15,
+                    target: CallTarget::Host(Syscall::PollBatch),
+                },
             ],
         };
         let approval = linux_tls_bundle::TargetApproval {
@@ -335,9 +347,11 @@ mod tests {
         let image = link_tls(&object, &approval, source).unwrap();
         verify_tls(&image, &object, &approval, source).unwrap();
         let dependency = b"$ORIGIN/libtruss_tls_engine.so.1\0";
-        assert!(image
-            .windows(dependency.len())
-            .any(|bytes| bytes == dependency));
+        assert!(
+            image
+                .windows(dependency.len())
+                .any(|bytes| bytes == dependency)
+        );
         object.calls[3].target = CallTarget::Host(Syscall::FileSync);
         assert!(link_tls(&object, &approval, source).is_err());
         object.calls[3].target = CallTarget::Foreign(Import::SqliteClose);
@@ -375,11 +389,7 @@ mod tests {
         assert_eq!(read(&image, 64 + 3 * 56 + 32, 8), PAGE as u64);
         let call_thunk = TEXT + object.text.len() + 6;
         assert!(reaches(&image, TEXT, 5, call_thunk));
-        for offset in [
-            call_thunk + 2,
-            tables + 0x660 + 24 + 8,
-            tables + 0x900 + 64,
-        ] {
+        for offset in [call_thunk + 2, tables + 0x660 + 24 + 8, tables + 0x900 + 64] {
             let mut changed = image.clone();
             changed[offset] ^= 1;
             assert!(verify_tls(&changed, &object, &approval, source).is_err());

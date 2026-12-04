@@ -14,5 +14,8 @@ pub(super) const WORDS: &[u32] = &[
     0xd65f_03c0, // ret
     0xd280_0000, // invalid: mov x0, #0
     0xd65f_03c0, // ret
-    0, 0, 0, 0, // digest: reserved for the linker
+    0,
+    0,
+    0,
+    0, // digest: reserved for the linker
 ];

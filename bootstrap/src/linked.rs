@@ -666,7 +666,11 @@ mod tests {
                 .external_calls
                 .into_values()
                 .collect::<Vec<_>>(),
-            [Import::TlsEngineOpen, Import::TlsEngineCall, Import::TlsEngineClose],
+            [
+                Import::TlsEngineOpen,
+                Import::TlsEngineCall,
+                Import::TlsEngineClose
+            ],
         );
         assert_eq!(
             Image::read(&image).unwrap().libraries,
@@ -687,7 +691,11 @@ mod tests {
             ),
             (
                 "bl _SSLCreateContext\nbl _sqlite3_close_v2\nbl _CFRelease\n",
-                vec![Library::CoreFoundation, Library::Security, Library::LibSqlite3],
+                vec![
+                    Library::CoreFoundation,
+                    Library::Security,
+                    Library::LibSqlite3,
+                ],
             ),
         ] {
             let expected = asm::assemble(&format!(

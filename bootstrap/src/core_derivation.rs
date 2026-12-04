@@ -135,9 +135,8 @@ pub fn execute(args: Vec<OsString>) -> Checked<ExitCode> {
     {
         return Err("verify-core accepts only one derivation".into());
     }
-    let name = function.ok_or(
-        "verify-core requires a derivation such as --function or --sha256-stream",
-    )?;
+    let name = function
+        .ok_or("verify-core requires a derivation such as --function or --sha256-stream")?;
     let loaded = inputs.load_checked_lock()?;
     let program = loaded.elaborate()?;
     core_validate::validate(&program).map_err(|err| format!("invalid typed core: {err}"))?;

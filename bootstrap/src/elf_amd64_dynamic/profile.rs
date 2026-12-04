@@ -2,9 +2,7 @@
 
 //! Ordered native symbols and local call routes for the SQLite profiles.
 
-use crate::{
-    elf_amd64::Syscall, host::Import, linux_sqlite_bundle::Profile,
-};
+use crate::{elf_amd64::Syscall, host::Import, linux_sqlite_bundle::Profile};
 
 use super::sqlite_adapters::{ADAPTERS, Adapter};
 
@@ -59,10 +57,21 @@ fn allowed_host(profile: Profile, binding: Syscall) -> bool {
         | (Profile::Tool, Syscall::Write | Syscall::WriteDescriptor)
         | (
             Profile::Shared,
-            Syscall::Map | Syscall::Unmap | Syscall::Read | Syscall::ReadDescriptor | Syscall::Close
-            | Syscall::PipeCreate | Syscall::PipeWrite | Syscall::ProcessFork | Syscall::ProcessWait
-            | Syscall::ProcessTerminate | Syscall::ProcessIdentity | Syscall::ProcessParent
-            | Syscall::BlockTermination | Syscall::TerminationPending | Syscall::ProcessPause,
+            Syscall::Map
+            | Syscall::Unmap
+            | Syscall::Read
+            | Syscall::ReadDescriptor
+            | Syscall::Close
+            | Syscall::PipeCreate
+            | Syscall::PipeWrite
+            | Syscall::ProcessFork
+            | Syscall::ProcessWait
+            | Syscall::ProcessTerminate
+            | Syscall::ProcessIdentity
+            | Syscall::ProcessParent
+            | Syscall::BlockTermination
+            | Syscall::TerminationPending
+            | Syscall::ProcessPause,
         ) => true,
         _ => false,
     }
@@ -147,33 +156,34 @@ impl Scope {
     pub(super) fn allowed_host(self, binding: Syscall) -> bool {
         match self {
             Self::Sqlite(profile) => allowed_host(profile, binding),
-            Self::Tls => matches!(
-                binding,
-                Syscall::Read
-                    | Syscall::ReadDescriptor
-                    | Syscall::Write
-                    | Syscall::WriteDescriptor
-                    | Syscall::ArgumentCount
-                    | Syscall::CopyArgument
-                    | Syscall::ClockMonotonic
-                    | Syscall::Close
-                    | Syscall::Map
-                    | Syscall::Unmap
-                    | Syscall::ProcessTerminate
-                    | Syscall::ProcessIdentity
-                    | Syscall::BlockTermination
-                    | Syscall::TerminationPending
-                    | Syscall::ProcessWait
-                    | Syscall::Entropy
-                    | Syscall::ProcessPause
-                    | Syscall::ReadAt
-                    | Syscall::RegularLength
-                    | Syscall::RootedOpen
-                    | Syscall::PipeCreate
-                    | Syscall::PipeWrite
-                    | Syscall::ProcessFork
-                    | Syscall::ProcessParent
-            ) || matches!(
+            Self::Tls => {
+                matches!(
+                    binding,
+                    Syscall::Read
+                        | Syscall::ReadDescriptor
+                        | Syscall::Write
+                        | Syscall::WriteDescriptor
+                        | Syscall::ArgumentCount
+                        | Syscall::CopyArgument
+                        | Syscall::ClockMonotonic
+                        | Syscall::Close
+                        | Syscall::Map
+                        | Syscall::Unmap
+                        | Syscall::ProcessTerminate
+                        | Syscall::ProcessIdentity
+                        | Syscall::BlockTermination
+                        | Syscall::TerminationPending
+                        | Syscall::ProcessWait
+                        | Syscall::Entropy
+                        | Syscall::ProcessPause
+                        | Syscall::ReadAt
+                        | Syscall::RegularLength
+                        | Syscall::RootedOpen
+                        | Syscall::PipeCreate
+                        | Syscall::PipeWrite
+                        | Syscall::ProcessFork
+                        | Syscall::ProcessParent
+                ) || matches!(
                     binding,
                     Syscall::OpenRead
                         | Syscall::OpenProfile
@@ -191,7 +201,8 @@ impl Scope {
                         | Syscall::SocketShutdown
                         | Syscall::SocketPoll
                         | Syscall::PollBatch
-                ),
+                )
+            }
         }
     }
 

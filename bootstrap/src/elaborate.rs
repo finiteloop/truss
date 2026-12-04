@@ -315,7 +315,9 @@ fn collect_externals<'a>(
                 )
             })
         {
-            return Err("Rustls TLS engine imports require the approved provider definition".into());
+            return Err(
+                "Rustls TLS engine imports require the approved provider definition".into(),
+            );
         }
         let signature = Signature::new(function, types, &TypeAliases::new())?;
         signature.check_external(import)?;

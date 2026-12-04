@@ -674,12 +674,7 @@ fn verify_scoped_header(
     if &image[INTERP..INTERP + INTERPRETER.len()] != INTERPRETER {
         return Err("unexpected scoped Linux ELF interpreter".into());
     }
-    let exit_entry = [
-        BL | (4 + entry / 4),
-        0xd280_0ba8,
-        0xd400_0001,
-        0xd420_0000,
-    ];
+    let exit_entry = [BL | (4 + entry / 4), 0xd280_0ba8, 0xd400_0001, 0xd420_0000];
     if capture_startup(tables)
         .into_iter()
         .chain(exit_entry)

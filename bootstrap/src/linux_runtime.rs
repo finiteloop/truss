@@ -24,22 +24,22 @@ mod pipe;
 mod poll_batch;
 #[path = "linux_process.rs"]
 mod process;
-#[path = "linux_spawn_stdio.rs"]
-mod spawn_stdio;
 #[path = "linux_publish.rs"]
 mod publish;
 #[path = "linux_rooted.rs"]
 mod rooted;
+#[path = "linux_signal.rs"]
+mod signal;
+#[path = "linux_spawn_stdio.rs"]
+mod spawn_stdio;
 #[path = "linux_store.rs"]
 mod store;
 #[path = "linux_tcp.rs"]
 mod tcp;
-#[path = "linux_udp.rs"]
-mod udp;
-#[path = "linux_signal.rs"]
-mod signal;
 #[path = "linux_threads.rs"]
 mod threads;
+#[path = "linux_udp.rs"]
+mod udp;
 #[path = "linux_workers.rs"]
 mod workers;
 
@@ -336,18 +336,35 @@ impl Binding {
             | Self::FileResize
             | Self::Stat
             | Self::Getdents => Scope::DescriptorIo,
-            Self::RenamePath | Self::UnlinkPath | Self::MkdirPath | Self::FileMode => Scope::Publication,
+            Self::RenamePath | Self::UnlinkPath | Self::MkdirPath | Self::FileMode => {
+                Scope::Publication
+            }
             Self::Argc | Self::Argv => Scope::ProcessArguments,
             Self::RunProcess => Scope::ProcessRun,
             Self::DescriptorPath => Scope::DescriptorPath,
             Self::ImageIdentity => Scope::ImageIdentity,
-            Self::Socket | Self::Bind | Self::Listen | Self::Accept | Self::Connect
-            | Self::SocketName | Self::Receive | Self::Send | Self::SocketReuse
-            | Self::SocketIpv6Only | Self::SocketError | Self::Shutdown | Self::Poll => Scope::Tcp,
+            Self::Socket
+            | Self::Bind
+            | Self::Listen
+            | Self::Accept
+            | Self::Connect
+            | Self::SocketName
+            | Self::Receive
+            | Self::Send
+            | Self::SocketReuse
+            | Self::SocketIpv6Only
+            | Self::SocketError
+            | Self::Shutdown
+            | Self::Poll => Scope::Tcp,
             Self::Entropy => Scope::Entropy,
             Self::PipeOpen | Self::PipeWrite => Scope::Pipe,
-            Self::WorkerFork | Self::WorkerWait | Self::WorkerTerminate | Self::WorkerIdentity
-            | Self::WorkerParent | Self::WorkerBlockTermination | Self::WorkerTerminationPending
+            Self::WorkerFork
+            | Self::WorkerWait
+            | Self::WorkerTerminate
+            | Self::WorkerIdentity
+            | Self::WorkerParent
+            | Self::WorkerBlockTermination
+            | Self::WorkerTerminationPending
             | Self::WorkerPause => Scope::ProcessWorkers,
             Self::RootOpen | Self::RootRename | Self::RootUnlink => Scope::Rooted,
             Self::PollBatch => Scope::PollBatch,

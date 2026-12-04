@@ -699,17 +699,26 @@ impl Import {
             Self::TlsEngineOpen => "_truss_tls_engine_open",
             Self::TlsEngineCall => "_truss_tls_engine_call",
             Self::TlsEngineClose => "_truss_tls_engine_close",
-            Self::LinuxGetdents64 | Self::LinuxProcessRun | Self::LinuxStableReadAt
-            | Self::LinuxPipeWrite | Self::LinuxProcessPause | Self::LinuxPollBatch => return None,
+            Self::LinuxGetdents64
+            | Self::LinuxProcessRun
+            | Self::LinuxStableReadAt
+            | Self::LinuxPipeWrite
+            | Self::LinuxProcessPause
+            | Self::LinuxPollBatch => return None,
             Self::DarwinEnvFind | Self::LinuxEnvFind | Self::EnvValueByte => return None,
-            Self::DarwinSubprocessReplace | Self::LinuxSubprocessReplace | Self::LinuxSubprocessSpawnStdio
+            Self::DarwinSubprocessReplace
+            | Self::LinuxSubprocessReplace
+            | Self::LinuxSubprocessSpawnStdio
             | Self::DarwinSubprocessSpawnStdio => return None,
             Self::PosixSpawnActionsInit => "_posix_spawn_file_actions_init",
             Self::PosixSpawnActionsDup2 => "_posix_spawn_file_actions_adddup2",
             Self::PosixSpawnActionsDestroy => "_posix_spawn_file_actions_destroy",
             Self::DarwinUdpSendTo => "_sendto",
             Self::DarwinUdpRecvMsg => "_recvmsg",
-            Self::LinuxUdpSocket | Self::LinuxUdpSendTo | Self::LinuxUdpRecvMsg | Self::LinuxUnixSocket => return None,
+            Self::LinuxUdpSocket
+            | Self::LinuxUdpSendTo
+            | Self::LinuxUdpRecvMsg
+            | Self::LinuxUnixSocket => return None,
             Self::SignalMask => "_pthread_sigmask",
             Self::SignalTakePending => "_sigwait",
             Self::LinuxSqliteVersion => "_sqlite3_libversion_number",
@@ -737,7 +746,9 @@ impl Import {
 
     pub const fn library(self) -> Library {
         match self {
-            Self::TlsEngineOpen | Self::TlsEngineCall | Self::TlsEngineClose => Library::LibTlsEngine,
+            Self::TlsEngineOpen | Self::TlsEngineCall | Self::TlsEngineClose => {
+                Library::LibTlsEngine
+            }
             Self::SqliteOpenMemory
             | Self::SqlitePrepareOne
             | Self::SqliteOpenV2
@@ -827,7 +838,9 @@ impl Import {
         let name = match self {
             Self::BindIpv4 | Self::BindIpv6 | Self::BindUnix => "bind.socket-address",
             Self::GetSocketNameIpv4 | Self::GetSocketNameIpv6 => "getsockname.socket-address",
-            Self::SocketConnect | Self::SocketConnectIpv6 | Self::SocketConnectUnix => "connect.socket-address",
+            Self::SocketConnect | Self::SocketConnectIpv6 | Self::SocketConnectUnix => {
+                "connect.socket-address"
+            }
             Self::SetSocketReuse | Self::SetIpv6Only => "setsockopt.socket-option",
             _ => return self.assumption(),
         };
@@ -1093,7 +1106,9 @@ impl Import {
                 writes: &[1, 2],
                 projections: &[],
             },
-            Self::PosixSpawnActionsInit | Self::PosixSpawnActionsDup2 | Self::PosixSpawnActionsDestroy => return None,
+            Self::PosixSpawnActionsInit
+            | Self::PosixSpawnActionsDup2
+            | Self::PosixSpawnActionsDestroy => return None,
             Self::LinuxSubprocessSpawnStdio | Self::DarwinSubprocessSpawnStdio => Abi {
                 params: &[BYTES, BYTES, BYTES, WORD],
                 result: UINT32,
@@ -1279,9 +1294,10 @@ impl Import {
                 projections: &[],
             },
             Self::SocketPoll => scalar_abi(&[UINT32, MODE, UINT32], UINT32),
-            Self::SocketNonblocking | Self::ProcessPause | Self::LinuxProcessPause | Self::SocketShutdownWrite => {
-                scalar_abi(&[UINT32], UINT32)
-            }
+            Self::SocketNonblocking
+            | Self::ProcessPause
+            | Self::LinuxProcessPause
+            | Self::SocketShutdownWrite => scalar_abi(&[UINT32], UINT32),
             Self::ProcessFork
             | Self::ProcessIdentity
             | Self::ProcessParent
@@ -1309,9 +1325,7 @@ impl Import {
                 writes: &[2],
                 projections: &[],
             },
-            Self::TlsEngineClose => {
-                scalar_abi(&[WORD], Ty::Unit)
-            }
+            Self::TlsEngineClose => scalar_abi(&[WORD], Ty::Unit),
             Self::Entropy => Abi {
                 params: &[MUTABLE_BYTES],
                 result: UINT32,

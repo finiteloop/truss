@@ -36,8 +36,7 @@ fn prepare(root: &Path, alternate: bool) {
 
 fn stage(root: &Path, alternate: bool) {
     if alternate {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../library/crypto/sha256/inline");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/crypto/sha256/inline");
         let provider = root.join("packages/truss/alternate-sha256/1.0.0");
         fs::create_dir_all(&provider).unwrap();
         let manifest = fs::read_to_string(source.join("package.truss")).unwrap();

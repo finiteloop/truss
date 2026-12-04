@@ -1,5 +1,6 @@
 // Copyright Bret Taylor
 
+mod amd64_codegen;
 mod artifact;
 mod asm;
 mod caller_derivation;
@@ -9,7 +10,6 @@ mod core_derivation;
 mod core_validate;
 mod diagnostic;
 mod elaborate;
-mod amd64_codegen;
 mod elf_amd64;
 mod elf_amd64_dynamic;
 mod elf_exec;
@@ -226,11 +226,22 @@ fn execute(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, String>
         Some("test") => return package_tests::execute(args.into_iter()),
         Some("format") => return format_command::execute(&args),
         Some("verify") => Action::Verify,
-        Some("verify-native") if args.first().is_some_and(|arg| {
-            matches!(arg.to_str(), Some("--linux-sqlite-probe" | "--linux-sqlite-lifecycle"
-                | "--linux-sqlite-query" | "--linux-sqlite-shared" | "--linux-sqlite-tool"
-                | "--linux-tls-engine" | "--compiler"))
-        }) => {
+        Some("verify-native")
+            if args.first().is_some_and(|arg| {
+                matches!(
+                    arg.to_str(),
+                    Some(
+                        "--linux-sqlite-probe"
+                            | "--linux-sqlite-lifecycle"
+                            | "--linux-sqlite-query"
+                            | "--linux-sqlite-shared"
+                            | "--linux-sqlite-tool"
+                            | "--linux-tls-engine"
+                            | "--compiler"
+                    )
+                )
+            }) =>
+        {
             return compile_native_bundle(Action::Verify, &args);
         }
         Some("verify-native") => return native_dependencies::execute(&args),
@@ -266,18 +277,29 @@ fn compile_native_bundle(action: Action, args: &[OsString]) -> Result<ExitCode, 
         _ => (None, args),
     };
     let (stage, args) = match args {
-        [flag, arguments @ ..] if flag == "--linux-sqlite-probe" =>
-            (NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Version), arguments),
-        [flag, arguments @ ..] if flag == "--linux-sqlite-lifecycle" =>
-            (NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Lifecycle), arguments),
-        [flag, arguments @ ..] if flag == "--linux-sqlite-query" =>
-            (NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Query), arguments),
-        [flag, arguments @ ..] if flag == "--linux-sqlite-shared" =>
-            (NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Shared), arguments),
-        [flag, arguments @ ..] if flag == "--linux-sqlite-tool" =>
-            (NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Tool), arguments),
-        [flag, arguments @ ..] if flag == "--linux-tls-engine" =>
-            (NativeBuild::LinuxTls, arguments),
+        [flag, arguments @ ..] if flag == "--linux-sqlite-probe" => (
+            NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Version),
+            arguments,
+        ),
+        [flag, arguments @ ..] if flag == "--linux-sqlite-lifecycle" => (
+            NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Lifecycle),
+            arguments,
+        ),
+        [flag, arguments @ ..] if flag == "--linux-sqlite-query" => (
+            NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Query),
+            arguments,
+        ),
+        [flag, arguments @ ..] if flag == "--linux-sqlite-shared" => (
+            NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Shared),
+            arguments,
+        ),
+        [flag, arguments @ ..] if flag == "--linux-sqlite-tool" => (
+            NativeBuild::LinuxSqlite(linux_sqlite_bundle::Profile::Tool),
+            arguments,
+        ),
+        [flag, arguments @ ..] if flag == "--linux-tls-engine" => {
+            (NativeBuild::LinuxTls, arguments)
+        }
         _ => match &compiler {
             Some(path) => (NativeBuild::SelfHosted(path.clone()), args),
             None => (NativeBuild::Bootstrap, args),
@@ -295,7 +317,11 @@ fn compile_native_bundle(action: Action, args: &[OsString]) -> Result<ExitCode, 
                 | (NativeBuild::LinuxSqlite(_) | NativeBuild::LinuxTls, Target::LinuxAmd64) => {
                     (target, args)
                 }
-                _ => return Err("native profile is unavailable for the requested Linux target".into()),
+                _ => {
+                    return Err(
+                        "native profile is unavailable for the requested Linux target".into(),
+                    );
+                }
             }
         }
         _ => (Target::LinuxArm64, args),
@@ -327,18 +353,23 @@ fn compile_native_bundle(action: Action, args: &[OsString]) -> Result<ExitCode, 
                 target.lock_name(false),
                 target.lock_name(true),
             ])
-            .any(|reserved| reserved.as_bytes().eq_ignore_ascii_case(image.as_encoded_bytes()))
+            .any(|reserved| {
+                reserved
+                    .as_bytes()
+                    .eq_ignore_ascii_case(image.as_encoded_bytes())
+            })
     {
         return Err("native output would replace a reserved Linux bundle file".into());
     }
     let mut options = Vec::new();
     if linux {
-        options.extend([
-            OsString::from("--target"),
-            OsString::from(target.name()),
-        ]);
+        options.extend([OsString::from("--target"), OsString::from(target.name())]);
     }
-    let image_option = if action == Action::Verify { "--image" } else { "-o" };
+    let image_option = if action == Action::Verify {
+        "--image"
+    } else {
+        "-o"
+    };
     options.extend([
         OsString::from(image_option),
         output.into_os_string(),
@@ -374,7 +405,9 @@ fn prepare_installed_build(args: Vec<OsString>) -> Result<ExitCode, String> {
 }
 
 fn prepare_build(options: &Options) -> Result<(), String> {
-    if matches!(options.action, Action::Check | Action::Build | Action::Run) && options.overrides.is_empty() {
+    if matches!(options.action, Action::Check | Action::Build | Action::Run)
+        && options.overrides.is_empty()
+    {
         let allow_git = matches!(options.action, Action::Build | Action::Run)
             && !options.offline
             && !options.replay_only;
@@ -391,7 +424,10 @@ fn verify_package_update(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn compile_batch(mut args: impl Iterator<Item = OsString>, prepare_only: bool) -> Result<ExitCode, String> {
+fn compile_batch(
+    mut args: impl Iterator<Item = OsString>,
+    prepare_only: bool,
+) -> Result<ExitCode, String> {
     let action = match args.next().as_deref().and_then(|arg| arg.to_str()) {
         Some("check") => Action::Check,
         Some("build") => Action::Build,
@@ -647,21 +683,35 @@ fn compile_loaded_package(
         let report = if let Some(NativeBuild::LinuxSqlite(profile)) = options.native_build {
             let directory = image.parent().ok_or("expected a SQLite native bundle")?;
             let approval = linux_sqlite_bundle::approve_for_target(
-                directory, loaded.lock_id, profile, inputs.target,
+                directory,
+                loaded.lock_id,
+                profile,
+                inputs.target,
             )?;
             let report = native::verify_linux_sqlite(
-                &image, &program, loaded.source_id, &approval, producer,
+                &image,
+                &program,
+                loaded.source_id,
+                &approval,
+                producer,
             )?;
             if linux_sqlite_bundle::approve_for_target(
-                directory, loaded.lock_id, profile, inputs.target,
-            )? != approval {
+                directory,
+                loaded.lock_id,
+                profile,
+                inputs.target,
+            )? != approval
+            {
                 return Err("SQLite native approval changed during verification".into());
             }
             report
         } else if let Some(NativeBuild::LinuxTls) = options.native_build {
-            let directory = image.parent().ok_or("expected a Linux TLS bundle directory")?;
+            let directory = image
+                .parent()
+                .ok_or("expected a Linux TLS bundle directory")?;
             let approval = approved_linux_tls(loaded, directory, inputs.target)?;
-            let report = native::verify_linux_tls(&image, &program, loaded.source_id, &approval, producer)?;
+            let report =
+                native::verify_linux_tls(&image, &program, loaded.source_id, &approval, producer)?;
             if approved_linux_tls(loaded, directory, inputs.target)? != approval {
                 return Err("Linux TLS approval changed during verification".into());
             }
@@ -704,7 +754,10 @@ fn compile_loaded_package(
         return Ok(ExitCode::SUCCESS);
     }
     let default_output = options.output.is_none();
-    let publish_native_receipt = matches!(options.native_build, Some(NativeBuild::LinuxSqlite(_) | NativeBuild::LinuxTls));
+    let publish_native_receipt = matches!(
+        options.native_build,
+        Some(NativeBuild::LinuxSqlite(_) | NativeBuild::LinuxTls)
+    );
     let destination = match options.output {
         Some(path) => absolute_path(path)?,
         None => build_directory.join(&inputs.name),
@@ -716,23 +769,40 @@ fn compile_loaded_package(
             .parent()
             .ok_or("expected a SQLite native bundle output file")?;
         let approval = linux_sqlite_bundle::approve_for_target(
-            directory, loaded.lock_id, profile, inputs.target,
+            directory,
+            loaded.lock_id,
+            profile,
+            inputs.target,
         )?;
         let (executable, image) = native::link_linux_sqlite(
-            &program, loaded.source_id, &destination, &approval, producer,
+            &program,
+            loaded.source_id,
+            &destination,
+            &approval,
+            producer,
         )?;
         if linux_sqlite_bundle::approve_for_target(
-            directory, loaded.lock_id, profile, inputs.target,
-        )? != approval {
+            directory,
+            loaded.lock_id,
+            profile,
+            inputs.target,
+        )? != approval
+        {
             return Err("SQLite native approval changed during compilation".into());
         }
         linux_report = Some((approval.evidence.lock, approval.evidence.package, image));
         executable
     } else if let Some(NativeBuild::LinuxTls) = options.native_build {
-        let directory = destination.parent().ok_or("expected a Linux TLS bundle output file")?;
+        let directory = destination
+            .parent()
+            .ok_or("expected a Linux TLS bundle output file")?;
         let approval = approved_linux_tls(loaded, directory, inputs.target)?;
         let (executable, image) = native::link_linux_tls(
-            &program, loaded.source_id, &destination, &approval, producer,
+            &program,
+            loaded.source_id,
+            &destination,
+            &approval,
+            producer,
         )?;
         if approved_linux_tls(loaded, directory, inputs.target)? != approval {
             return Err("Linux TLS approval changed during compilation".into());
@@ -804,7 +874,9 @@ fn compile_loaded_package(
         approval.report(image);
     }
     if let Some((native_lock, package_lock, image)) = linux_report {
-        println!("native-lock-sha256 {native_lock}\npackage-lock-sha256 {package_lock}\nimage-sha256 {image}");
+        println!(
+            "native-lock-sha256 {native_lock}\npackage-lock-sha256 {package_lock}\nimage-sha256 {image}"
+        );
     }
     if let Some(cache) = &mut cache {
         publish_proof_work(cache, &work_path, loaded, options.proof_work_stats);
@@ -823,9 +895,13 @@ fn approved_linux_tls(
     directory: &Path,
     target: Target,
 ) -> Result<linux_tls_bundle::TargetApproval, String> {
-    if !loaded.bindings.iter().any(|binding| native_dependencies::approved_rustls_engine(
-        &binding.contract_scope, &binding.provider_scope, binding.provider_definition_id,
-    )) {
+    if !loaded.bindings.iter().any(|binding| {
+        native_dependencies::approved_rustls_engine(
+            &binding.contract_scope,
+            &binding.provider_scope,
+            binding.provider_definition_id,
+        )
+    }) {
         return Err("Linux TLS build requires the exact approved Linux provider".into());
     }
     linux_tls_bundle::approve_engine_for_target(directory, loaded.lock_id, target)
@@ -1273,7 +1349,8 @@ impl Options {
                 "Linux verification requires the complete import-free image"
             } else {
                 "amd64 verification requires the complete ELF image"
-            }.into());
+            }
+            .into());
         }
         if action == Action::Symbolize && image.is_none() {
             return Err("symbolize requires --image".into());

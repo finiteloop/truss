@@ -73,9 +73,7 @@ pub(crate) fn generate_sqlite(program: &Program, profile: Profile) -> Result<Obj
     generate_for(program, Linkage::Sqlite(profile))
 }
 
-pub(crate) fn generate_tls(
-    program: &Program,
-) -> Result<Object, String> {
+pub(crate) fn generate_tls(program: &Program) -> Result<Object, String> {
     generate_for(program, Linkage::Tls)
 }
 
@@ -1215,7 +1213,10 @@ impl Writer<'_> {
 
     fn call(&mut self, callee: Callee, args: &[Expr], depth: usize) -> Result<(), String> {
         if self.linkage == Linkage::Tls
-            && matches!(callee, Callee::External(Import::BindUnix | Import::SocketConnectUnix))
+            && matches!(
+                callee,
+                Callee::External(Import::BindUnix | Import::SocketConnectUnix)
+            )
         {
             // The physical bind/connect thunks also serve the Unix socket ABI.
             // Reject that logical alias before checking the emitted call slots.
@@ -1734,7 +1735,6 @@ impl Writer<'_> {
         }
         Ok(())
     }
-
 }
 
 #[cfg(test)]

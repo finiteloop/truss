@@ -204,8 +204,13 @@ pub(crate) fn verify(image: &[u8], expected: &ObjectCode) -> Result<VerifiedImag
             linux_runtime::Scope::Mutexes => mutexes = true,
         }
         open_path |= matches!(kind, linux_runtime::Binding::OpenFd);
-        use linux_runtime::Binding::{FileResize, FileSync, Getdents, ReadAt, StableReadAt, Stat, WriteAt};
-        file_operations |= matches!(kind, ReadAt | StableReadAt | WriteAt | FileSync | FileResize);
+        use linux_runtime::Binding::{
+            FileResize, FileSync, Getdents, ReadAt, StableReadAt, Stat, WriteAt,
+        };
+        file_operations |= matches!(
+            kind,
+            ReadAt | StableReadAt | WriteAt | FileSync | FileResize
+        );
         stable_read_at |= matches!(kind, StableReadAt);
         descriptor_stat |= matches!(kind, Stat);
         directory_batches |= matches!(kind, Getdents);

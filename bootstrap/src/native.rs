@@ -12,15 +12,9 @@ use std::{
 use truss::digest::{Digest, sha256};
 
 use crate::{
-    artifact, asm, core_codegen, elf_exec,
-    host::Import,
-    ir::Program,
-    linked, linked_elf, macho_exec,
-    native_dependencies,
-    native_evidence, native_validate,
-    package::Loaded,
-    target::Target,
-    verify_image::native_host,
+    artifact, asm, core_codegen, elf_exec, host::Import, ir::Program, linked, linked_elf,
+    macho_exec, native_dependencies, native_evidence, native_validate, package::Loaded,
+    target::Target, verify_image::native_host,
 };
 
 const EVIDENCE: &[u8] = b"TRUSS\0\0\x03";
@@ -68,7 +62,10 @@ pub(crate) fn link_linux(
     stage_checked_linux_image(&image, &compiled.code, destination)
 }
 
-pub(crate) fn link_linux_amd64(program: &Program, destination: &Path) -> Result<Executable, String> {
+pub(crate) fn link_linux_amd64(
+    program: &Program,
+    destination: &Path,
+) -> Result<Executable, String> {
     let code = crate::amd64_codegen::generate(program)?;
     let image = crate::elf_amd64::link(&code)?;
     crate::linked_elf_amd64::verify(&image, &code)?;
@@ -76,14 +73,21 @@ pub(crate) fn link_linux_amd64(program: &Program, destination: &Path) -> Result<
 }
 
 pub(crate) fn verify_linux_amd64(
-    path: &Path, program: &Program, lock: Digest, source: Digest,
+    path: &Path,
+    program: &Program,
+    lock: Digest,
+    source: Digest,
 ) -> Result<String, String> {
     use crate::elf_amd64::{CallTarget, Syscall};
 
     let code = crate::amd64_codegen::generate(program)?;
     let image = artifact::read_bytes(path)?;
     crate::linked_elf_amd64::verify(&image, &code)?;
-    let uses = |binding| code.calls.iter().any(|call| call.target == CallTarget::Host(binding));
+    let uses = |binding| {
+        code.calls
+            .iter()
+            .any(|call| call.target == CallTarget::Host(binding))
+    };
     let descriptor_path = if uses(Syscall::StoreDescriptorPath) {
         "\nchecked workspace descriptor path link and thunk\npremise Linux procfs maps /proc/self/fd entries to the live descriptors, and readlinkat writes at most the offered path extent"
     } else {
@@ -105,7 +109,8 @@ pub(crate) fn verify_linux_amd64(
     };
     Ok(format!(
         "verified complete amd64 ELF image\ntarget {}\npackage-lock-sha256 {lock}\nsource-sha256 {source}\nimage-sha256 {}{descriptor_path}{threads}{synchronization}",
-        Target::LinuxAmd64.name(), sha256(&image),
+        Target::LinuxAmd64.name(),
+        sha256(&image),
     ))
 }
 
@@ -141,7 +146,9 @@ impl LinuxCompiler<'_> {
         if self.replay_only {
             command.arg("--replay-only");
         }
-        let status = command.status().map_err(|error| io_error(self.compiler, error))?;
+        let status = command
+            .status()
+            .map_err(|error| io_error(self.compiler, error))?;
         if !status.success() {
             return Err(format!("static Linux image rebuild exited with {status}"));
         }
@@ -152,11 +159,16 @@ impl LinuxCompiler<'_> {
             || image.get(16..18) != Some(&2u16.to_le_bytes())
             || image.get(18..20) != Some(&machine.to_le_bytes())
         {
-            return Err("reproduced image is not an ELF64 executable for the selected target".into());
+            return Err(
+                "reproduced image is not an ELF64 executable for the selected target".into(),
+            );
         }
         Ok(format!(
             "reproduced complete Linux ELF image\ntarget {}\npackage-lock-sha256 {}\nsource-sha256 {}\nimage-sha256 {}\nscope byte equality under the supplied compiler\npremises supplied compiler's source and proof checking, lowering, and ELF emission",
-            target.name(), loaded.lock_id, loaded.source_id, sha256(&image),
+            target.name(),
+            loaded.lock_id,
+            loaded.source_id,
+            sha256(&image),
         ))
     }
 
@@ -191,17 +203,28 @@ impl LinuxCompiler<'_> {
         if self.replay_only {
             command.arg("--replay-only");
         }
-        let status = command.status().map_err(|error| io_error(self.compiler, error))?;
+        let status = command
+            .status()
+            .map_err(|error| io_error(self.compiler, error))?;
         if !status.success() {
-            return Err(format!("self-hosted {architecture} native candidate build exited with {status}"));
+            return Err(format!(
+                "self-hosted {architecture} native candidate build exited with {status}"
+            ));
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            if candidate.symlink_metadata().map_err(|error| io_error(&candidate, error))?
-                .permissions().mode() & 0o111 != 0
+            if candidate
+                .symlink_metadata()
+                .map_err(|error| io_error(&candidate, error))?
+                .permissions()
+                .mode()
+                & 0o111
+                != 0
             {
-                return Err(format!("self-hosted {architecture} native candidate must be nonexecutable"));
+                return Err(format!(
+                    "self-hosted {architecture} native candidate must be nonexecutable"
+                ));
             }
         }
         let maximum = crate::elf_amd64::MAX_TEXT + 3 * 65536;
@@ -358,11 +381,18 @@ pub(crate) fn verify_linux_tls(
     let architecture = match (approval.target, producer) {
         (target @ (Target::LinuxAmd64 | Target::LinuxArm64), Some(producer)) => {
             let temporary = std::env::temp_dir().join("truss-tls-verify");
-            let (regenerated, _) = link_linux_tls(program, source, &temporary, approval, Some(producer))?;
+            let (regenerated, _) =
+                link_linux_tls(program, source, &temporary, approval, Some(producer))?;
             if artifact::read_bytes(&regenerated.path)? != image {
-                return Err("self-hosted TLS image differs from the regenerated sealed candidate".into());
+                return Err(
+                    "self-hosted TLS image differs from the regenerated sealed candidate".into(),
+                );
             }
-            if target == Target::LinuxAmd64 { "self-hosted amd64" } else { "self-hosted ARM64" }
+            if target == Target::LinuxAmd64 {
+                "self-hosted amd64"
+            } else {
+                "self-hosted ARM64"
+            }
         }
         (Target::LinuxAmd64, None) => {
             let code = crate::amd64_codegen::generate_tls(program)?;
@@ -378,7 +408,10 @@ pub(crate) fn verify_linux_tls(
     };
     Ok(format!(
         "verified complete {architecture} TLS ELF image\ntarget {}\nnative-lock-sha256 {}\npackage-lock-sha256 {}\nsource-sha256 {source}\nimage-sha256 {}",
-        approval.target.name(), evidence.lock, evidence.package, sha256(&image),
+        approval.target.name(),
+        evidence.lock,
+        evidence.package,
+        sha256(&image),
     ))
 }
 
