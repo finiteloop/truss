@@ -32,11 +32,11 @@ function compare_contiguous_receipts(wire: &Slice<UInt8>, limit: UnsignedWord, u
     ensures left.committed == right.committed and left.eof == right.eof
         and same_sequence(byte_window(captured_bytes(transcript), left.published, left.committed),
             byte_window(captured_bytes(transcript), to_natural(left.published) + left.committed + right.published, right.committed))
-        and same_sequence(byte_window(captured_bytes(transcript), left.committed, left.published - left.committed),
-            byte_window(wire, left.committed, left.published - left.committed))
-        and same_sequence(byte_window(captured_bytes(transcript),
-            to_natural(left.published) + left.committed + right.committed, right.published - right.committed),
-            byte_window(wire, right.committed, right.published - right.committed))
+    and same_sequence(byte_window(captured_bytes(transcript), left.committed, left.published - left.committed),
+        byte_window(wire, left.committed, left.published - left.committed))
+    and same_sequence(byte_window(captured_bytes(transcript),
+        to_natural(left.published) + left.committed + right.committed, right.published - right.committed),
+        byte_window(wire, right.committed, right.published - right.committed))
     and (match result {
         FetchComplete => (if until_eof { wire.len <= limit } else { wire.len >= limit }),
         ResponseLimit => until_eof and wire.len > limit,

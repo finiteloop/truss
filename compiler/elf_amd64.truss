@@ -5,7 +5,7 @@ const AMD64_ELF_ENTRY_BYTES: UnsignedWord = 18
 const AMD64_ELF_STACK_CAPTURE_BYTES: UnsignedWord = 3
 const AMD64_ELF_MAX_TEXT: UnsignedWord = 134217728
 const AMD64_ELF_MAX_IMAGE: UnsignedWord =
-    ELF_ENTRY_OFFSET + AMD64_ELF_ENTRY_BYTES + AMD64_ELF_STACK_CAPTURE_BYTES + 2 * AMD64_ELF_MAX_TEXT
+ELF_ENTRY_OFFSET + AMD64_ELF_ENTRY_BYTES + AMD64_ELF_STACK_CAPTURE_BYTES + 2 * AMD64_ELF_MAX_TEXT
 
 record Amd64ElfCall {
     offset: UnsignedWord,
@@ -80,8 +80,8 @@ function amd64_elf_valid_object(
 
 function amd64_elf_rel32(after: UnsignedWord, target: UnsignedWord) -> UnsignedWord
     ensures result < 4294967296 and (after > AMD64_ELF_MAX_IMAGE or target > AMD64_ELF_MAX_IMAGE
-        or (target >= after and result == target - after)
-        or (target < after and result == 4294967296 - (after - target)))
+            or (target >= after and result == target - after)
+            or (target < after and result == 4294967296 - (after - target)))
     terminates
 {
     if after > AMD64_ELF_MAX_IMAGE or target > AMD64_ELF_MAX_IMAGE { return 0 }

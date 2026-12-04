@@ -106,7 +106,6 @@ function close_listener(listener: T.Listener) -> () imports T = Tcp effects { ho
     T.close_listener(listener);
 }
 
-
 function wait_query(socket: &U.Socket, output: &mutable Slice<UInt8>, deadline: UnsignedWord) -> Option<U.UdpDatagram>
     imports U = Udp, W = ProcessWorkers effects { host_io, read(socket), write(output) } {
     while true {

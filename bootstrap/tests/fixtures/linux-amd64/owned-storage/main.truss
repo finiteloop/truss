@@ -57,7 +57,7 @@ function exercise_storage() -> Result<Bool, AllocationError> effects { host_io }
     let zero_extent = zero.len == 0 and zero.capacity == 0
     release_storage(zero)
     Success(one and two and three and declined and first_pop and transferred and full and second_pop
-        and empty and retained and zero_extent)
+            and empty and retained and zero_extent)
 }
 
 function main() -> UInt8 effects { host_io } {

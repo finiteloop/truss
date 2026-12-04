@@ -151,7 +151,7 @@ function copy_paths(input: &Slice<UInt8>, output: &Slice<UInt8>, size: UInt64, p
         or N.writer_open(&source) or N.reader_open(&sink) {
         34
     } else if piped { with_pipe(&source, &sink, size) }
-        else { relay_file(&source, &sink, size) }
+    else { relay_file(&source, &sink, size) }
     let source_closed = N.close(source)
     let sink_closed = N.close(sink)
     if result != 0 { return result }

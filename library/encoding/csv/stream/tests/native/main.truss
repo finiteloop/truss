@@ -53,7 +53,7 @@ function expected(source: &Slice<UInt8>, span: R.CsvReadSpan, index: UInt8) -> B
 }
 
 function step(reader: &N.Port, active: &mutable Slice<UInt8>, spare: &mutable Slice<UInt8>,
-        window: &mutable R.CsvReadWindow, index: UInt8) -> ReadTurn
+    window: &mutable R.CsvReadWindow, index: UInt8) -> ReadTurn
     imports N = NativeStream, R = CsvStream
     effects { host_io, read(reader), read(active), write(active), write(spare), read(window), write(window) }
 {

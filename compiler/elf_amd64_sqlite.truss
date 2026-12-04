@@ -3,7 +3,7 @@
 // Private version-only candidate. The caller admits the exact package and
 // native bundle and supplies the checked machine object and four pins.
 const AMD64_SQLITE_PROBE_TEXT: UnsignedWord =
-    ELF_DYNAMIC_PROBE_ENTRY + AMD64_ELF_ENTRY_BYTES + AMD64_ELF_STACK_CAPTURE_BYTES
+ELF_DYNAMIC_PROBE_ENTRY + AMD64_ELF_ENTRY_BYTES + AMD64_ELF_STACK_CAPTURE_BYTES
 const AMD64_SQLITE_PROBE_THUNK_BYTES: UnsignedWord = 6
 const AMD64_SQLITE_PROBE_PINS: UnsignedWord = 128
 

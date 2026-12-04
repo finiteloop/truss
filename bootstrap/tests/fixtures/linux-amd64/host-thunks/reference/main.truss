@@ -55,7 +55,6 @@ function verify_owned_operations() -> UInt8 imports Memory = Memory effects { ho
     if verify_identity() { 42 } else { 8 }
 }
 
-
 function main() -> UInt8 effects { host_io, write_stderr } {
     if verify_arguments() == false { return 1 }
     write_error_byte('B')

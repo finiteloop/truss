@@ -125,7 +125,7 @@ function package_affine_mixed_owner_call(state: &Slice<UnsignedWord>, caller: Un
         or state[signature + FUNCTION_BORROW_PARAMETER] != 0
         or state[obligations + PROOF_STORAGE_EFFECTS] != 0 or owned_type(state, result)
         or (result != 1 and package_affine_cell_type(state, result) == false
-            and package_affine_record_width(state, result) == 0) { return invalid }
+                and package_affine_record_width(state, result) == 0) { return invalid }
     let mutable foreign = false
     let mutable writable_foreign: UnsignedWord = 0
     let mutable local_bytes: UnsignedWord = 0
@@ -477,7 +477,7 @@ function package_affine_owner_return(plan: &Slice<UnsignedWord>, world: &Slice<U
     }
     fresh == world[result.frame + PACKAGE_AFFINE_FRESH_FOREIGN_LIVE]
         and found + world[result.frame + PACKAGE_AFFINE_RETIRED_COUNT]
-            == world[PACKAGE_AFFINE_ENTRY_OWNER_COUNT] + world[result.frame + PACKAGE_AFFINE_LIVE_STORAGE]
+        == world[PACKAGE_AFFINE_ENTRY_OWNER_COUNT] + world[result.frame + PACKAGE_AFFINE_LIVE_STORAGE]
 }
 
 const PACKAGE_AFFINE_OWNER_SAME_ELEMENTS: UnsignedWord = 163
