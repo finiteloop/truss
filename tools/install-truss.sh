@@ -93,10 +93,11 @@ WORKSPACE
 cp "$sources/bootstrap/Cargo.lock" "$sources/Cargo.lock"
 (
     cd "$sources"
-    cargo build --locked --offline --release --manifest-path "$sources/Cargo.toml" \
-        --target-dir "$stage/cargo-target" --package truss --bin truss
+    cargo build --locked --offline --release --target "$target" \
+        --manifest-path "$sources/Cargo.toml" --target-dir "$stage/cargo-target" \
+        --package truss --bin truss
 )
-c0="$stage/cargo-target/release/truss"
+c0="$stage/cargo-target/$target/release/truss"
 c1="$stage/work/truss-c1"
 c2="$compiler/build/$target/truss-compiler"
 version_line=$(env PATH=/nonexistent "$c0" --version)

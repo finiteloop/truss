@@ -23,6 +23,7 @@ PUBLISHED_PROOF = Path("library/memory/bytes/package.proof")
 FIXTURE_PROOF = b"fixture\x00evidence\xff"
 CARGO = """#!/bin/sh
 set -eu
+target=${CARGO_BUILD_TARGET:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --manifest-path)
@@ -37,13 +38,17 @@ while [ "$#" -gt 0 ]; do
             test -f "$workspace/verification/fixture.model"
             ;;
         --target-dir)
+            target_dir=$2
+            ;;
+        --target)
             target=$2
             ;;
     esac
     shift
 done
-mkdir -p "$target/release"
-cp "$TRUSS_TEST_COMPILER" "$target/release/truss"
+output="$target_dir/${target:+$target/}release"
+mkdir -p "$output"
+cp "$TRUSS_TEST_COMPILER" "$output/truss"
 """
 COMPILER_PRELUDE = f"""#!/bin/sh
 set -eu
@@ -349,6 +354,7 @@ class InstallTrussTests(unittest.TestCase):
         return {
             **os.environ,
             "PATH": os.pathsep.join([str(self.tools), os.environ["PATH"]]),
+            "CARGO_BUILD_TARGET": "",
             "TRUSS_TEST_COMPILER": str(self.compiler),
         }
 
@@ -379,6 +385,14 @@ class InstallTrussTests(unittest.TestCase):
                 self.assertIn(f"unsupported installation host: {host}", result.stderr)
                 self.assertFalse(destination.exists())
                 self.assertEqual(list(self.root.glob(".truss-install.*")), [])
+
+    def test_bootstrap_install_overrides_inherited_cargo_target(self):
+        source = self.fixture("Cargo target defaults")
+        for default in (DARWIN_TARGET, LINUX_AMD64):
+            with self.subTest(default=default):
+                self.install(source, default, environment={
+                    "TRUSS_TEST_HOST": "Darwin:arm64", "CARGO_BUILD_TARGET": default,
+                })
 
     def test_linux_install_uses_selected_target_through_self_build_and_fetch(self):
         source = self.fixture("Linux checkout", linux=True)
