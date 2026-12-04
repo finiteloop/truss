@@ -19,17 +19,16 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 target=aarch64-unknown-linux-gnu
-lock=package.aarch64-unknown-linux-gnu.lock
 rejected="$work/reject-count"
 mkdir "$rejected"
-cp "$here/tests/reject-count/main.truss" "$here/tests/reject-count/package.truss" "$here/tests/reject-count/$lock" "$rejected/"
+cp "$here/tests/reject-count/main.truss" "$here/tests/reject-count/package.truss" "$here/tests/reject-count/package.lock" "$rejected/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$rejected"
 
 for stage in c0 c2; do
     case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
     app="$work/$stage-app"
     mkdir "$app"
-    cp "$here/tests/window/main.truss" "$here/tests/window/package.truss" "$here/tests/window/$lock" "$app/"
+    cp "$here/tests/window/main.truss" "$here/tests/window/package.truss" "$here/tests/window/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

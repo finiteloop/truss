@@ -14,7 +14,6 @@ ARGUMENTS = (1 << 22) | (1 << 23)
 
 image, probe, bundle, output = map(Path, sys.argv[1:])
 original = image.read_bytes()
-target = "x86_64-unknown-linux-gnu"
 pins_at = PAGE + 672
 
 
@@ -25,8 +24,8 @@ def digest(path):
 checked_pins = b"".join(
     digest(path)
     for path in (
-        bundle / f"package.{target}.native.lock",
-        probe / f"package.{target}.lock",
+        bundle / "package.linux-native.lock",
+        probe / "package.lock",
         bundle / "libsqlite3.so.0",
     )
 )

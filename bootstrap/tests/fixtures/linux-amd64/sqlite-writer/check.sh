@@ -29,10 +29,13 @@ work=$(CDPATH= cd -- "$work" && pwd -P)
 amd64=x86_64-unknown-linux-gnu
 darwin=aarch64-apple-darwin
 mkdir "$work/bundle" "$work/packets" "$work/probe"
-for file in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libsqlite3.so.0 "package.$amd64.native.lock"; do
+for file in ld-linux-x86-64.so.2 libc.so.6 libm.so.6 libsqlite3.so.0; do
     cp -p "$bundle/$file" "$work/bundle/"
 done
-cp -R "$probe/"*.truss "$probe/package.$amd64.lock" "$probe/packages" "$work/probe/"
+cp -R "$probe/"*.truss "$probe/packages" "$work/probe/"
+projector="$repo/tools/project-target-lock.awk"
+awk -v target="$amd64" -f "$projector" "$probe/package.lock" > "$work/probe/package.lock"
+awk -v target="$amd64" -f "$projector" "$bundle/package.linux-native.lock" > "$work/bundle/package.linux-native.lock"
 probe="$work/probe"
 bundle="$work/bundle"
 "$bootstrap" build-native --linux-sqlite-probe --target "$amd64" "$probe" "$bundle" reference
@@ -47,7 +50,7 @@ for stage in c0 c2; do
     app="$work/$stage"
     mkdir "$app"
     cp "$source/emit/"*.truss "$source/emit/package.lock" "$app/"
-    for file in amd64_host amd64_daemon_host amd64_network_host elf elf_amd64 elf_amd64_sqlite elf_dynamic sha256; do
+    for file in amd64_host amd64_daemon_host amd64_network_host amd64_thread_runtime elf elf_amd64 elf_amd64_sqlite elf_dynamic sha256; do
         cp "$repo/compiler/$file.truss" "$app/"
     done
     {

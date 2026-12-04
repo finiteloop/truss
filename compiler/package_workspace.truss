@@ -258,19 +258,6 @@ function workspace_select(
     if selected { 1 } else { 0 }
 }
 
-function workspace_read_lock(root: &Slice<UInt8>, target: PackageTargetTriple, development: Bool) -> ByteRegion
-    imports Storage = Memory effects { host_io, read(root) }
-{
-    let mutable path: [UInt8; PATH_CAPACITY] = [0; PATH_CAPACITY]
-    if package_target_lock_path(&mutable path, root, development, target) {
-        match package_read_bytes(&path) {
-            Success(bytes) => { return bytes },
-            Error(_) => {},
-        };
-    }
-    Storage.reserve(0)
-}
-
 function workspace_pin_matches(
     lock: &Slice<UInt8>, id: &Slice<UInt8>, release_id: &Slice<UInt8>, pins: &Slice<UInt8>, proof_present: Bool,
 ) -> Bool effects { read(lock), read(id), read(release_id), read(pins) } {
@@ -317,10 +304,18 @@ function workspace_release_pins(
     root: &Slice<UInt8>, state: &Slice<UnsignedWord>, data: &Slice<UInt8>,
 ) -> Bool imports Storage = Memory effects { host_io, read(root), read(state), read(data) } {
     let target = resolution_target_triple(state[RESOLUTION_NATIVE_OPTIONS])
-    let normal = workspace_read_lock(root, target, false)
-    let development = workspace_read_lock(root, target, true)
-    defer Storage.release(normal)
-    defer Storage.release(development)
+    let normal = match package_read_target_lock(root, target, false) {
+        Success(saved) => saved,
+        Error(_) => { return false },
+    }
+    let normal_bytes = normal.bytes
+    defer Storage.release(normal_bytes)
+    let development = match package_read_target_lock(root, target, true) {
+        Success(saved) => saved,
+        Error(_) => { return false },
+    }
+    let development_bytes = development.bytes
+    defer Storage.release(development_bytes)
     let mutable scope: UnsignedWord = 1
     while scope < state[0] {
         let row = resolution_package_row(scope)
@@ -334,9 +329,9 @@ function workspace_release_pins(
             let id = state[row]
             let release_id = state[row + 2]
             let proof_present = state[row + RESOLUTION_PACKAGE_PROOF_PRESENT] != 0
-            if workspace_pin_matches(&normal, &data[id..id + state[row + 1]],
+            if workspace_pin_matches(&normal_bytes[0..normal.length], &data[id..id + state[row + 1]],
                 &data[release_id..release_id + state[row + 3]], &pins, proof_present) == false
-                and workspace_pin_matches(&development, &data[id..id + state[row + 1]],
+                and workspace_pin_matches(&development_bytes[0..development.length], &data[id..id + state[row + 1]],
                     &data[release_id..release_id + state[row + 3]], &pins, proof_present) == false
             { return false }
         }

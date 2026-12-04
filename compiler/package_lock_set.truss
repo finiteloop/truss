@@ -1,0 +1,269 @@
+// Copyright Bret Taylor
+
+record PackageLockV2Header {
+    target: PackageTargetTriple,
+    body: UnsignedWord,
+}
+
+record PackageLockSetHeader {
+    mask: UnsignedWord,
+    selected: UnsignedWord,
+    body: UnsignedWord,
+}
+
+record PackageLockHead {
+    start: UnsignedWord,
+    end: UnsignedWord,
+}
+
+function package_lock_delimiter(input: &Slice<UInt8>, start: UnsignedWord, byte: UInt8)
+    -> UnsignedWord effects { read(input) } {
+    let mutable at = start
+    while at < input.len and input[at] != byte { at = at + 1 }
+    at
+}
+
+function package_lock_target_order(target: PackageTargetTriple) -> UnsignedWord {
+    if target == Arm64DarwinTarget { return 1 }
+    if target == Arm64LinuxTarget { return 2 }
+    3
+}
+
+function package_lock_v2_header(input: &Slice<UInt8>) -> Option<PackageLockV2Header>
+    effects { read(input) } {
+    let prefix = "truss-bootstrap-lock-v2\ntarget "
+    if source_path_matches(input, 0, prefix.len, &prefix) == false { return None }
+    let end = package_lock_delimiter(input, prefix.len, '\n')
+    if end == input.len { return None }
+    match package_parse_target(&input[prefix.len..end], end - prefix.len) {
+        Some(target) => Some(PackageLockV2Header { target: target, body: end + 1 }),
+        None => None,
+    }
+}
+
+function package_lock_set_header(input: &Slice<UInt8>, target: PackageTargetTriple)
+    -> Option<PackageLockSetHeader> effects { read(input) } {
+    let prefix = "truss-bootstrap-lock-set-v1\ntargets "
+    if source_path_matches(input, 0, prefix.len, &prefix) == false { return None }
+    let end = package_lock_delimiter(input, prefix.len, '\n')
+    if end == input.len or end == prefix.len { return None }
+    let mutable start = prefix.len
+    let mutable order: UnsignedWord = 0
+    let mutable mask: UnsignedWord = 0
+    let mutable selected: UnsignedWord = 0
+    while start < end {
+        let next = package_lock_delimiter(&input[0..end], start, ' ')
+        let entry = match package_parse_target(&input[start..next], next - start) {
+            Some(parsed) => parsed,
+            None => { return None },
+        }
+        let rank = package_lock_target_order(entry)
+        if rank <= order or next == end - 1 { return None }
+        order = rank
+        let bit = mask + 1
+        if entry == target { selected = bit }
+        mask = mask + bit
+        start = if next == end { end } else { next + 1 }
+    }
+    Some(PackageLockSetHeader { mask: mask, selected: selected, body: end + 1 })
+}
+
+function package_lock_binding_role(token: &Slice<UInt8>) -> Bool effects { read(token) } {
+    source_path_matches(token, 0, token.len, &"contract")
+        or source_path_matches(token, 0, token.len, &"provider")
+        or source_path_matches(token, 0, token.len, &"implemented-contract")
+}
+
+function package_lock_digest_token(token: &Slice<UInt8>) -> Bool effects { read(token) } {
+    if token.len != 64 { return false }
+    let mutable at: UnsignedWord = 0
+    while at < token.len {
+        let byte = token[at]
+        if (byte < '0' or byte > '9') and (byte < 'a' or byte > 'f') { return false }
+        at = at + 1
+    }
+    true
+}
+
+// Return 1 for the package row, 2 for a dependency or proof row, and 0
+// for malformed syntax. The resolver still checks graph and pin identity.
+function package_lock_body_kind(line: &Slice<UInt8>) -> UnsignedWord effects { read(line) } {
+    let split = package_lock_delimiter(line, 0, ' ')
+    if split == line.len { return 0 }
+    let root = source_path_matches(line, 0, split, &"package")
+    let dependency = source_path_matches(line, 0, split, &"dependency")
+    let proof_row = source_path_matches(line, 0, split, &"proof")
+    let fields = if root { 3 } else if proof_row { 4 } else if dependency { 9 }
+        else if package_lock_binding_role(&line[0..split]) { 6 } else { 0 }
+    if fields == 0 { return 0 }
+    let first_digest = fields - (if root or proof_row { 1 } else { 2 })
+    let mutable at = split + 1
+    let mutable field: UnsignedWord = 1
+    while field < fields {
+        let end = package_lock_delimiter(line, at, ' ')
+        if end == at or (end == line.len) != (field + 1 == fields) { return 0 }
+        if field >= first_digest {
+            if package_lock_digest_token(&line[at..end]) == false { return 0 }
+        } else if dependency and field == 3 {
+            if package_lock_binding_role(&line[at..end]) == false { return 0 }
+        } else {
+            let mutable i = at
+            while i < end {
+                if line[i] < 33 or line[i] > 126 { return 0 }
+                i = i + 1
+            }
+        }
+        field = field + 1
+        if end < line.len { at = end + 1 }
+    }
+    if root { 1 } else { 2 }
+}
+
+function package_lock_v2_body(input: &Slice<UInt8>, target: PackageTargetTriple)
+    -> UnsignedWord effects { read(input) } {
+    if input.len == 0 { return 0 }
+    let header = match package_lock_v2_header(input) {
+        Some(parsed) => parsed,
+        None => { return FILE_FAILURE },
+    }
+    if header.target != target or header.body == input.len { return FILE_FAILURE }
+    let mutable at = header.body
+    while at < input.len {
+        let end = package_lock_delimiter(input, at, '\n')
+        if end == input.len or package_lock_body_kind(&input[at..end]) != (if at == header.body { 1 } else { 2 }) {
+            return FILE_FAILURE
+        }
+        at = end + 1
+    }
+    header.body
+}
+
+function package_lock_write_v2_header(output: &mutable Slice<UInt8>, target: PackageTargetTriple)
+    -> UnsignedWord effects { write(output) } {
+    let prefix = "truss-bootstrap-lock-v2\ntarget "
+    let start = filesystem_append(output, 0, &prefix, 0, prefix.len)
+    let end = package_target_name(output, start, target)
+    resolution_lock_byte(output, end, '\n')
+}
+
+// Return the byte length of the exact v2 projection. A valid lock may
+// omit the requested target. Even then validate the set's other rows.
+function package_lock_project(input: &Slice<UInt8>, target: PackageTargetTriple, output: &mutable Slice<UInt8>)
+    -> UnsignedWord effects { read(input), write(output) } {
+    match package_lock_v2_header(input) {
+        Some(v2) => {
+            if v2.target != target { return 0 }
+            return filesystem_append(output, 0, input, 0, input.len)
+        },
+        None => {},
+    };
+    let header = match package_lock_set_header(input, target) {
+        Some(parsed) => parsed,
+        None => { return FILE_FAILURE },
+    }
+    let mutable written = if header.selected == 0 { 0 } else { package_lock_write_v2_header(output, target) }
+    if written == FILE_FAILURE { return FILE_FAILURE }
+    let mutable roots: UnsignedWord = 0
+    let mutable at = header.body
+    while at < input.len {
+        let end = package_lock_delimiter(input, at, '\n')
+        if end == input.len or end - at < 3 or input[at + 1] != ' ' { return FILE_FAILURE }
+        let digit = input[at]
+        if digit < '1' or digit > '7' { return FILE_FAILURE }
+        let mask = UnsignedWord(digit - '0')
+        if mask > header.mask { return FILE_FAILURE }
+        let start = at + 2
+        let kind = package_lock_body_kind(&input[start..end])
+        let existing = bitwise_and(roots, mask)
+        if kind == 1 {
+            if existing != 0 { return FILE_FAILURE }
+            roots = roots + mask
+        } else if kind != 2 or existing != mask {
+            return FILE_FAILURE
+        }
+        at = end + 1
+        if bitwise_and(mask, header.selected) != 0 {
+            written = filesystem_append(output, written, input, start, at - start)
+            if written == FILE_FAILURE { return FILE_FAILURE }
+        }
+    }
+    if roots == header.mask { written } else { FILE_FAILURE }
+}
+
+function package_lock_next_head(input: &Slice<UInt8>, start: UnsignedWord) -> PackageLockHead
+    effects { read(input) } {
+    PackageLockHead { start: start, end: package_lock_delimiter(input, start, '\n') }
+}
+
+// Exhausted queues sort after all remaining rows.
+function package_lock_head_order(left: &Slice<UInt8>, right: &Slice<UInt8>) -> UnsignedWord
+    effects { read(left), read(right) } {
+    if left.len == 0 { return if right.len == 0 { 1 } else { 2 } }
+    if right.len == 0 { return 0 }
+    let mutable at: UnsignedWord = 0
+    while at < left.len and at < right.len {
+        if left[at] < right[at] { return 0 }
+        if left[at] > right[at] { return 2 }
+        at = at + 1
+    }
+    if left.len < right.len { return 0 }
+    if left.len > right.len { return 2 }
+    1
+}
+
+function package_lock_write_set_target(output: &mutable Slice<UInt8>, start: UnsignedWord, target: PackageTargetTriple)
+    -> UnsignedWord effects { write(output) } {
+    let at = resolution_lock_byte(output, start, ' ')
+    package_target_name(output, at, target)
+}
+
+// Each input is empty or a canonical v2 graph for its named target.
+// Consume all equal least heads at once while preserving each graph's order.
+function package_lock_merge(darwin: &Slice<UInt8>, linux_arm64: &Slice<UInt8>, linux_amd64: &Slice<UInt8>,
+    output: &mutable Slice<UInt8>) -> UnsignedWord
+    effects { read(darwin), read(linux_arm64), read(linux_amd64), write(output) } {
+    let a_body = package_lock_v2_body(darwin, Arm64DarwinTarget)
+    let b_body = package_lock_v2_body(linux_arm64, Arm64LinuxTarget)
+    let c_body = package_lock_v2_body(linux_amd64, Amd64LinuxTarget)
+    if a_body == FILE_FAILURE or b_body == FILE_FAILURE or c_body == FILE_FAILURE { return FILE_FAILURE }
+    let a_mask: UnsignedWord = if a_body == 0 { 0 } else { 1 }
+    let b_mask: UnsignedWord = if b_body == 0 { 0 } else { a_mask + 1 }
+    let c_mask: UnsignedWord = if c_body == 0 { 0 } else { a_mask + b_mask + 1 }
+    if a_mask + b_mask + c_mask <= 1 {
+        if a_mask != 0 { return filesystem_append(output, 0, darwin, 0, darwin.len) }
+        if b_mask != 0 { return filesystem_append(output, 0, linux_arm64, 0, linux_arm64.len) }
+        if c_mask != 0 { return filesystem_append(output, 0, linux_amd64, 0, linux_amd64.len) }
+        return 0
+    }
+
+    let prefix = "truss-bootstrap-lock-set-v1\ntargets"
+    let mutable written = filesystem_append(output, 0, &prefix, 0, prefix.len)
+    if a_mask != 0 { written = package_lock_write_set_target(output, written, Arm64DarwinTarget) }
+    if b_mask != 0 { written = package_lock_write_set_target(output, written, Arm64LinuxTarget) }
+    if c_mask != 0 { written = package_lock_write_set_target(output, written, Amd64LinuxTarget) }
+    written = resolution_lock_byte(output, written, '\n')
+    if written == FILE_FAILURE { return FILE_FAILURE }
+
+    let mutable a = package_lock_next_head(darwin, a_body)
+    let mutable b = package_lock_next_head(linux_arm64, b_body)
+    let mutable c = package_lock_next_head(linux_amd64, c_body)
+    while a.start < darwin.len or b.start < linux_arm64.len or c.start < linux_amd64.len {
+        let ab = package_lock_head_order(&darwin[a.start..a.end], &linux_arm64[b.start..b.end])
+        let ac = package_lock_head_order(&darwin[a.start..a.end], &linux_amd64[c.start..c.end])
+        let bc = package_lock_head_order(&linux_arm64[b.start..b.end], &linux_amd64[c.start..c.end])
+        let take_a = a.start != a.end and ab != 2 and ac != 2
+        let take_b = b.start != b.end and ab != 0 and bc != 2
+        let take_c = c.start != c.end and ac != 0 and bc != 0
+        let mask = (if take_a { a_mask } else { 0 }) + (if take_b { b_mask } else { 0 }) + (if take_c { c_mask } else { 0 })
+        written = resolution_lock_byte(output, written, '0' + UInt8(mask))
+        written = resolution_lock_byte(output, written, ' ')
+        if take_a { written = filesystem_append(output, written, darwin, a.start, a.end - a.start + 1) }
+        else if take_b { written = filesystem_append(output, written, linux_arm64, b.start, b.end - b.start + 1) }
+        else { written = filesystem_append(output, written, linux_amd64, c.start, c.end - c.start + 1) }
+        if written == FILE_FAILURE { return FILE_FAILURE }
+        if take_a { a = package_lock_next_head(darwin, a.end + 1) }
+        if take_b { b = package_lock_next_head(linux_arm64, b.end + 1) }
+        if take_c { c = package_lock_next_head(linux_amd64, c.end + 1) }
+    }
+    written
+}

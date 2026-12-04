@@ -7,11 +7,10 @@ use truss::digest::{Digest, sha256};
 
 use crate::{
     linux_elf_dependencies::{AMD64, ARM64, check_image},
-    linux_sqlite_bundle::read_local,
+    linux_sqlite_bundle::{read_local, read_native_lock},
     target::Target,
 };
 
-pub(crate) use crate::linux_sqlite_bundle::AMD64_LOCK;
 pub(crate) const LOCK: &str = "package.linux-native.lock";
 pub(crate) const ENGINE_FILE: &str = "libtruss_tls_engine.so.1";
 pub(crate) const GCC_RUNTIME: &str = "libgcc_s.so.1";
@@ -35,9 +34,9 @@ pub(crate) fn approve_engine_for_target(
     package: Digest,
     target: Target,
 ) -> Result<TargetApproval, String> {
-    let (lock_name, loader) = match target {
-        Target::LinuxArm64 => (LOCK, ARM64.loader),
-        Target::LinuxAmd64 => (AMD64_LOCK, AMD64.loader),
+    let loader = match target {
+        Target::LinuxArm64 => ARM64.loader,
+        Target::LinuxAmd64 => AMD64.loader,
         Target::DarwinArm64 => return Err("expected a Linux TLS engine target".into()),
     };
     let meta = root
@@ -46,7 +45,7 @@ pub(crate) fn approve_engine_for_target(
     if !meta.is_dir() {
         return Err("expected a regular Linux TLS engine bundle directory".into());
     }
-    let lock = read_local(root, lock_name, 2048)?;
+    let lock = read_native_lock(root, target)?;
     let mut lines = std::str::from_utf8(&lock)
         .ok()
         .and_then(|text| text.strip_suffix('\n'))

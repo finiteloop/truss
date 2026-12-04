@@ -20,7 +20,7 @@ darwin=aarch64-apple-darwin
 for role in local argc; do
     reference="$work/$role-reference"
     mkdir "$reference"
-    cp "$source/$role-reference/"*.truss "$source/$role-reference/package.$amd64.lock" "$reference/"
+    cp "$source/$role-reference/"*.truss "$source/$role-reference/package.lock" "$reference/"
     "$bootstrap" build --locked --offline --target "$amd64" "$reference"
     "$bootstrap" verify --target "$amd64" "$reference" \
         --image "$reference/build/$amd64/amd64-$role-reference"

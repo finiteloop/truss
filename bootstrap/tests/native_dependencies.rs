@@ -10,6 +10,9 @@ use std::{
 
 use truss::digest::sha256;
 
+#[path = "support/package_lock.rs"]
+mod package_lock;
+
 const ENGINE_FILE: &str = "libtruss-tls-engine.dylib";
 const ENGINE_PATH: &str = "@loader_path/libtruss-tls-engine.dylib";
 const SECURITY: &str = "/System/Library/Frameworks/Security.framework/Versions/A/Security";
@@ -170,7 +173,11 @@ fn engine_package(bundle: &Bundle) -> PathBuf {
         .output()
         .unwrap();
     assert!(fetched.status.success(), "{fetched:?}");
-    fs::copy(root.join("package.lock"), bundle.path("package.lock")).unwrap();
+    fs::write(
+        bundle.path("package.lock"),
+        package_lock::project(&root, "aarch64-apple-darwin"),
+    )
+    .unwrap();
     bundle.pin_engine();
     root
 }

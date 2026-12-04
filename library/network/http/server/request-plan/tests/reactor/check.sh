@@ -15,7 +15,6 @@ image=
 case "$target" in
     aarch64-apple-darwin)
         [ "$#" -eq 3 ] || usage
-        lock=package.lock
         ;;
     aarch64-unknown-linux-gnu)
         [ "$#" -le 4 ] || usage
@@ -23,7 +22,6 @@ case "$target" in
             case "$4" in sha256:*) image=$4 ;; *) usage ;; esac
         fi
         variant=linux/
-        lock=package.aarch64-unknown-linux-gnu.lock
         ;;
     *) usage ;;
 esac
@@ -42,7 +40,7 @@ build_stage() (
     mkdir "$app"
     cp "$here/body_stream.truss" "$here/client.truss" "$here/connection.truss" "$here/head.truss" "$here/load_static.truss" \
         "$here/main.truss" "$here/request.truss" "$here/static.truss" "$here/wake_cases.truss" "$app/"
-    cp "$here/${variant}package.truss" "$here/$variant$lock" "$app/"
+    cp "$here/${variant}package.truss" "$here/${variant}package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

@@ -468,27 +468,30 @@ function package_command_attempt(
         return package_source_result(source, 1)
     }
     let development = state[RESOLUTION_DEVELOPMENT] != 0
-    let lock_path = package_target_lock_path(&mutable path, root, development, triple)
-    if lock_path == false {
-        return package_source_result(source, package_path_error())
-    }
     if request.action == PACKAGE_LOCK {
-        let mutable sources_name: [UInt8; 64] = [0; 64]
-        let length = package_target_sources_lock_name(&mutable sources_name, triple)
-        if length == FILE_FAILURE { return package_source_result(source, package_path_error()) }
+        let guard = match filesystem_lock_directory(root) {
+            Some(lock_descriptor) => lock_descriptor,
+            None => {
+                compiler_error_text(&"truss: could not lock the package directory to update package.lock\n")
+                return package_source_result(source, 1)
+            },
+        }
         if filesystem_find_entry(root, &".truss-package-transaction", true).present
-            or (development == false and filesystem_find_entry(root, &sources_name[0..length], true).present) {
+            or (development == false and package_lock_has_git_sources(root)) {
+            filesystem_close_descriptor(guard);
             compiler_error_text(&"truss: use the installed truss lock command for Git package locks\n")
             return package_source_result(source, 1)
         }
-        if filesystem_publish_file(&path, &lock, lock_size, false) { return package_source_result(source, 0) }
+        let published = package_publish_target_lock(root, development, triple, &lock[0..lock_size])
+        filesystem_close_descriptor(guard);
+        if published { return package_source_result(source, 0) }
         compiler_error_text(&"truss: could not publish package.lock\n")
         return package_source_result(source, 1)
     }
     let approved = if development and package_target_locked(request.target) == false {
         workspace_release_pins(root, &state, &data)
     }
-    else { package_check_lock(&path, &lock, lock_size) }
+    else { package_check_lock(root, triple, development, &lock[0..lock_size]) }
     if approved == false {
         if triple == Amd64LinuxTarget {
             compiler_error_text(&"truss: missing or stale Linux package lock. Run truss lock --target x86_64-unknown-linux-gnu.\n")
@@ -819,21 +822,16 @@ function package_lock_digest(output: &mutable Slice<UInt8>, start: UnsignedWord,
     start + 2 * digest.len
 }
 
-function package_check_lock(path: &Slice<UInt8>, expected: &Slice<UInt8>, length: UnsignedWord)
-    -> Bool imports Storage = Memory effects { host_io, read(path), read(expected) }
+function package_check_lock(root: &Slice<UInt8>, target: PackageTargetTriple, development: Bool, expected: &Slice<UInt8>)
+    -> Bool imports Storage = Memory effects { host_io, read(root), read(expected) }
 {
-    let actual = match package_read_bytes(path) {
-        Success(bytes) => bytes,
+    let actual = match package_read_target_lock(root, target, development) {
+        Success(saved) => saved,
         Error(_) => { return false },
     }
-    defer Storage.release(actual)
-    if actual.len != length { return false }
-    let mutable i: UnsignedWord = 0
-    while i < length {
-        if actual[i] != expected[i] { return false }
-        i = i + 1
-    }
-    true
+    let bytes = actual.bytes
+    defer Storage.release(bytes)
+    actual.length == expected.len and source_path_matches(&bytes, 0, actual.length, expected)
 }
 
 function compile_resolved_source(

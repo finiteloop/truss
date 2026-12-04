@@ -49,7 +49,7 @@ for role in live-client live-server reactor; do
     bundle="$work/$role-bundle"
     mkdir "$app"
     cp "$fixture/$role/"*.truss "$app/"
-    cp "$fixture/linux/$role/package.truss" "$fixture/linux/$role/package.$target.lock" "$app/"
+    cp "$fixture/linux/$role/package.truss" "$fixture/linux/$role/package.lock" "$app/"
     "$bootstrap" fetch --offline --locked --target "$target" "$app"
     sh "$fixture/../../engine/backend/tests/stage-native-fixture.sh" "$bootstrap" "$target" "$app" "$bundle"
     "$bootstrap" build-native --linux-tls-engine --target "$target" "$app" "$bundle" c0

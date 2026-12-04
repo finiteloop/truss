@@ -32,15 +32,16 @@ Provider release formats 3 through 6 encode argument word widths in parameter or
 
 ## Native bundle approval
 
-Managed native imports require a supported target and backend profile. The consuming package supplies a native lock separate from its semantic package lock. The native lock binds the target, the SHA-256 of the exact semantic lock bytes, and the digests of the required native artifacts. The compiler checks the approved provider binding and admits only the profile's supported calls.
+Managed native imports require a supported target and backend profile. The consuming package supplies a native lock separate from its semantic package lock. The native lock binds the target, the SHA-256 of the exact dependency lock bytes for that target, and the digests of the required native artifacts. The compiler checks the approved provider binding and admits only the profile's supported calls.
 
 | Target | Native lock and profile |
 | --- | --- |
 | ARM64 macOS | `package.native.lock` uses `truss-native-tls-engine-lock-v1` for the Rustls engine at `@loader_path/libtruss-tls-engine.dylib`. |
-| ARM64 Linux | `package.linux-native.lock` pins the selected TLS engine or SQLite profile, its shared libraries, and its loader. |
-| Linux amd64 | `package.x86_64-unknown-linux-gnu.native.lock` pins the corresponding amd64 profile and native artifacts. |
+| Linux ARM64 and amd64 | `package.linux-native.lock` pins the selected TLS engine or SQLite profile, its shared libraries, and its loader for each recorded target. |
 
 The Darwin TLS lock supplies `target`, `backend rustls`, and `package-lock` records followed by the digest of `libtruss-tls-engine.dylib`. Both Linux architectures use `--linux-tls-engine` with the `truss-linux-rustls-engine-lock-v1` header. After `target` and `package-lock`, the lock names four `artifact NAME SHA256` records for `libtruss_tls_engine.so.1`, `libgcc_s.so.1`, `libc.so.6`, and the target's loader. The Linux SQLite profiles use their own headers and artifacts. [Darwin lock reader](../../bootstrap/src/native_dependencies.rs) · [Linux TLS locks](../../bootstrap/src/linux_tls_bundle.rs) · [Linux SQLite locks](../../bootstrap/src/linux_sqlite_bundle.rs)
+
+A Linux native lock for multiple targets starts with `truss-linux-native-lock-set-v1`. Each `begin <target>` and `end` pair encloses the complete native lock for that target. Admission checks the selected bytes and their SHA-256 digest.
 
 The TLS profile admits `truss_tls_engine_open`, `truss_tls_engine_call`, and `truss_tls_engine_close` from the approved adapter. The counted-view ABI carries configuration, plaintext, ciphertext, and state reports. Truss providers own the transport and reactor. The same Truss engine contract can admit a future replacement without changing those callers. [Engine contract and ABI](../../library/network/tls-stream/engine/backend/README.md)
 

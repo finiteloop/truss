@@ -17,7 +17,7 @@ The bootstrap verifies the linked executable before publishing. The check builds
 
 Run from the checkout root in a Linux amd64 environment with the
 [installed amd64 toolchain](../../../CONTRIBUTING.md#build-the-toolchain)
-and an approved local SQLite bundle. The [native lock](package.x86_64-unknown-linux-gnu.native.lock)
+and an approved local SQLite bundle. The [native lock](package.linux-native.lock)
 lists the exact backend and loader hashes. Use a fresh working directory
 and keep networking disabled for this check.
 
@@ -33,8 +33,8 @@ bundle=$work/bundle
 truss=$install/bin/truss
 mkdir "$app" "$bundle"
 cp "$fixture/../main.truss" "$fixture/../store.truss" "$app/"
-cp "$fixture/../package.truss" "$fixture/../package.$target.lock" "$app/"
-cp "$fixture/package.$target.native.lock" "$bundle/"
+cp "$fixture/../package.truss" "$fixture/../package.lock" "$app/"
+cp "$fixture/package.linux-native.lock" "$bundle/"
 for file in libsqlite3.so.0 libm.so.6 libc.so.6 ld-linux-x86-64.so.2; do
     test -f "$approved/$file"
     test ! -L "$approved/$file"

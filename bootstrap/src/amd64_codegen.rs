@@ -1766,11 +1766,7 @@ mod tests {
                 (
                     fixture.clone(),
                     &root,
-                    &[
-                        "main.truss",
-                        "package.truss",
-                        "package.x86_64-unknown-linux-gnu.lock",
-                    ][..],
+                    &["main.truss", "package.truss", "package.lock"][..],
                 ),
                 (
                     fixture.join("contract"),

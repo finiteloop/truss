@@ -17,12 +17,10 @@ case "$target" in
     aarch64-apple-darwin)
         [ "$#" -eq 3 ] || usage
         manifest=$here
-        lock=package.lock
         ;;
     aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
         case "$image" in ''|sha256:*) ;; *) usage ;; esac
         manifest="$here/linux"
-        lock=package.$target.lock
         case "$target" in
             aarch64-unknown-linux-gnu) platform=linux/arm64 ;;
             x86_64-unknown-linux-gnu) platform=linux/amd64 ;;
@@ -44,7 +42,7 @@ for stage in c0 c2; do
     reject="$work/$stage-reject"
     mkdir "$app" "$reject"
     for dir in "$app" "$reject"; do
-        cp "$here/pump.truss" "$here/time.truss" "$here/tcp_transfer.truss" "$manifest/package.truss" "$manifest/$lock" "$dir/"
+        cp "$here/pump.truss" "$here/time.truss" "$here/tcp_transfer.truss" "$manifest/package.truss" "$manifest/package.lock" "$dir/"
     done
     cp "$here/main.truss" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app" "$reject"

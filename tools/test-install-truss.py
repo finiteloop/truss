@@ -78,12 +78,11 @@ fetch_packages() (
     test "$locked" = yes
     test "$#" -gt 0
     case "$target" in
-        {DARWIN_TARGET}) lock=package.lock ;;
-        {LINUX_ARM64}|{LINUX_AMD64}) lock=package.$target.lock ;;
+        {DARWIN_TARGET}|{LINUX_ARM64}|{LINUX_AMD64}) ;;
         *) exit 2 ;;
     esac
     for package do
-        test -f "$package/$lock"
+        test -f "$package/package.lock"
         copy_release "$package" truss/memory/bytes
     done
 )
@@ -175,13 +174,12 @@ test "$1" = --target
 test "$2" = "$TRUSS_TEST_TARGET"
 shift 2
 printf '%s %s\\n' "$tool" "$action" >> "$TRUSS_TEST_TRACE"
-lock="$package/package.$TRUSS_TEST_TARGET.lock"
+lock="$package/package.lock"
 output="$package/build/$TRUSS_TEST_TARGET"
 for provider in io/files/local memory/regions/system system/process/system; do
     /usr/bin/grep -Fq "\\\"truss/$provider\\\" version \\\"1.0.0\\\"" "$package/package.truss"
     test -f "$package/packages/truss/$provider/1.0.0/linux/package.truss"
 done
-test ! -e "$package/package.lock"
 case "$tool:$action" in
     truss:build)
         test -f "$lock"
@@ -345,8 +343,10 @@ class InstallTrussTests(unittest.TestCase):
             "library/README.md": "# Standard library fixture\n",
         }
         if linux:
-            for target in (LINUX_ARM64, LINUX_AMD64):
-                files[f"compiler/package.{target}.lock"] = f"truss-bootstrap-lock-v2\ntarget {target}\n"
+            files["compiler/package.lock"] = (
+                f"truss-bootstrap-lock-set-v1\ntargets {LINUX_ARM64} {LINUX_AMD64}\n"
+                f"3 package truss-compiler {'0' * 64}\n"
+            )
             bindings = (("Files", "io/files/local"), ("Memory", "memory/regions/system"), ("Process", "system/process/system"))
             manifest = ['package "truss-compiler" {']
             for name, path in bindings:
@@ -443,10 +443,9 @@ class InstallTrussTests(unittest.TestCase):
                 self.assertEqual((payload / "TARGET").read_text(), target + "\n")
                 compiler = payload / "compiler"
                 self.assertEqual(
-                    (compiler / f"package.{target}.lock").read_text(),
-                    f"truss-bootstrap-lock-v2\ntarget {target}\n",
+                    (compiler / "package.lock").read_text(),
+                    (source / "compiler/package.lock").read_text(),
                 )
-                self.assertFalse((compiler / "package.lock").exists())
                 self.assertTrue((compiler / "build" / target / ".proof-cache").is_file())
 
                 other = LINUX_ARM64 if target == LINUX_AMD64 else LINUX_AMD64
@@ -459,9 +458,9 @@ class InstallTrussTests(unittest.TestCase):
                     consumer = self.root / f"{target}-{name}"
                     consumer.mkdir()
                     (consumer / "package.truss").write_text('package "consumer" {}\n')
-                    lock = "package.lock" if selected == DARWIN_TARGET else f"package.{selected}.lock"
-                    (consumer / lock).write_text(
-                        "truss-bootstrap-lock-v2\ncontract Bytes truss/memory/bytes 1.0.0\n",
+                    (consumer / "package.lock").write_text(
+                        f"truss-bootstrap-lock-v2\ntarget {selected}\n"
+                        "contract Bytes truss/memory/bytes 1.0.0\n",
                     )
                     subprocess.run([truss, "fetch", "--offline", "--locked", *flags, consumer],
                                    check=True, timeout=20)

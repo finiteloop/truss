@@ -22,7 +22,7 @@ trap 'exit 1' HUP INT TERM
 target=x86_64-unknown-linux-gnu
 package=$work/case
 mkdir "$package"
-cp "$source/main.truss" "$source/package.truss" "$source/package.$target.lock" "$package/"
+cp "$source/main.truss" "$source/package.truss" "$source/package.lock" "$package/"
 env PATH=/nonexistent "$bootstrap" proof update --target "$target" "$package"
 mv "$package/package.proof" "$work/c0.proof"
 env PATH=/nonexistent "$self_hosted" proof update --target "$target" "$package"

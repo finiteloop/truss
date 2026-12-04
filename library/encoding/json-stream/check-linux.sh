@@ -23,7 +23,7 @@ for name in vectors linux-native reject-span reject-shared-stack reject-output; 
     source="$package"
     if [ "$name" = linux-native ]; then source="$here/tests/native"; fi
     mkdir "$work/$name"
-    cp "$package/package.truss" "$package/package.$target.lock" "$source/main.truss" "$work/$name/"
+    cp "$package/package.truss" "$package/package.lock" "$source/main.truss" "$work/$name/"
 done
 for source in expected writer_sample writer_vectors; do
     cp "$here/tests/vectors/$source.truss" "$work/vectors/"

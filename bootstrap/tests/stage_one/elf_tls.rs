@@ -18,9 +18,8 @@ fn rustls_candidate_binds_only_the_engine(target: &str, machine: u16, glob_dat: 
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let source = checkout.join("library/network/tls-stream/engine/backend/tests/loopback");
     let package = fixture.0.join("engine");
-    let lock_name = format!("package.{target}.lock");
     fs::create_dir_all(&package).unwrap();
-    for file in ["package.truss", "main.truss", &lock_name] {
+    for file in ["package.truss", "main.truss", "package.lock"] {
         fs::copy(source.join(file), package.join(file)).unwrap();
     }
     compiler_package::copy_dependencies_for_target(&package, target);
@@ -68,7 +67,7 @@ fn rustls_candidate_binds_only_the_engine(target: &str, machine: u16, glob_dat: 
     }
     assert_eq!(&image[data + 0x900..data + 0x920], &[0; 32]);
     assert_eq!(&image[data + 0x940..data + 0x960], &[0; 32]);
-    let lock = fs::read(package.join(lock_name)).unwrap();
+    let lock = package_lock::project(&package, target);
     assert_eq!(&image[data + 0x920..data + 0x940], sha256(&lock).as_bytes());
 
     succeed(candidate(true, true));

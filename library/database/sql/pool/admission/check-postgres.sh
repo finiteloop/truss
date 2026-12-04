@@ -31,7 +31,7 @@ app="$work/app"
 bundle="$work/bundle"
 mkdir "$app"
 cp "$source/main.truss" "$source/transport.truss" "$source/coordinator.truss" \
-    "$profile/backend.truss" "$profile/package.truss" "$profile/package.$target.lock" "$app/"
+    "$profile/backend.truss" "$profile/package.truss" "$profile/package.lock" "$app/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 TRUSS_RUSTLS_NATIVE_DIR="$assets" sh "$stage_native" "$bootstrap" "$target" "$app" "$bundle"
 env PATH=/nonexistent "$bootstrap" build-native --linux-tls-engine --target "$target" "$app" "$bundle" c0

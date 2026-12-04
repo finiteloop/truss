@@ -23,7 +23,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 work=$(CDPATH= cd -- "$work" && pwd -P)
 target=x86_64-unknown-linux-gnu
-cp "$source/"*.truss "$source/package.$target.lock" "$work/"
+cp "$source/"*.truss "$source/package.lock" "$work/"
 "$bootstrap" check --locked --offline --target "$target" "$work"
 "$bootstrap" build --locked --offline --target "$target" "$work"
 "$bootstrap" check --locked --offline --replay-only --target "$target" "$work"

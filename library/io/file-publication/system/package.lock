@@ -1,0 +1,5 @@
+truss-bootstrap-lock-set-v1
+targets aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+3 package truss/io/file-publication/system fcaa6ea0abfc8a750253799a4d787be15d22aef84b3bb904baf2a9089494f766
+3 implemented-contract FilePublication truss/io/file-publication 1.0.0 fa0437d82f106b9a905420fd45518bfb4889a6d1da13a3c30bdd1425a0551cbc eeb20a66fdea2a95b4accf1f38e269397a3aa848d81afaf232d25adba943e408
+3 proof truss/io/file-publication 1.0.0 e4d407c08fd9ce6ce42b3373fee4d41e2ec8687c7b51773c763bfc5a13c35f3a

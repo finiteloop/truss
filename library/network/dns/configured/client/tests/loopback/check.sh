@@ -15,7 +15,6 @@ image=
 case "$target" in
     aarch64-apple-darwin)
         [ "$#" -eq 3 ] || usage
-        lock=package.lock
         ;;
     aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
         [ "$#" -le 4 ] || usage
@@ -23,7 +22,6 @@ case "$target" in
             case "$4" in sha256:*) image=$4 ;; *) usage ;; esac
         fi
         variant=linux/
-        lock=package.$target.lock
         ;;
     *) usage ;;
 esac
@@ -43,7 +41,7 @@ for stage in c0 c2; do
     app="$work/$stage-app"
     mkdir "$app"
     cp "$here/main.truss" "$here/support.truss" "$app/"
-    cp "$here/${variant}package.truss" "$here/$variant$lock" "$app/"
+    cp "$here/${variant}package.truss" "$here/${variant}package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

@@ -1,0 +1,3 @@
+truss-bootstrap-lock-set-v1
+targets aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+3 package amd64-multipage-frame 0bc3e791de9455a64c118b64a9c6c3bba46523ba14f38faedba97f0d0d5a123e

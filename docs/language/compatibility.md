@@ -18,8 +18,8 @@ The current caller proof identifies each directly required contract package by t
 
 | Input | Accepted versions and scope |
 | --- | --- |
-| Source lock | `truss-bootstrap-lock-v2` records the resolved target and graph, dependency manifest and source pins, and a `proof` pin for each selected `package.proof`. Linux uses `package.<target>.lock`. |
-| Acquisition lock | `package.sources.lock` on Darwin and `package.<target>.sources.lock` on Linux record the repository, commit, and package directory of each Git-backed input. They bind these locations to the SHA-256 of the corresponding source lock. |
+| Dependency lock | `package.lock` uses `truss-bootstrap-lock-v2` for one target or `truss-bootstrap-lock-set-v1` for multiple targets. Each graph records dependency manifest and source pins and a `proof` pin for each selected `package.proof`. Compilers also read earlier target-qualified lock files. |
+| Acquisition lock | `package.sources.lock` records the repository, commit, and package directory of each Git-backed input. `truss-package-sources-lock-set-v1` groups provenance by target, and each graph binds its locations to the SHA-256 of the exact target dependency lock bytes. The original `truss-package-sources-lock-v1` form remains readable. |
 | Published package proof | Both compilers require canonical `truss-proof-v1` text for `package.proof`. They replay its claim inventory and checked witnesses against the package and its pinned dependencies. [Package proof standard](../compiler/packages-and-evidence.md#text-format) |
 | Local proof receipt | Affine wire version 1 for one bounded chunk and version 2 for a bundle of bounded chunks. Receipt keys can change with the checker’s obligations. Use the same toolchain that produced a receipt when reproducing its replay result. |
 

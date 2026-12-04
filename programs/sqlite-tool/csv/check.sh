@@ -46,7 +46,7 @@ if [ -n "$image" ]; then
     bundle="$work/bundle"
     mkdir "$app" "$bundle"
     stage_sources "$app"
-    cp "$here/package.truss" "$here/package.$target.lock" "$app/"
+    cp "$here/package.truss" "$here/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     cp "$here/linux/package.linux-native.lock" "$bundle/"
     for name in libsqlite3.so.0 libm.so.6 libc.so.6 ld-linux-aarch64.so.1; do

@@ -30,16 +30,15 @@ cmp "$provider/macos/native_rooted_zip.truss" "$provider/linux/native_rooted_zip
 build_profile() {
     platform=$1
     target=$2
-    lock=$3
-    suffix=$4
+    suffix=$3
     for stage in c0 c2; do
         case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
         app="$work/$platform-$stage"
         reject="$app-reject"
         mkdir "$app" "$reject"
-        cp "$here/tests/native$suffix/package.truss" "$here/tests/native$suffix/$lock" "$app/"
+        cp "$here/tests/native$suffix/package.truss" "$here/tests/native$suffix/package.lock" "$app/"
         cp "$here/tests/native/main.truss" "$app/"
-        cp "$here/tests/reject-count$suffix/package.truss" "$here/tests/reject-count$suffix/$lock" "$reject/"
+        cp "$here/tests/reject-count$suffix/package.truss" "$here/tests/reject-count$suffix/package.lock" "$reject/"
         cp "$here/tests/reject-count/main.truss" "$reject/"
         TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app" "$reject"
         env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
@@ -56,7 +55,7 @@ build_profile() {
 }
 
 if [ "$linux_target" = aarch64-unknown-linux-gnu ]; then
-    build_profile darwin aarch64-apple-darwin package.lock ''
+    build_profile darwin aarch64-apple-darwin ''
     env PATH=/nonexistent "$bootstrap" verify --host "$work/darwin-c2" --image "$work/darwin-c2-image" > "$work/darwin-audit"
     for assumption in openat.v1 write.shared-byte-span.v1 fsync.file-data-and-metadata.v1 renameat.v1 unlinkat.v1; do
         grep -Fqx "assumption darwin.libSystem.$assumption" "$work/darwin-audit"
@@ -69,7 +68,7 @@ if [ "$linux_target" = aarch64-unknown-linux-gnu ]; then
     )
 fi
 
-build_profile linux "$linux_target" "package.$linux_target.lock" /linux
+build_profile linux "$linux_target" /linux
 env PATH=/nonexistent "$bootstrap" verify --target "$linux_target" "$work/linux-c0" \
     --image "$work/linux-c0-image" > "$work/linux-audit"
 if [ "$linux_target" = aarch64-unknown-linux-gnu ]; then

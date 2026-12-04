@@ -18,7 +18,7 @@ for stage in c0 c2; do
     case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
     app="$work/$stage-app"
     mkdir "$app"
-    cp "$here/relay.truss" "$here/linux/"*.truss "$here/linux/package.$target.lock" "$app/"
+    cp "$here/relay.truss" "$here/linux/"*.truss "$here/linux/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app" -o "$work/$stage"
     env PATH=/nonexistent "$compiler" check --offline --locked --target "$target" --replay-only "$app"

@@ -45,7 +45,7 @@ for role in task parallel mutex reclaim pipeline; do
         pipeline)
             name=parallel-pipeline
             pipeline="$checkout/programs/parallel-pipeline"
-            cp "$pipeline/"*.truss "$pipeline/package.$target.lock" "$app/"
+            cp "$pipeline/"*.truss "$pipeline/package.lock" "$app/"
             ;;
     esac
     if [ "$role" != pipeline ]; then

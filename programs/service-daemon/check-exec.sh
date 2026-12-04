@@ -14,12 +14,10 @@ case "$platform" in
     darwin)
         [ "$#" -eq 3 ] || usage
         target=aarch64-apple-darwin
-        lock=package.lock
         ;;
     linux)
         [ "$#" -eq 4 ] || usage
         target=aarch64-unknown-linux-gnu
-        lock=package.aarch64-unknown-linux-gnu.lock
         image=$4
         case "$image" in sha256:*) ;; *) usage ;; esac
         ;;
@@ -37,7 +35,7 @@ for stage in c0 c2; do
     mkdir "$app"
     cp "$here/main.truss" "$here/replacement.truss" "$here/worker.truss" "$app/"
     cp -R "$here/exec" "$app/"
-    cp "$here/package.truss" "$here/$lock" "$app/"
+    cp "$here/package.truss" "$here/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

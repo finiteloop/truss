@@ -23,7 +23,7 @@ for stage in c0 c2; do
     app="$work/$stage"
     mkdir "$app"
     cp "$here/tests/loopback/main.truss" "$here/tests/linux-loopback/package.truss" \
-        "$here/tests/linux-loopback/package.$target.lock" "$app/"
+        "$here/tests/linux-loopback/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

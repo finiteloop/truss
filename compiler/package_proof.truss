@@ -833,9 +833,18 @@ function package_proof_snapshot_current(root: &Slice<UInt8>, state: &Slice<Unsig
     let lock = state[RESOLUTION_LOCK_START]
     let target = resolution_target_triple(state[RESOLUTION_NATIVE_OPTIONS])
     let mutable path: [UInt8; PATH_CAPACITY] = [0; PATH_CAPACITY]
-    if data.len < 32 or lock > data.len or data.len - lock < 32
-        or package_target_lock_path(&mutable path, root, state[RESOLUTION_DEVELOPMENT] != 0, target) == false
-        or package_proof_path_matches(&path, &data[lock..lock + 32]) == false { return false }
+    if data.len < 32 or lock > data.len or data.len - lock < 32 { return false }
+    let saved = match package_read_target_lock(root, target, state[RESOLUTION_DEVELOPMENT] != 0) {
+        Success(found) => found,
+        Error(_) => { return false },
+    }
+    let mutable digest: [UInt8; 32] = [0; 32]
+    let saved_bytes = saved.bytes
+    let current = saved.length != 0
+        and sha256(&saved_bytes, 0, saved.length, &mutable digest, 0)
+        and source_path_matches(&digest, 0, 32, &data[lock..lock + 32])
+    Storage.release(saved_bytes)
+    if current == false { return false }
     let path_bytes = state[RESOLUTION_FILES] * PATH_CAPACITY
     let mutable paths = Storage.reserve(path_bytes)
     defer Storage.release(paths)

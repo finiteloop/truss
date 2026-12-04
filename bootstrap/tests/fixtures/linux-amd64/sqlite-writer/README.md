@@ -2,10 +2,10 @@
 
 Run `check.sh BOOTSTRAP SELF_HOSTED APPROVED_PROBE BUNDLE CACHED_LINUX_IMAGE_ID`
 from an ARM64 Darwin checkout. The probe supplies the fixed SQLite version
-caller, its amd64 package lock and its exact dependency store. The bundle
-supplies the approved amd64 native lock and four pinned ELF files. The runner
-uses a cached amd64 Rust Bookworm image, a local socket and no network.
-Use the [fixture's amd64 native lock](../../linux-sqlite-dynamic/package.x86_64-unknown-linux-gnu.native.lock)
+caller, `package.lock` and its exact dependency store. The bundle supplies
+`package.linux-native.lock` and four pinned ELF files. The runner extracts the
+amd64 section of each lock and uses a cached amd64 Rust Bookworm image, a local
+socket and no network. Use the [fixture's Linux native lock](../../linux-sqlite-dynamic/package.linux-native.lock)
 to check the four files before staging the bundle.
 
 C0 builds and independently verifies the checked caller first. The checkout

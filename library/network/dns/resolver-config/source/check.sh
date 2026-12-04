@@ -12,7 +12,6 @@ case "$platform" in
     darwin)
         [ "$#" -eq 3 ] || usage
         target=aarch64-apple-darwin
-        lock=package.lock
         ;;
     linux|linux-amd64)
         [ "$#" -eq 4 ] || usage
@@ -23,7 +22,6 @@ case "$platform" in
             target=aarch64-unknown-linux-gnu
         fi
         platform=linux
-        lock=package.$target.lock
         ;;
     *) usage ;;
 esac
@@ -52,7 +50,7 @@ for stage in c0 c2; do
         if [ "$platform" = linux ]; then manifest="$source/linux"; fi
         app="$suite/tests/$case_name"
         mkdir -p "$app"
-        cp "$source/main.truss" "$manifest/package.truss" "$manifest/$lock" "$app/"
+        cp "$source/main.truss" "$manifest/package.truss" "$manifest/package.lock" "$app/"
         TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     done
     cp "$here/package.tests" "$suite/"

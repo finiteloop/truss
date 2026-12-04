@@ -1,13 +1,13 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
-use truss::digest::sha256;
+use truss::digest::{Digest, sha256};
 
 #[test]
 fn self_hosted_linux_sqlite_candidate_uses_locked_package_and_private_startup() {
     let fixture = Fixture::new();
     let compiler = fixture.stage_one();
     let package = fixture.0.join("sqlite");
-    stage_sqlite_version_probe(&package, "package.aarch64-unknown-linux-gnu.lock");
+    stage_sqlite_version_probe(&package);
     let output = fixture.0.join("candidate");
     let compile = |mode: Option<&str>| {
         bounded_output(
@@ -62,9 +62,11 @@ fn self_hosted_linux_sqlite_candidate_uses_locked_package_and_private_startup() 
         [word(text_end - 12), word(text_end - 8), word(text_end - 4)],
         [0x9000_0090, 0xf941_4210, 0xd61f_0200],
     );
-    let lock_path = package.join("package.aarch64-unknown-linux-gnu.lock");
-    let lock = fs::read(&lock_path).unwrap();
-    assert_eq!(&image[65536 + 704..65536 + 736], sha256(&lock).as_bytes());
+    let lock_path = package.join("package.lock");
+    assert_eq!(
+        &image[65536 + 704..65536 + 736],
+        selected_lock_digest(&package, "aarch64-unknown-linux-gnu").as_bytes()
+    );
     assert_eq!(&image[65536 + 672..65536 + 704], &[0; 32]);
     assert_eq!(&image[65536 + 736..65536 + 768], &[0; 32]);
     succeed(compile(Some("--replay-only")));
@@ -93,7 +95,11 @@ fn self_hosted_linux_sqlite_candidate_uses_locked_package_and_private_startup() 
     assert_eq!(fs::read(output).unwrap(), image);
 }
 
-fn stage_sqlite_version_probe(package: &Path, lock: &str) {
+fn selected_lock_digest(package: &Path, target: &str) -> Digest {
+    sha256(&package_lock::project(package, target))
+}
+
+fn stage_sqlite_version_probe(package: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux-sqlite-dynamic");
     let store = package.join("packages/test/linux-sqlite-dynamic");
     let contract = store.join("1.0.0");
@@ -102,7 +108,7 @@ fn stage_sqlite_version_probe(package: &Path, lock: &str) {
         (
             source.clone(),
             package,
-            &["main.truss", "package.truss", lock][..],
+            &["main.truss", "package.truss", "package.lock"][..],
         ),
         (
             source.join("contract"),
@@ -127,8 +133,7 @@ fn self_hosted_amd64_native_candidate_emits_unsealed_locked_scope() {
     let fixture = Fixture::new();
     let compiler = fixture.stage_one();
     let package = fixture.0.join("sqlite-amd64");
-    let lock = "package.x86_64-unknown-linux-gnu.lock";
-    stage_sqlite_version_probe(&package, lock);
+    stage_sqlite_version_probe(&package);
     let output = fixture.0.join("raw-candidate");
     let compile = |profile: &str, mode: Option<&str>| {
         let mut command = Command::new(&compiler);
@@ -152,14 +157,14 @@ fn self_hosted_amd64_native_candidate_emits_unsealed_locked_scope() {
     assert_eq!(&image[pins..pins + 32], &[0; 32]);
     assert_eq!(
         &image[pins + 32..pins + 64],
-        sha256(&fs::read(package.join(lock)).unwrap()).as_bytes()
+        selected_lock_digest(&package, "x86_64-unknown-linux-gnu").as_bytes()
     );
     assert_eq!(&image[pins + 64..pins + 96], &[0; 32]);
     assert_ne!(&image[pins + 96..pins + 128], &[0; 32]);
     succeed(compile("sqlite-probe", Some("--replay-only")));
     assert_eq!(fs::read(&output).unwrap(), image);
     assert!(!compile("unapproved-profile", None).status.success());
-    fs::write(package.join(lock), b"stale amd64 lock").unwrap();
+    fs::write(package.join("package.lock"), b"stale amd64 lock").unwrap();
     assert!(!compile("sqlite-probe", None).status.success());
     assert_eq!(fs::read(&output).unwrap(), image);
 }
@@ -174,7 +179,7 @@ fn self_hosted_linux_sqlite_lifecycle_preserves_import_order_and_owner_rejection
     let native = checkout.join("library/database/sqlite/native");
     let package = fixture.0.join("sqlite-lifecycle");
     fs::create_dir(&package).unwrap();
-    for file in ["package.truss", "package.aarch64-unknown-linux-gnu.lock"] {
+    for file in ["package.truss", "package.lock"] {
         fs::copy(source.join(file), package.join(file)).unwrap();
     }
     compiler_package::copy_dependencies_for_target(&package, "aarch64-unknown-linux-gnu");
@@ -224,8 +229,7 @@ fn self_hosted_linux_sqlite_lifecycle_preserves_import_order_and_owner_rejection
     assert_eq!(&image[page + 0x3c0..page + 0x3e0], &[0; 32]);
     assert_eq!(
         &image[page + 0x3e0..page + 0x400],
-        sha256(&fs::read(package.join("package.aarch64-unknown-linux-gnu.lock")).unwrap())
-            .as_bytes()
+        selected_lock_digest(&package, "aarch64-unknown-linux-gnu").as_bytes()
     );
 
     for engine in [bootstrap, compiler.as_path()] {
@@ -267,11 +271,7 @@ fn self_hosted_linux_sqlite_query_links_only_typed_profile_and_locked_source() {
     let source = checkout.join("bootstrap/tests/fixtures/linux-sqlite-query");
     let package = fixture.0.join("sqlite-query");
     fs::create_dir_all(&package).unwrap();
-    for file in [
-        "main.truss",
-        "package.truss",
-        "package.aarch64-unknown-linux-gnu.lock",
-    ] {
+    for file in ["main.truss", "package.truss", "package.lock"] {
         fs::copy(source.join(file), package.join(file)).unwrap();
     }
     compiler_package::copy_dependencies_for_target(&package, "aarch64-unknown-linux-gnu");
@@ -322,8 +322,10 @@ fn self_hosted_linux_sqlite_query_links_only_typed_profile_and_locked_source() {
         &image[page + 0x100 + 312..page + 0x100 + 325],
         b"sqlite3_open\0"
     );
-    let lock = fs::read(package.join("package.aarch64-unknown-linux-gnu.lock")).unwrap();
-    assert_eq!(&image[page + 0x8c0..page + 0x8e0], sha256(&lock).as_bytes());
+    assert_eq!(
+        &image[page + 0x8c0..page + 0x8e0],
+        selected_lock_digest(&package, "aarch64-unknown-linux-gnu").as_bytes()
+    );
     assert_eq!(&image[page + 0x8a0..page + 0x8c0], &[0; 32]);
     assert!(
         !run_candidate("linux-sqlite-lifecycle-candidate")
@@ -346,7 +348,7 @@ fn self_hosted_linux_sqlite_shared_and_tool_bind_only_scoped_host_calls() {
     }
     let shared_source = checkout.join("bootstrap/tests/fixtures/linux-sqlite-shared");
     let tool_source = checkout.join("programs/sqlite-tool");
-    for file in ["package.truss", "package.aarch64-unknown-linux-gnu.lock"] {
+    for file in ["package.truss", "package.lock"] {
         fs::copy(shared_source.join(file), shared.join(file)).unwrap();
         fs::copy(tool_source.join(file), tool.join(file)).unwrap();
     }

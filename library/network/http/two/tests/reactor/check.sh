@@ -102,7 +102,7 @@ if [ "$target" = darwin ]; then
         's/if slot.reply >= REPLY_TAG_BASE { return ContinuePeer }/if slot.reply == 0 { return ContinuePeer }/' \
         proof.call-precondition
 else
-    cp "$here/linux/package.truss" "$here/linux/package.aarch64-unknown-linux-gnu.lock" "$app/"
+    cp "$here/linux/package.truss" "$here/linux/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$c0" fetch --offline --locked --target "$triple" "$app"
     sh "$stage_native" "$c0" "$triple" "$app" "$bundle"
     env PATH=/nonexistent "$c0" build-native --linux-tls-engine --target "$triple" "$app" "$bundle" c0

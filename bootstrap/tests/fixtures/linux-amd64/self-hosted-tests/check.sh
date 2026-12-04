@@ -18,6 +18,7 @@ case "$endpoint" in
     *) printf '%s\n' 'expected a local Docker Unix socket' >&2; exit 2 ;;
 esac
 source=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+repo=$(CDPATH= cd -- "$source/../../../../.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/truss-amd64-native-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -30,6 +31,8 @@ if [ "$#" -eq 3 ]; then
 fi
 cp "$source/package.tests" "$work/suite/"
 cp -R "$source/tests" "$work/suite/"
+awk -v target=aarch64-unknown-linux-gnu -f "$repo/tools/project-target-lock.awk" \
+    "$work/suite/tests/changed/package.lock" > "$work/suite/arm64-only.lock"
 
 docker --context "$context" run --rm --pull never --network none \
     --mount "type=bind,source=$work/tools,target=/tools,readonly" \
@@ -99,16 +102,15 @@ docker --context "$context" run --rm --pull never --network none \
         cmp before "$baseline"
         printf "%s\n" "amd64 affected list and run selected only the edited case"
 
-        lock="tests/changed/package.$amd64.lock"
-        mv "$lock" saved-lock
+        lock="tests/changed/package.lock"
+        cp "$lock" saved-lock
+        cp arm64-only.lock "$lock"
         if target_test "$amd64" --case changed > out 2> err; then exit 1; fi
         grep -Fiq "run truss lock --target $amd64" err
-        if ! grep -Fq "package.$amd64.lock: No such file or directory" err; then
-            grep -Fq "missing or stale Linux package lock" err
-        fi
+        grep -Fq "missing or stale Linux package lock" err
         mv saved-lock "$lock"
         cmp before "$baseline"
-        printf "%s\n" "amd64 ignores the ARM64 lock when its own lock is missing"
+        printf "%s\n" "amd64 ignores the ARM64 graph when its own graph is missing"
 
         printf "%s\n" "function main() -> UInt8 { 1 }" > tests/native/main.truss
         if target_test "$amd64" --case native > out 2> err; then exit 1; fi

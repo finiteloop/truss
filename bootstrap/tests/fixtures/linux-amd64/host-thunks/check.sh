@@ -61,7 +61,7 @@ for role in base descriptor files process; do
     esac
     reference="$work/$role-reference"
     mkdir "$reference"
-    cp "$fixture/"*.truss "$fixture/package.$amd64.lock" "$reference/"
+    cp "$fixture/"*.truss "$fixture/package.lock" "$reference/"
     TRUSS_LIBRARY_ROOT="$repo" "$bootstrap" fetch --offline --locked --target "$amd64" "$reference"
     "$bootstrap" build --locked --offline --target "$amd64" "$reference"
     "$bootstrap" check --locked --offline --replay-only --target "$amd64" "$reference"

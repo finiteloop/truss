@@ -44,25 +44,24 @@ function package_target_triple(mode: PackageTargetMode) -> PackageTargetTriple {
 }
 
 function package_target_lock_path(
-    path: &mutable Slice<UInt8>, root: &Slice<UInt8>, development: Bool, target: PackageTargetTriple,
+    path: &mutable Slice<UInt8>, root: &Slice<UInt8>, development: Bool,
 ) -> Bool effects { write(path), read(root) } {
-    if target == Arm64DarwinTarget {
-        if development { return filesystem_join(path, root, &"package.dev.lock", 0, 16) }
-        return filesystem_join(path, root, &"package.lock", 0, 12)
-    }
-    let mutable name: [UInt8; 64] = [0; 64]
-    let start = filesystem_append(&mutable name, 0, &"package.", 0, 8)
-    let end = package_target_name(&mutable name, start, target)
-    let length = if development { filesystem_append(&mutable name, end, &".dev.lock", 0, 9) }
-        else { filesystem_append(&mutable name, end, &".lock", 0, 5) }
-    length != FILE_FAILURE and filesystem_join(path, root, &name, 0, length)
+    if development { return filesystem_join(path, root, &"package.dev.lock", 0, 16) }
+    filesystem_join(path, root, &"package.lock", 0, 12)
 }
 
-function package_target_sources_lock_name(name: &mutable Slice<UInt8>, target: PackageTargetTriple)
-    -> UnsignedWord effects { write(name) } {
-    if target == Arm64DarwinTarget {
-        return filesystem_append(name, 0, &"package.sources.lock", 0, 20)
-    }
+function package_legacy_lock_name(
+    name: &mutable Slice<UInt8>, development: Bool, target: PackageTargetTriple,
+) -> UnsignedWord effects { write(name) } {
+    let start = filesystem_append(name, 0, &"package.", 0, 8)
+    let end = package_target_name(name, start, target)
+    if development { filesystem_append(name, end, &".dev.lock", 0, 9) }
+    else { filesystem_append(name, end, &".lock", 0, 5) }
+}
+
+function package_legacy_sources_lock_name(
+    name: &mutable Slice<UInt8>, target: PackageTargetTriple,
+) -> UnsignedWord effects { write(name) } {
     let start = filesystem_append(name, 0, &"package.", 0, 8)
     let end = package_target_name(name, start, target)
     filesystem_append(name, end, &".sources.lock", 0, 13)

@@ -9,19 +9,14 @@ fn both_compilers_link_and_replay_explicit_subprocess_environment() {
     let source = system.join("subprocess");
     let compilers = [bootstrap, stage_one.as_path()];
 
-    for (platform, target, case, lock) in [
-        ("darwin", "aarch64-apple-darwin", "replace", "package.lock"),
-        (
-            "linux",
-            "aarch64-unknown-linux-gnu",
-            "linux-replace",
-            "package.aarch64-unknown-linux-gnu.lock",
-        ),
+    for (platform, target, case) in [
+        ("darwin", "aarch64-apple-darwin", "replace"),
+        ("linux", "aarch64-unknown-linux-gnu", "linux-replace"),
     ] {
         let package = fixture.0.join(platform);
         fs::create_dir(&package).unwrap();
         let case = source.join("tests").join(case);
-        for file in ["package.truss", lock] {
+        for file in ["package.truss", "package.lock"] {
             fs::copy(case.join(file), package.join(file)).unwrap();
         }
         fs::copy(

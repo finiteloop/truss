@@ -12,10 +12,10 @@ const FILES: [&str; 7] = [
     ACQUISITION_LOCK,
     LOCK,
     MANIFEST,
-    Target::LinuxArm64.sources_lock_name(),
-    Target::LinuxArm64.lock_name(false),
-    Target::LinuxAmd64.sources_lock_name(),
-    Target::LinuxAmd64.lock_name(false),
+    Target::LinuxArm64.legacy_sources_lock_name(),
+    Target::LinuxArm64.legacy_lock_name(false),
+    Target::LinuxAmd64.legacy_sources_lock_name(),
+    Target::LinuxAmd64.legacy_lock_name(false),
 ];
 
 struct Change {
@@ -26,19 +26,10 @@ struct Change {
 
 // The caller holds the package directory lock. The journal is installed before
 // the first edit and removed only after every edit has been installed.
-pub(super) fn publish(
-    root: &Path,
-    target: Target,
-    changes: [Option<&str>; 3],
-) -> Result<(), String> {
+pub(super) fn publish(root: &Path, changes: [Option<&str>; 3]) -> Result<(), String> {
     recover(root)?;
     let mut pending = Vec::new();
-    let files = match target {
-        Target::DarwinArm64 => [0, 1, 2],
-        Target::LinuxArm64 => [3, 4, 2],
-        Target::LinuxAmd64 => [5, 6, 2],
-    };
-    for (file, content) in files.into_iter().zip(changes) {
+    for (file, content) in changes.into_iter().enumerate() {
         let Some(content) = content else { continue };
         let before = read(&root.join(FILES[file]))?;
         if before.as_deref() != Some(content.as_bytes()) {

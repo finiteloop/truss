@@ -15,14 +15,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 target=aarch64-unknown-linux-gnu
-lock=package.$target.lock
 for stage in c0 c2; do
     case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
     vectors="$work/$stage-incremental"
     rejected="$work/$stage-reject"
     mkdir "$vectors" "$rejected"
-    cp "$here/tests/incremental/"*.truss "$here/tests/incremental/$lock" "$vectors/"
-    cp "$here/tests/incremental-reject/"*.truss "$here/tests/incremental-reject/$lock" "$rejected/"
+    cp "$here/tests/incremental/"*.truss "$here/tests/incremental/package.lock" "$vectors/"
+    cp "$here/tests/incremental-reject/"*.truss "$here/tests/incremental-reject/package.lock" "$rejected/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$vectors" "$rejected"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$vectors"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$vectors"

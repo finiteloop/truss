@@ -1,0 +1,121 @@
+// Copyright Bret Taylor
+
+record PackageSavedLock { bytes: ByteRegion, length: UnsignedWord }
+
+// A missing file or target has length zero. Invalid contents fail even if
+// an older target-qualified file could otherwise supply a graph.
+function package_read_lock_section(root: &Slice<UInt8>, name: &Slice<UInt8>,
+    target: PackageTargetTriple, legacy: Bool) -> Result<PackageSavedLock, UInt8>
+    imports Storage = Memory effects { host_io, read(root), read(name) }
+{
+    let found = filesystem_find_entry(root, name, true)
+    if found.ok == false or found.present and found.regular_file == false { return Error(1) }
+    if found.present == false { return Success(PackageSavedLock { bytes: Storage.reserve(0), length: 0 }) }
+    let mutable path: [UInt8; PATH_CAPACITY] = [0; PATH_CAPACITY]
+    if filesystem_join(&mutable path, root, name, 0, name.len) == false { return Error(1) }
+    let raw = match package_read_bytes(&path) {
+        Success(bytes) => bytes,
+        Error(reason) => { return Error(reason) },
+    }
+    defer Storage.release(raw)
+    if legacy {
+        let matches = match package_lock_v2_header(&raw) {
+            Some(header) => header.target == target,
+            None => false,
+        }
+        if matches == false { return Error(1) }
+    }
+    let capacity = package_size_add(raw.len, 96)
+    if capacity == FILE_FAILURE { return Error(1) }
+    let mutable projected = Storage.reserve(capacity)
+    let length = if projected.len == capacity { package_lock_project(&raw, target, &mutable projected) }
+        else { FILE_FAILURE }
+    if length == FILE_FAILURE {
+        Storage.release(projected)
+        return Error(1)
+    }
+    Success(PackageSavedLock { bytes: projected, length: length })
+}
+
+function package_read_target_lock(root: &Slice<UInt8>, target: PackageTargetTriple, development: Bool)
+    -> Result<PackageSavedLock, UInt8> imports Storage = Memory effects { host_io, read(root) }
+{
+    let mutable name: [UInt8; 32] = [0; 32]
+    let count = if development { filesystem_append(&mutable name, 0, &"package.dev.lock", 0, 16) }
+        else { filesystem_append(&mutable name, 0, &"package.lock", 0, 12) }
+    if count == FILE_FAILURE { return Error(1) }
+    let section = match package_read_lock_section(root, &name[0..count], target, false) {
+        Success(lock) => lock,
+        Error(reason) => { return Error(reason) },
+    }
+    if section.length != 0 or target == Arm64DarwinTarget { return Success(section) }
+    let discarded = section.bytes
+    Storage.release(discarded)
+    let mutable legacy: [UInt8; 64] = [0; 64]
+    let length = package_legacy_lock_name(&mutable legacy, development, target)
+    if length == FILE_FAILURE { return Error(1) }
+    package_read_lock_section(root, &legacy[0..length], target, true)
+}
+
+function package_read_other_lock(root: &Slice<UInt8>, development: Bool,
+    selected: PackageTargetTriple, target: PackageTargetTriple) -> Result<PackageSavedLock, UInt8>
+    imports Storage = Memory effects { host_io, read(root) }
+{
+    if selected == target { return Success(PackageSavedLock { bytes: Storage.reserve(0), length: 0 }) }
+    package_read_target_lock(root, target, development)
+}
+
+function package_publish_target_lock(root: &Slice<UInt8>, development: Bool,
+    target: PackageTargetTriple, lock: &Slice<UInt8>) -> Bool
+    imports Storage = Memory effects { host_io, read(root), read(lock) }
+{
+    let darwin = match package_read_other_lock(root, development, target, Arm64DarwinTarget) {
+        Success(saved) => saved,
+        Error(_) => { return false },
+    }
+    let darwin_bytes = darwin.bytes
+    defer Storage.release(darwin_bytes)
+    let arm64 = match package_read_other_lock(root, development, target, Arm64LinuxTarget) {
+        Success(saved) => saved,
+        Error(_) => { return false },
+    }
+    let arm64_bytes = arm64.bytes
+    defer Storage.release(arm64_bytes)
+    let amd64 = match package_read_other_lock(root, development, target, Amd64LinuxTarget) {
+        Success(saved) => saved,
+        Error(_) => { return false },
+    }
+    let amd64_bytes = amd64.bytes
+    defer Storage.release(amd64_bytes)
+    let size = package_size_add(package_size_add(darwin.length, arm64.length),
+        package_size_add(amd64.length, lock.len))
+    let capacity = package_size_add(package_size_add(size, size), 128)
+    if capacity == FILE_FAILURE { return false }
+    let mutable output = Storage.reserve(capacity)
+    defer Storage.release(output)
+    if output.len != capacity { return false }
+    let length = if target == Arm64DarwinTarget {
+        package_lock_merge(lock, &arm64_bytes[0..arm64.length], &amd64_bytes[0..amd64.length], &mutable output)
+    } else if target == Arm64LinuxTarget {
+        package_lock_merge(&darwin_bytes[0..darwin.length], lock, &amd64_bytes[0..amd64.length], &mutable output)
+    } else {
+        package_lock_merge(&darwin_bytes[0..darwin.length], &arm64_bytes[0..arm64.length], lock, &mutable output)
+    }
+    let mutable path: [UInt8; PATH_CAPACITY] = [0; PATH_CAPACITY]
+    length != 0 and length != FILE_FAILURE and package_target_lock_path(&mutable path, root, development)
+        and filesystem_publish_file(&path, &output, length, false)
+}
+
+function package_lock_has_git_sources(root: &Slice<UInt8>) -> Bool effects { host_io, read(root) } {
+    let shared = filesystem_find_entry(root, &"package.sources.lock", true)
+    if shared.ok == false or shared.present { return true }
+    let mutable name: [UInt8; 64] = [0; 64]
+    let arm64_length = package_legacy_sources_lock_name(&mutable name, Arm64LinuxTarget)
+    if arm64_length == FILE_FAILURE { return true }
+    let arm64 = filesystem_find_entry(root, &name[0..arm64_length], true)
+    if arm64.ok == false or arm64.present { return true }
+    let amd64_length = package_legacy_sources_lock_name(&mutable name, Amd64LinuxTarget)
+    if amd64_length == FILE_FAILURE { return true }
+    let amd64 = filesystem_find_entry(root, &name[0..amd64_length], true)
+    amd64.ok == false or amd64.present
+}

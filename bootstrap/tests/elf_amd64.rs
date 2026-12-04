@@ -6,8 +6,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[path = "support/package_lock.rs"]
+mod package_lock;
+
 const TARGET: &str = "x86_64-unknown-linux-gnu";
-const LOCK: &str = "package.x86_64-unknown-linux-gnu.lock";
+const LOCK: &str = "package.lock";
 const TEXT: usize = 194;
 
 struct Fixture(PathBuf);
@@ -132,7 +135,11 @@ fn amd64_source_locks_checks_builds_replays_and_rejects_link_changes() {
         assert_eq!(image[56], 2);
         assert_eq!(image[68], 5); // RX loader segment.
         assert_eq!(image[124], 6); // RW, nonexecutable stack.
-        assert!(!package.join("package.lock").exists());
+        assert!(
+            !package
+                .join("package.x86_64-unknown-linux-gnu.lock")
+                .exists()
+        );
         if name == "exit" {
             let arm64 = "aarch64-unknown-linux-gnu";
             for command in ["lock", "build"] {
@@ -143,7 +150,7 @@ fn amd64_source_locks_checks_builds_replays_and_rejects_link_changes() {
                         .arg(&package),
                 );
             }
-            assert_eq!(fs::read(package.join(LOCK)).unwrap(), lock);
+            assert_eq!(package_lock::project(&package, TARGET), lock);
             let arm64_image =
                 fs::read(package.join("build").join(arm64).join("amd64-exit")).unwrap();
             assert_eq!(&arm64_image[18..20], &[183, 0]);

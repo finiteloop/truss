@@ -1,0 +1,3 @@
+truss-bootstrap-lock-set-v1
+targets aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+3 package amd64-test-changed ff2b6796ed79173eafe7b4d3d1792adb850f9710e56f78e2ddc049e6e77746ed

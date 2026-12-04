@@ -72,7 +72,7 @@ truss proof check --target "$target"
 truss-bootstrap proof check --target "$target"
 ```
 
-Publish the target locks at the release root and the proof beside the selected implementation. A shared directory has one published proof. Replay it for each target that selects the directory. Consumers create their own matching target locks, which pin the release and selected variant manifests, sources, and dependency proofs. Use the same target when checking or building. [Lock and proof identities](../compiler/packages-and-evidence.md#packages-and-source-layout)
+Publish `package.lock` at the release root and the proof beside the selected implementation. A shared directory has one published proof. Replay it for each target that selects the directory. Each consumer records its targets in its own `package.lock`, which pins the release and selected variant manifests, sources, and dependency proofs. Use the same target when checking or building. [Lock and proof identities](../compiler/packages-and-evidence.md#packages-and-source-layout)
 
 ## Resolve releases from Git
 
@@ -97,9 +97,9 @@ truss fetch --offline --locked --target "$target"
 truss build --offline --locked --target "$target"
 ```
 
-Darwin uses `package.lock` and `package.sources.lock`. Linux uses `package.<target>.lock` and, for Git acquisitions, `package.<target>.sources.lock`. When creating or refreshing a lock with `truss lock --offline --target <triple>`, the selected graph must be available locally. A lock for another target can supply previously approved commits for shared releases. If the requested target selects a different variant of one of those releases, the toolchain checks it against that commit.
+Every target uses `package.lock` and, for Git acquisitions, `package.sources.lock`. Lock each target you build. Locking a target updates its entries and preserves previously locked targets in the same files. When creating or refreshing a lock with `truss lock --offline --target <triple>`, the selected graph must be available locally. A lock for another target can supply previously approved commits for shared releases. If the requested target selects a different variant of one of those releases, the toolchain checks it against that commit.
 
-For an ordinary consumer package, use `truss outdated` to discover Git upgrades and `truss update --dry-run` to preview them. Run `truss update` to advance eligible packages together or `truss update PACKAGE@VERSION` to request an exact release. `truss update --patch` limits the search to patch releases. These commands use the ordinary lock pair. After applying an update, relock each Linux target you build.
+For an ordinary consumer package, use `truss outdated` to discover Git upgrades and `truss update --dry-run` to preview them. Run `truss update` to advance eligible packages together or `truss update PACKAGE@VERSION` to request an exact release. `truss update --patch` limits the search to patch releases. These commands use the ordinary lock pair. After applying an update, relock each other target you build.
 
 To change the dependencies of a provider with variants, edit the dependency declarations in the relevant private `package.truss`. Run `truss lock --target <triple>` from the public release root for each affected target, then replay the variant's proof against the new lock.
 
@@ -107,7 +107,7 @@ If a Git lock or update is interrupted while publishing files, rerun `truss lock
 
 ## Work with local packages
 
-A `truss.workspace` file selects sources for work in a shared checkout. A `package ID VERSION` line selects a first-party package from its path under `library/`. A `package ID VERSION PATH` line can give a package an explicit path relative to the workspace file. A workspace build reads the matching package files in place and uses prepared releases for other coordinates. `truss fetch --locked --target <triple>` can restore previously approved release inputs while you edit the workspace manifest. For a one-time override, run `truss build --override 'truss/collections/vec@1.0.0=../truss/library/collections/vec'`. A workspace `truss lock` saves the selected development graph in `package.dev.lock` for Darwin or `package.<target>.dev.lock` for Linux. `truss build --locked` checks against the saved graph.
+A `truss.workspace` file selects sources for work in a shared checkout. A `package ID VERSION` line selects a first-party package from its path under `library/`. A `package ID VERSION PATH` line can give a package an explicit path relative to the workspace file. A workspace build reads the matching package files in place and uses prepared releases for other coordinates. `truss fetch --locked --target <triple>` can restore previously approved release inputs while you edit the workspace manifest. For a one-time override, run `truss build --override 'truss/collections/vec@1.0.0=../truss/library/collections/vec'`. A workspace `truss lock` saves the selected development graph in `package.dev.lock`. `truss build --locked` checks against the graph for its target.
 
 A package built alongside a sibling can refer directly to its package directory. These paths resolve relative to the manifest that declares them. Publishable packages use exact release dependencies and can select their live sources through the workspace map during development.
 

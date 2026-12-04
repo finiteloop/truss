@@ -1,8 +1,5 @@
 use super::*;
 
-#[path = "../support/linux_packages.rs"]
-mod linux_packages;
-
 fn amd64_fixture_report(name: &str) -> String {
     let fixture = Fixture::new();
     let compiler = fixture.stage_one();
@@ -74,11 +71,7 @@ fn both_compilers_replay_amd64_borrowed_and_frame_results() {
     fs::create_dir(&borrowed).unwrap();
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linux-amd64/borrowed-result");
-    for file in [
-        "package.truss",
-        "package.x86_64-unknown-linux-gnu.lock",
-        "main.truss",
-    ] {
+    for file in ["package.truss", "package.lock", "main.truss"] {
         fs::copy(source.join(file), borrowed.join(file)).unwrap();
     }
     let frame = fixture.0.join("frame");
@@ -331,7 +324,7 @@ function main() -> UInt8 {
     for action in ["lock", "check", "build"] {
         succeed(c2(action, &linux));
     }
-    let lock = package.join(format!("package.{LINUX}.lock"));
+    let lock = package.join("package.lock");
     let self_hosted_pins = fs::read(&lock).unwrap();
     succeed(bounded_output(
         Command::new(env!("CARGO_BIN_EXE_truss"))
@@ -340,7 +333,10 @@ function main() -> UInt8 {
             .args(linux),
     ));
     assert_eq!(fs::read(&lock).unwrap(), self_hosted_pins);
-    assert_eq!(fs::read(package.join("package.lock")).unwrap(), darwin_lock);
+    assert_eq!(
+        package_lock::project(&package, "aarch64-apple-darwin"),
+        darwin_lock
+    );
     let output = package.join("build").join(LINUX).join("pure-exit");
     let image = fs::read(&output).unwrap();
     assert!(image.starts_with(b"\x7fELF\x02\x01\x01"));
@@ -833,11 +829,12 @@ fn self_hosted_linux_file_metadata_and_directory_batches_match_bootstrap() {
         assert_eq!(status.code(), Some(42));
     }
 
+    let lock = fs::read(package.join("package.lock")).unwrap();
     assert_rejected(
         &bounded_output(Command::new(&compiler).current_dir(&package).arg("lock")),
         &["truss/io/regular-files/system has no variant for target aarch64-apple-darwin"],
     );
-    assert!(!package.join("package.lock").exists());
+    assert_eq!(fs::read(package.join("package.lock")).unwrap(), lock);
 }
 
 #[test]
@@ -1144,7 +1141,12 @@ fn both_compilers_use_the_linux_test_lock_and_baseline() {
                     LINUX,
                 ]),
             ));
-            assert!(!package.join("package.lock").exists());
+            assert!(package.join("package.lock").is_file());
+            assert!(
+                !package
+                    .join("package.aarch64-unknown-linux-gnu.lock")
+                    .exists()
+            );
         }
         let run = |options: &[&str]| {
             bounded_output(
@@ -1182,11 +1184,7 @@ fn both_compilers_use_the_linux_test_lock_and_baseline() {
                 .exists()
         );
         assert!(!run(&["--target", LINUX]).status.success());
-        fs::write(
-            suite.join("tests/checked/package.aarch64-unknown-linux-gnu.lock"),
-            "stale\n",
-        )
-        .unwrap();
+        fs::write(suite.join("tests/checked/package.lock"), "stale\n").unwrap();
         assert!(!run(&["--case", "checked"]).status.success());
     }
 }

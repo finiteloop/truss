@@ -33,7 +33,7 @@ for role in $successful $traps; do
         esac
         package=$work/$stage-$role
         mkdir "$package"
-        cp "$source/$role/"*.truss "$source/$role/package.$target.lock" "$package/"
+        cp "$source/$role/"*.truss "$source/$role/package.lock" "$package/"
         env PATH=/nonexistent "$compiler" check --offline --locked --target "$target" "$package"
         env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$package"
         output="$package/build/$target/$executable"
@@ -54,7 +54,7 @@ done
 for kind in unsupported bad-proof; do
     package=$work/$kind
     mkdir "$package"
-    cp "$source/$kind/"*.truss "$source/$kind/package.$target.lock" "$package/"
+    cp "$source/$kind/"*.truss "$source/$kind/package.lock" "$package/"
     case "$kind" in
         unsupported) status=5; diagnostic='unsupported checked core operation or ABI' ;;
         bad-proof) status=4; diagnostic='postcondition is not established' ;;

@@ -2504,9 +2504,14 @@ fn rejects_changed_exec_stdio_destinations() {
     let stage = |case: &str, target: Target| {
         let package = fixture.0.join(case);
         fs::create_dir(&package).unwrap();
-        for file in ["package.truss", target.lock_name(false)] {
-            fs::copy(source.join(case).join(file), package.join(file)).unwrap();
-        }
+        let original = source.join(case);
+        fs::copy(
+            original.join("package.truss"),
+            package.join("package.truss"),
+        )
+        .unwrap();
+        let lock = crate::package::locks::read_required(&original, target, false).unwrap();
+        fs::write(package.join(target.lock_name(false)), lock).unwrap();
         fs::copy(source.join("stdio/main.truss"), package.join("main.truss")).unwrap();
         copy_dependencies(&package);
         Inputs::resolve_with_overrides(&package, &[], target)

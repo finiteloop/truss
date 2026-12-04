@@ -20,12 +20,10 @@ case "$target" in
     aarch64-apple-darwin)
         [ "$#" -eq 6 ] || usage
         manifest="$here/tls"
-        lock=package.lock
         ;;
     aarch64-unknown-linux-gnu)
         case "$image" in sha256:*) ;; *) usage ;; esac
         manifest="$here/tls/linux"
-        lock=package.aarch64-unknown-linux-gnu.lock
         ;;
     *) usage ;;
 esac
@@ -35,7 +33,7 @@ trap 'exit 1' HUP INT TERM
 app="$work/application"
 bundle="$work/bundle"
 mkdir "$app"
-cp "$here/pump.truss" "$here/time.truss" "$here/tls/"*.truss "$manifest/package.truss" "$manifest/$lock" "$app/"
+cp "$here/pump.truss" "$here/time.truss" "$here/tls/"*.truss "$manifest/package.truss" "$manifest/package.lock" "$app/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 TRUSS_RUSTLS_NATIVE_DIR="$prebuilt" sh \
     "$checkout/library/network/tls-stream/engine/backend/tests/stage-native-fixture.sh" \

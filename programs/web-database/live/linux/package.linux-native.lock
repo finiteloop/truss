@@ -1,3 +1,5 @@
+truss-linux-native-lock-set-v1
+begin aarch64-unknown-linux-gnu
 truss-linux-rustls-engine-lock-v1
 target aarch64-unknown-linux-gnu
 package-lock 18c24cfc748845311d5e2ed469318369d7f5aba05a3e8fb38202d459a77afe51
@@ -5,3 +7,13 @@ artifact libtruss_tls_engine.so.1 a5c66502454da63901f10e6ba203e670fe10dce35376bc
 artifact libgcc_s.so.1 046856f95f4636f1fc7c3a12bf4f3cd5634c2fc5145c3fdf7395d4f349fa69c7
 artifact libc.so.6 e4ac8ae1d81e4865e3aadedb962879cf9415903b3f2ba81ec75e9962b86ab8b0
 artifact ld-linux-aarch64.so.1 17538b8f9889a470c061f69a8fea8124da89627311cd16546c133a89f09056df
+end
+begin x86_64-unknown-linux-gnu
+truss-linux-rustls-engine-lock-v1
+target x86_64-unknown-linux-gnu
+package-lock 8f30cb8cfda614aa0c2a27a82fd8fe24c29f4a8c02eb58632a55a8d641032627
+artifact libtruss_tls_engine.so.1 5266d61d9d7c965d313cfc192045e86ec79ba283719dd8c99f559d0b54e9e21b
+artifact libgcc_s.so.1 2bd1552c47799ef67e701e81d4383061fd76059868e446e63560f0dd0d5ec14e
+artifact libc.so.6 6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421
+artifact ld-linux-x86-64.so.2 02bcda52c1a5dfc236f94d9e5255b4a0e26347d8a372a5223b650e31f291ce3c
+end

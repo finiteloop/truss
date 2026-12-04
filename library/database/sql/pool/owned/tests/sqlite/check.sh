@@ -24,7 +24,7 @@ stage_consumer() {
     source="$here/$1"
     app=$2
     mkdir "$app"
-    cp "$source/darwin/main.truss" "$source/$platform/package.truss" "$source/$platform/$lock" "$app/"
+    cp "$source/darwin/main.truss" "$source/$platform/package.truss" "$source/$platform/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 }
 
@@ -36,13 +36,13 @@ stage_case() {
     parameters="$work/parameters-$platform"
     rows="$work/rows-$platform"
     case "$platform" in
-        darwin) target=aarch64-apple-darwin; lock=package.lock; variant=macos ;;
-        linux) target=aarch64-unknown-linux-gnu; lock=package.aarch64-unknown-linux-gnu.lock; variant=linux ;;
+        darwin) target=aarch64-apple-darwin; variant=macos ;;
+        linux) target=aarch64-unknown-linux-gnu; variant=linux ;;
     esac
     published="$release/$variant"
     implementation="$provider/$variant"
     mkdir -p "$implementation"
-    cp "$release/package.truss" "$release/$lock" "$provider/"
+    cp "$release/package.truss" "$release/package.lock" "$provider/"
     cp "$published/inline_owned_pool.truss" "$published/package.truss" "$published/package.proof" "$implementation/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$provider"
     stage_consumer caller "$caller"

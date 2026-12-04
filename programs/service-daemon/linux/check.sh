@@ -26,7 +26,7 @@ for stage in c0 c2; do
     mkdir "$app"
     cp "$here/../main.truss" "$here/../replacement.truss" "$here/../worker.truss" "$app/"
     cp -R "$here/../exec" "$app/"
-    cp "$here/../package.truss" "$here/../package.aarch64-unknown-linux-gnu.lock" "$app/"
+    cp "$here/../package.truss" "$here/../package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
     # The default output also retains caller proof receipts for strict replay.
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"

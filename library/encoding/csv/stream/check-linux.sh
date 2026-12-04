@@ -23,7 +23,7 @@ for name in windows writer linux-native reject-span reject-overlap reject-output
     source="$package"
     if [ "$name" = linux-native ]; then source="$here/tests/native"; fi
     mkdir "$work/$name"
-    cp "$package/package.truss" "$package/package.$target.lock" "$source/main.truss" "$work/$name/"
+    cp "$package/package.truss" "$package/package.lock" "$source/main.truss" "$work/$name/"
     if [ "$name" = linux-native ]; then cp "$source/writer.truss" "$work/$name/"; fi
 done
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" \

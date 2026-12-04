@@ -8,25 +8,15 @@ fn both_compilers_link_and_replay_counted_environment() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/system/env");
     let compilers = [bootstrap, stage_one.as_path()];
 
-    for (platform, target, case, lock) in [
-        ("darwin", "aarch64-apple-darwin", "lookup", "package.lock"),
-        (
-            "linux",
-            "aarch64-unknown-linux-gnu",
-            "linux-lookup",
-            "package.aarch64-unknown-linux-gnu.lock",
-        ),
-        (
-            "linux",
-            "x86_64-unknown-linux-gnu",
-            "linux-lookup",
-            "package.x86_64-unknown-linux-gnu.lock",
-        ),
+    for (platform, target, case) in [
+        ("darwin", "aarch64-apple-darwin", "lookup"),
+        ("linux", "aarch64-unknown-linux-gnu", "linux-lookup"),
+        ("linux", "x86_64-unknown-linux-gnu", "linux-lookup"),
     ] {
         let package = fixture.0.join(target);
         fs::create_dir(&package).unwrap();
         let case = source.join("tests").join(case);
-        for file in ["package.truss", lock] {
+        for file in ["package.truss", "package.lock"] {
             fs::copy(case.join(file), package.join(file)).unwrap();
         }
         fs::copy(

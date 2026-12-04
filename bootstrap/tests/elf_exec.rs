@@ -3,6 +3,9 @@ use std::{fs, path::PathBuf, process::Command};
 #[path = "support/linux_packages.rs"]
 mod linux_packages;
 
+#[path = "support/package_lock.rs"]
+mod package_lock;
+
 const TARGET: &str = "aarch64-unknown-linux-gnu";
 
 const EXIT_ASSEMBLY: &str = ".text\n\
@@ -131,25 +134,28 @@ fn linux_package_locks_checks_builds_and_replays_independently() {
         }"#,
     );
     let linux = ["--target", TARGET];
-    let mac_lock = fixture.0.join("package.lock");
-    let linux_lock = fixture.0.join(format!("package.{TARGET}.lock"));
-    let output = fixture.package_command("lock", &["--offline"]);
+    let lock = fixture.0.join("package.lock");
+    let output =
+        fixture.package_command("lock", &["--offline", "--target", "aarch64-apple-darwin"]);
     assert!(output.status.success(), "{output:?}");
-    let mac_pins = fs::read_to_string(&mac_lock).unwrap();
-    assert!(mac_pins.contains("\ntarget aarch64-apple-darwin\n"));
+    let mac_pins = fs::read(&lock).unwrap();
+    assert!(mac_pins.starts_with(b"truss-bootstrap-lock-v2\ntarget aarch64-apple-darwin\n"));
 
     let output = fixture.package_command("check", &linux);
     assert!(!output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("package.aarch64-unknown-linux-gnu.lock")
-    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("package.lock"));
     for command in ["lock", "check", "build"] {
         let output = fixture.package_command(command, &linux);
         assert!(output.status.success(), "{command}: {output:?}");
     }
-    let linux_pins = fs::read_to_string(&linux_lock).unwrap();
-    assert!(linux_pins.contains(&format!("\ntarget {TARGET}\n")));
-    assert_eq!(fs::read_to_string(&mac_lock).unwrap(), mac_pins);
+    let linux_pins = package_lock::project(&fixture.0, TARGET);
+    assert!(
+        linux_pins.starts_with(format!("truss-bootstrap-lock-v2\ntarget {TARGET}\n").as_bytes())
+    );
+    assert_eq!(
+        package_lock::project(&fixture.0, "aarch64-apple-darwin"),
+        mac_pins
+    );
 
     let linux_build = fixture.0.join("build").join(TARGET);
     let executable = linux_build.join("exit");
@@ -164,10 +170,10 @@ fn linux_package_locks_checks_builds_and_replays_independently() {
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     assert_eq!(Command::new(&executable).status().unwrap().code(), Some(42));
 
-    fs::write(&linux_lock, &mac_pins).unwrap();
+    fs::write(&lock, &mac_pins).unwrap();
     let output = fixture.package_command("check", &linux);
     assert!(!output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("pin mismatch"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing package lock"));
 }
 
 #[test]
@@ -661,6 +667,8 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
     }
 
     // The fixture selects a provider with Linux variants.
+    let lock = fixture.0.join("package.lock");
+    let linux_pins = fs::read(&lock).unwrap();
     let locked = fixture.package_command("lock", &[]);
     assert!(!locked.status.success(), "{locked:?}");
     assert!(
@@ -669,7 +677,7 @@ fn linux_file_metadata_and_directory_batches_are_checked() {
         ),
         "{locked:?}"
     );
-    assert!(!fixture.0.join("package.lock").exists());
+    assert_eq!(fs::read(lock).unwrap(), linux_pins);
 }
 
 #[test]

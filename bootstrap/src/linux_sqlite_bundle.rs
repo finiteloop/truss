@@ -13,6 +13,7 @@ use crate::{
 
 pub(crate) const LOCK: &str = "package.linux-native.lock";
 pub(crate) const AMD64_LOCK: &str = "package.x86_64-unknown-linux-gnu.native.lock";
+const LOCK_SET_HEADER: &str = "truss-linux-native-lock-set-v1\n";
 pub(crate) const FILES: [&str; 4] = ["libsqlite3.so.0", "libm.so.6", "libc.so.6", ARM64.loader];
 pub(crate) const AMD64_FILES: [&str; 4] =
     ["libsqlite3.so.0", "libm.so.6", "libc.so.6", AMD64.loader];
@@ -65,10 +66,9 @@ pub(crate) fn approve_for_target(
     profile: Profile,
     target: Target,
 ) -> Result<TargetApproval, String> {
-    let (lock_name, files, dependencies, pinned, architecture) = match target {
-        Target::LinuxArm64 => (LOCK, FILES, ARM64_DEPENDENCIES, None, "ARM64"),
+    let (files, dependencies, pinned, architecture) = match target {
+        Target::LinuxArm64 => (FILES, ARM64_DEPENDENCIES, None, "ARM64"),
         Target::LinuxAmd64 => (
-            AMD64_LOCK,
             AMD64_FILES,
             AMD64_DEPENDENCIES,
             Some(AMD64_DIGESTS),
@@ -82,7 +82,7 @@ pub(crate) fn approve_for_target(
     if !metadata.is_dir() {
         return Err("expected a regular SQLite bundle directory".into());
     }
-    let lock = read_local(root, lock_name, 2048)?;
+    let lock = read_native_lock(root, target)?;
     let text = std::str::from_utf8(&lock).map_err(|_| "invalid SQLite native lock encoding")?;
     let mut lines = text.lines();
     let format = match profile {
@@ -129,6 +129,59 @@ pub(crate) fn approve_for_target(
             sqlite,
         },
     })
+}
+
+pub(crate) fn read_native_lock(root: &Path, target: Target) -> Result<Vec<u8>, String> {
+    let path = root.join(LOCK);
+    let legacy = target == Target::LinuxAmd64 && root.join(AMD64_LOCK).symlink_metadata().is_ok();
+    if legacy
+        && path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return read_local(root, AMD64_LOCK, 2048);
+    }
+    let bytes = read_local(root, LOCK, 4096)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "invalid Linux native lock encoding")?;
+    if let Some(sections) = text.strip_prefix(LOCK_SET_HEADER) {
+        return project_native_lock(sections, target).map(|section| section.as_bytes().to_vec());
+    }
+    // An older two-target bundle may have a raw ARM64 lock at this path.
+    if legacy && text.lines().nth(1) == Some("target aarch64-unknown-linux-gnu") {
+        return read_local(root, AMD64_LOCK, 2048);
+    }
+    if bytes.len() > 2048 {
+        return Err("Linux native lock exceeds its size limit".into());
+    }
+    Ok(bytes)
+}
+
+fn project_native_lock(mut sections: &str, target: Target) -> Result<&str, String> {
+    let invalid = || "invalid Linux native lock set".to_string();
+    let mut seen = [false; 2];
+    let mut selected = None;
+    while !sections.is_empty() {
+        let (label, rows) = sections.split_once('\n').ok_or_else(invalid)?;
+        let (section_target, index) = match label {
+            "begin aarch64-unknown-linux-gnu" => (Target::LinuxArm64, 0),
+            "begin x86_64-unknown-linux-gnu" => (Target::LinuxAmd64, 1),
+            _ => return Err(invalid()),
+        };
+        let (body, remainder) = rows.split_once("\nend\n").ok_or_else(invalid)?;
+        let body = &rows[..body.len() + 1];
+        if seen[index]
+            || body.len() > 2048
+            || body.lines().nth(1) != Some(&format!("target {}", section_target.name()))
+        {
+            return Err(invalid());
+        }
+        seen[index] = true;
+        if target == section_target {
+            selected = Some(body);
+        }
+        sections = remainder;
+    }
+    selected.ok_or_else(|| format!("Linux native lock has no section for {}", target.name()))
 }
 
 pub(crate) fn read_local(root: &Path, name: &str, maximum: usize) -> Result<Vec<u8>, String> {
@@ -198,7 +251,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("truss-sqlite-abi-{}-{nonce}", std::process::id()));
         fs::create_dir(&root).unwrap();
-        let lock = root.join(AMD64_LOCK);
+        let lock = root.join(LOCK);
         let package = sha256(b"amd64 package lock");
         let failure = || {
             approve_for_target(&root, package, Profile::Version, Target::LinuxAmd64)
@@ -240,5 +293,25 @@ mod tests {
             "unapproved AMD64 SQLite bundle identity for libsqlite3.so.0"
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_lock_set_projects_exact_target_bytes() {
+        let arm = "format\ntarget aarch64-unknown-linux-gnu\npackage-lock arm\n";
+        let amd = "format\ntarget x86_64-unknown-linux-gnu\npackage-lock amd\n";
+        let section = |target: Target, body: &str| format!("begin {}\n{body}end\n", target.name());
+        let arm = section(Target::LinuxArm64, arm);
+        let amd = section(Target::LinuxAmd64, amd);
+        let sections = format!("{arm}{amd}");
+        assert_eq!(
+            project_native_lock(&sections, Target::LinuxAmd64).unwrap(),
+            "format\ntarget x86_64-unknown-linux-gnu\npackage-lock amd\n",
+        );
+        assert_eq!(
+            project_native_lock(&sections, Target::LinuxArm64).unwrap(),
+            "format\ntarget aarch64-unknown-linux-gnu\npackage-lock arm\n",
+        );
+        assert!(project_native_lock(&arm, Target::LinuxAmd64).is_err());
+        assert!(project_native_lock(&format!("{sections}{arm}"), Target::LinuxAmd64).is_err());
     }
 }

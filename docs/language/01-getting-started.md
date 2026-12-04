@@ -66,7 +66,7 @@ truss build "$hello"
 truss run "$hello"
 ```
 
-The first command writes a lock for your installation target, even for a package with no dependencies. The next command checks the source. The final command builds and runs the program and returns its exit status. You should see one line.
+The first command writes `package.lock` for your installation target, even for a package with no dependencies. The next command checks the source. The final command builds and runs the program and returns its exit status. You should see one line.
 
 ```text
 Hi
@@ -74,11 +74,11 @@ Hi
 
 You can also run the built executable directly in the matching host environment. These paths are relative to the package directory at `$hello`.
 
-| Installation target | Lock | Executable |
-| --- | --- | --- |
-| ARM64 macOS | `package.lock` | `build/aarch64-apple-darwin/hello` |
-| ARM64 GNU/Linux | `package.aarch64-unknown-linux-gnu.lock` | `build/aarch64-unknown-linux-gnu/hello` |
-| x86-64 GNU/Linux | `package.x86_64-unknown-linux-gnu.lock` | `build/x86_64-unknown-linux-gnu/hello` |
+| Installation target | Executable |
+| --- | --- |
+| ARM64 macOS | `build/aarch64-apple-darwin/hello` |
+| ARM64 GNU/Linux | `build/aarch64-unknown-linux-gnu/hello` |
+| x86-64 GNU/Linux | `build/x86_64-unknown-linux-gnu/hello` |
 
 A package path is optional when the current directory already contains `package.truss`. Use `truss --help` for the self-hosted compiler's commands and the [toolchain reference](reference-toolchain.md) for command and lockfile details. The next project uses a locked package with two dependencies and a checked claim about a frame.
 

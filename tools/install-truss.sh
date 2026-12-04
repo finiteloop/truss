@@ -116,12 +116,10 @@ fi
 set --
 mkdir "$compiler"
 cp "$sources/compiler/"*.truss "$compiler/"
-lock=package.lock
 if [ "$target" != aarch64-apple-darwin ]; then
     set -- --target "$target"
-    lock=package.$target.lock
 fi
-cp "$sources/compiler/$lock" "$compiler/"
+cp "$sources/compiler/package.lock" "$compiler/"
 env PATH=/nonexistent TRUSS_LIBRARY_ROOT="$sources" "$c0" fetch --offline --locked --target "$target" "$compiler"
 env PATH=/nonexistent "$c0" build "$compiler" "$@" -o "$c1"
 env PATH=/nonexistent "$c1" build "$compiler" "$@"

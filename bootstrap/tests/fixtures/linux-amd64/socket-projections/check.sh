@@ -58,7 +58,7 @@ for role in tcp tcp-reactor udp unix unix-reactor; do
         case "$stage" in c0) compiler=$c0 ;; c2) compiler=$c2 ;; esac
         app="$work/$stage-$role"
         mkdir "$app"
-        cp "$body/main.truss" "$profile/package.truss" "$profile/package.$target.lock" "$app/"
+        cp "$body/main.truss" "$profile/package.truss" "$profile/package.lock" "$app/"
         TRUSS_LIBRARY_ROOT="$repo" "$c0" fetch --offline --locked --target "$target" "$app"
         env PATH=/nonexistent "$compiler" build --locked --offline --target "$target" "$app"
         cp -p "$app/build/$target/$executable" "$work/images/$stage/$role"

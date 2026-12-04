@@ -14,7 +14,6 @@ case "$platform" in
         ready_case=stdio-ready
         ready_reject_case=stdio-ready-reject
         reject_case=reject-host
-        lock=package.lock
         ;;
     linux)
         target=aarch64-unknown-linux-gnu
@@ -23,7 +22,6 @@ case "$platform" in
         ready_case=linux-stdio-ready
         ready_reject_case=linux-stdio-ready-reject
         reject_case=reject-linux-host
-        lock=package.aarch64-unknown-linux-gnu.lock
         ;;
     *) printf 'unsupported subprocess fixture platform %s\n' "$platform" >&2; exit 2 ;;
 esac
@@ -40,7 +38,7 @@ published="$release/$variant"
 provider="$work/provider"
 implementation="$provider/$variant"
 mkdir -p "$implementation"
-cp "$release/package.truss" "$release/$lock" "$provider/"
+cp "$release/package.truss" "$release/package.lock" "$provider/"
 cp "$published/"*.truss "$published/package.proof" "$implementation/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$provider"
 definition="${platform}_subprocess.truss"
@@ -71,10 +69,10 @@ app="$work/app"
 ready="$work/ready"
 reject_direction="$work/reject-direction"
 mkdir "$app" "$ready" "$reject_direction"
-cp "$here/tests/stdio/main.truss" "$here/tests/$case_name/package.truss" "$here/tests/$case_name/$lock" "$app/"
-cp "$here/tests/stdio-ready/main.truss" "$here/tests/$ready_case/package.truss" "$here/tests/$ready_case/$lock" "$ready/"
+cp "$here/tests/stdio/main.truss" "$here/tests/$case_name/package.truss" "$here/tests/$case_name/package.lock" "$app/"
+cp "$here/tests/stdio-ready/main.truss" "$here/tests/$ready_case/package.truss" "$here/tests/$ready_case/package.lock" "$ready/"
 cp "$here/tests/stdio-ready-reject/main.truss" "$here/tests/$ready_reject_case/package.truss" \
-    "$here/tests/$ready_reject_case/$lock" "$reject_direction/"
+    "$here/tests/$ready_reject_case/package.lock" "$reject_direction/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app" "$ready" "$reject_direction"
 for stage in c0 c2; do
     compiler=$bootstrap
@@ -94,7 +92,7 @@ done
 
 reject="$work/reject"
 mkdir "$reject"
-cp "$here/tests/$reject_case/"*.truss "$here/tests/$reject_case/$lock" "$reject/"
+cp "$here/tests/$reject_case/"*.truss "$here/tests/$reject_case/package.lock" "$reject/"
 if "$bootstrap" check --offline --locked --target "$target" "$reject" > "$work/reject-c0.log" 2>&1; then exit 1; fi
 if "$self_hosted" check --offline --locked --target "$target" "$reject" > "$work/reject-c2.log" 2>&1; then exit 1; fi
 grep -Fq "external function ${platform}_subprocess_spawn_stdio is only available in a provider" "$work/reject-c0.log"

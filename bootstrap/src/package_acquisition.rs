@@ -11,8 +11,8 @@ use truss::digest::{Digest, sha256};
 use crate::{
     native::Stage,
     package::{
-        Coordinate, Inputs, package_snapshot_digests, read_selected_manifest, valid_component,
-        workspace_source_map,
+        Coordinate, Inputs, locks as graph_locks, package_snapshot_digests, read_selected_manifest,
+        valid_component, workspace_source_map,
     },
     parser::parse_package,
     syntax::{Package, PackageSource},
@@ -156,10 +156,10 @@ impl Acquisition {
     }
 
     fn exact_pins(&self, target: Target) -> Result<Option<ReleasePins>, String> {
-        let Some(acquisition) = read_optional(&self.root.join(target.sources_lock_name()))? else {
+        let Some(acquisition) = graph_locks::read_source(&self.root, target)? else {
             return Ok(None);
         };
-        let semantic = read(&self.root.join(target.lock_name(false)))?;
+        let semantic = graph_locks::read_required(&self.root, target, false)?;
         let compiler = locks::compiler_lock_for_target(&semantic, target)?;
         locks::decode(&acquisition, &semantic, &compiler).map(Some)
     }
@@ -180,7 +180,7 @@ impl Acquisition {
         semantic: &str,
         compiler: &locks::CompilerLock,
     ) -> Result<ReleasePins, String> {
-        match read_optional(&self.root.join(target.sources_lock_name()))? {
+        match graph_locks::read_source(&self.root, target)? {
             Some(acquisition) => locks::decode(&acquisition, semantic, compiler),
             None => self.retained_pins_for(target),
         }
@@ -309,15 +309,14 @@ impl Acquisition {
         if self.bundle.is_none()
             && Target::ALL.into_iter().all(|target| {
                 self.root
-                    .join(target.sources_lock_name())
+                    .join(target.legacy_sources_lock_name())
                     .symlink_metadata()
                     .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
             })
         {
             return Ok(());
         }
-        let path = self.root.join(target.lock_name(false));
-        let Some(semantic) = read_optional(&path)? else {
+        let Some(semantic) = graph_locks::read_optional(&self.root, target, false)? else {
             return Ok(());
         };
         let compiler = locks::compiler_lock_for_target(&semantic, target)?;
@@ -354,7 +353,7 @@ impl Acquisition {
         target: Target,
     ) -> Result<ResolvedAcquisition, String> {
         let prior = locks::compiler_lock_for_target(
-            &read(&self.root.join(target.lock_name(false)))?,
+            &graph_locks::read_required(&self.root, target, false)?,
             target,
         )?;
         let selected = locks::compiler_lock_for_target(&lock, target)?;
@@ -401,7 +400,7 @@ impl Acquisition {
         target: Target,
         offline: bool,
     ) -> Result<(), String> {
-        let semantic = read(&self.root.join(target.lock_name(false)))?;
+        let semantic = graph_locks::read_required(&self.root, target, false)?;
         let compiler = locks::compiler_lock_for_target(&semantic, target)?;
         if read_selected_manifest(&self.root, target)?.digest() != compiler.manifest
             && !crate::package::in_workspace(&self.root)
@@ -684,7 +683,7 @@ impl Acquisition {
                         .join(&coordinate.0)
                         .join(&coordinate.1),
                 )?;
-                let semantic = read(&self.source_root.join(target.lock_name(false)))?;
+                let semantic = graph_locks::read_required(&self.source_root, target, false)?;
                 let compiler = locks::compiler_lock_for_target(&semantic, target)?;
                 let approved = compiler.dependencies.get(coordinate).ok_or_else(|| {
                     format!("{label}: no approved local package in the original lock")
@@ -1110,12 +1109,12 @@ fn publisher_lock(
     if inputs.proof.is_none() {
         return Err(format!("{label}: Git release is missing package.proof"));
     }
-    let (lock, lock_target) = match read_optional(&directory.join(target.lock_name(false)))? {
+    let (lock, lock_target) = match graph_locks::read_optional(directory, target, false)? {
         Some(lock) => (lock, target),
         None => {
             // A portable publisher lock is sufficient when the selected
             // manifest and all of its pinned dependencies agree below.
-            let lock = read_optional(&directory.join("package.lock"))?
+            let lock = graph_locks::read_optional(directory, Target::DarwinArm64, false)?
                 .ok_or_else(|| format!("{label}: Git release is missing publisher package.lock"))?;
             (lock, Target::DarwinArm64)
         }

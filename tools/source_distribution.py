@@ -35,6 +35,7 @@ def replay_library(candidate, work, jobs):
             package = scratch / f"{package_id}@{version}"
             package.mkdir(parents=True)
             shutil.copyfile(release / "package.truss", package / "package.truss")
+            shutil.copyfile(release / "package.lock", package / "package.lock")
             variants = target_variants(release) or [(DARWIN_TARGET, "")]
             for directory in {directory for _, directory in variants}:
                 selected = release / directory
@@ -49,8 +50,6 @@ def replay_library(candidate, work, jobs):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(content)
             for target, _ in variants:
-                lock = "package.lock" if target == DARWIN_TARGET else f"package.{target}.lock"
-                shutil.copyfile(release / lock, package / lock)
                 packages_by_target[target].append(package)
         for target, packages in sorted(packages_by_target.items()):
             fetch_published_locks(candidate, packages, target, environment)

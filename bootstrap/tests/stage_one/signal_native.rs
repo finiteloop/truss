@@ -14,19 +14,14 @@ fn both_compilers_observe_and_restore_shutdown_signals() {
     let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/system/signal");
     let compilers = [bootstrap, stage.as_path()];
-    for (platform, target, test_path, lock) in [
-        ("darwin", "aarch64-apple-darwin", "child", "package.lock"),
-        (
-            "linux",
-            "aarch64-unknown-linux-gnu",
-            "linux-child",
-            "package.aarch64-unknown-linux-gnu.lock",
-        ),
+    for (platform, target, test_path) in [
+        ("darwin", "aarch64-apple-darwin", "child"),
+        ("linux", "aarch64-unknown-linux-gnu", "linux-child"),
     ] {
         let package = fixture.0.join(platform);
         fs::create_dir(&package).unwrap();
         let test = source.join("tests").join(test_path);
-        for item in ["package.truss", lock] {
+        for item in ["package.truss", "package.lock"] {
             fs::copy(test.join(item), package.join(item)).unwrap();
         }
         fs::copy(

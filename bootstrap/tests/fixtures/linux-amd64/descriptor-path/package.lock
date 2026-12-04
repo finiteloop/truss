@@ -1,0 +1,3 @@
+truss-bootstrap-lock-set-v1
+targets aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+3 package amd64-descriptor-path 433df081dd7dcb3ded0cdab61cf73015c1a5025455b78eb8bc46273c3b0c8679

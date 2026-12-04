@@ -24,7 +24,7 @@ for stage in c0 c2; do
     case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
     package=$work/$stage-case
     mkdir "$package"
-    cp "$source/"*.truss "$source/package.$target.lock" "$package/"
+    cp "$source/"*.truss "$source/package.lock" "$package/"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$package"
     output=$package/build/$target/amd64-record-array
     cp "$output" "$work/$stage"

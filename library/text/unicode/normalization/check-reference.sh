@@ -23,14 +23,14 @@ cp "$source/vectors.bin" "$work/"
 
 for platform in darwin linux; do
     case "$platform" in
-        darwin) target=aarch64-apple-darwin; profile=$source; lock=package.lock ;;
-        linux) target=aarch64-unknown-linux-gnu; profile=$source/linux; lock=package.aarch64-unknown-linux-gnu.lock ;;
+        darwin) target=aarch64-apple-darwin; profile=$source ;;
+        linux) target=aarch64-unknown-linux-gnu; profile=$source/linux ;;
     esac
     for stage in c0 c2; do
         case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
         app="$work/$platform-$stage"
         mkdir "$app"
-        cp "$source/main.truss" "$profile/package.truss" "$profile/$lock" "$app/"
+        cp "$source/main.truss" "$profile/package.truss" "$profile/package.lock" "$app/"
         TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
         env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
         env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

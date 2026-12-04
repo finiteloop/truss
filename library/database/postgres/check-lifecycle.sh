@@ -8,16 +8,16 @@ fi
 platform=$1
 case "$platform" in
     darwin)
-        target=aarch64-apple-darwin; lock=package.lock; variant=macos
+        target=aarch64-apple-darwin; variant=macos
         docker_platform=linux/arm64; architecture=aarch64
         ;;
     linux)
-        target=aarch64-unknown-linux-gnu; lock=package.aarch64-unknown-linux-gnu.lock; variant=linux
+        target=aarch64-unknown-linux-gnu; variant=linux
         docker_platform=linux/arm64; architecture=aarch64; loader=ld-linux-aarch64.so.1
         ;;
     linux-amd64)
         platform=linux
-        target=x86_64-unknown-linux-gnu; lock=package.x86_64-unknown-linux-gnu.lock; variant=linux
+        target=x86_64-unknown-linux-gnu; variant=linux
         docker_platform=linux/amd64; architecture=x86_64; loader=ld-linux-x86-64.so.2
         ;;
     *) printf 'unsupported PostgreSQL fixture platform %s\n' "$platform" >&2; exit 2 ;;
@@ -54,7 +54,7 @@ mkdir "$app"
 lifecycle="$provider/macos/tests/lifecycle"
 cp "$lifecycle/main.truss" "$lifecycle/portal.truss" \
     "$lifecycle/typed_columns.truss" "$lifecycle/cancel.truss" "$checkout/library/database/sql/tests/driver/expect.truss" "$app/"
-cp "$provider/$variant/tests/lifecycle/package.truss" "$provider/$variant/tests/lifecycle/$lock" "$app/"
+cp "$provider/$variant/tests/lifecycle/package.truss" "$provider/$variant/tests/lifecycle/package.lock" "$app/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 sh "$provider/linux/sync-sources.sh" --check
 

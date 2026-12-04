@@ -8,19 +8,14 @@ fn both_compilers_replay_and_link_native_stream_relays() {
     let stream = Path::new(env!("CARGO_MANIFEST_DIR")).join("../library/io/stream");
     let compilers = [bootstrap, self_hosted.as_path()];
 
-    for (platform, target, case, lock) in [
-        ("darwin", "aarch64-apple-darwin", "relay", "package.lock"),
-        (
-            "linux",
-            "aarch64-unknown-linux-gnu",
-            "linux-relay",
-            "package.aarch64-unknown-linux-gnu.lock",
-        ),
+    for (platform, target, case) in [
+        ("darwin", "aarch64-apple-darwin", "relay"),
+        ("linux", "aarch64-unknown-linux-gnu", "linux-relay"),
     ] {
         let package = fixture.0.join(platform);
         fs::create_dir(&package).unwrap();
         let case = stream.join("native/tests").join(case);
-        for file in ["package.truss", lock] {
+        for file in ["package.truss", "package.lock"] {
             fs::copy(case.join(file), package.join(file)).unwrap();
         }
         fs::copy(

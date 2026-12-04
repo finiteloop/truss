@@ -129,7 +129,7 @@ fn copy_implementation(source: &Path, destination: &Path) -> Result<(), String> 
 
 fn copy_locks(source: &Path, destination: &Path) -> Result<(), String> {
     for target in [Target::DarwinArm64, Target::LinuxArm64, Target::LinuxAmd64] {
-        let name = target.lock_name(false);
+        let name = target.legacy_lock_name(false);
         if let Some(lock) = read_optional(&source.join(name))? {
             write(&destination.join(name), lock)?;
         }
@@ -326,7 +326,7 @@ mod tests {
         let coordinate = retain_git_pin(&acquisition.root, contract_pin, provider_pin);
         let target = Target::LinuxArm64;
         write(
-            &acquisition.root.join(target.lock_name(false)),
+            &acquisition.root.join(target.legacy_lock_name(false)),
             lock(target, contract_pin, provider_pin),
         )
         .unwrap();
@@ -364,7 +364,14 @@ mod tests {
         assert_eq!(fs::read(&target_lock).unwrap(), prior);
 
         let changed_pin = SnapshotPins::read(&installed, &coordinate.0, target).unwrap();
-        write(&target_lock, lock(target, contract_pin, changed_pin)).unwrap();
+        let changed = crate::package::locks::merged(
+            &root,
+            target,
+            false,
+            &lock(target, contract_pin, changed_pin),
+        )
+        .unwrap();
+        write(&target_lock, changed).unwrap();
         let error = package_commands::prepare_package(&root, target, false).unwrap_err();
         assert!(
             error.contains("truss/test/bytes/inline@1.0.0: source pin mismatch"),
@@ -378,5 +385,62 @@ mod tests {
 
         package_commands::lock(&root, true, &[(coordinate, installed)], target).unwrap();
         assert!(root.join(target.lock_name(true)).is_file());
+    }
+
+    #[test]
+    fn writes_shared_source_lock_and_preserves_existing_target_approvals() {
+        use crate::{package::locks as graph_locks, package_commands};
+
+        let (_stage, mut acquisition, contract, provider) = fixture();
+        let root = &acquisition.root;
+        let (contract_pin, provider_pin) = pins(&contract, &provider);
+        acquisition.stage_bundled(Target::DarwinArm64).unwrap();
+        let coordinate = retain_git_pin(root, contract_pin, provider_pin);
+        let darwin_source = fs::read_to_string(root.join("package.sources.lock")).unwrap();
+        let darwin_graph = fs::read_to_string(root.join("package.lock")).unwrap();
+
+        let target = Target::LinuxAmd64;
+        let linux_lock = lock(target, contract_pin, provider_pin);
+        let mut pin = acquisition
+            .locked_pins()
+            .unwrap()
+            .remove(&coordinate)
+            .unwrap();
+        pin.target = target;
+        let linux_source = locks::encode(&linux_lock, &BTreeMap::from([(coordinate, pin)]));
+        write(&root.join(target.legacy_lock_name(false)), &linux_lock).unwrap();
+        write(&root.join(target.legacy_sources_lock_name()), &linux_source).unwrap();
+
+        package_commands::lock(root, true, &[], target).unwrap();
+        let shared = fs::read_to_string(root.join("package.sources.lock")).unwrap();
+        assert!(shared.starts_with(
+            "truss-package-sources-lock-set-v1\ntargets aarch64-apple-darwin x86_64-unknown-linux-gnu\n",
+        ));
+        assert_eq!(
+            graph_locks::read_source(root, Target::DarwinArm64)
+                .unwrap()
+                .unwrap(),
+            darwin_source
+        );
+        assert_eq!(
+            graph_locks::read_required(root, Target::DarwinArm64, false).unwrap(),
+            darwin_graph
+        );
+        let actual = graph_locks::read_required(root, target, false).unwrap();
+        let source = graph_locks::read_source(root, target).unwrap().unwrap();
+        let graph = locks::compiler_lock_for_target(&actual, target).unwrap();
+        locks::decode(&source, &actual, &graph).unwrap();
+        fs::remove_file(root.join(target.legacy_lock_name(false))).unwrap();
+        fs::remove_file(root.join(target.legacy_sources_lock_name())).unwrap();
+        package_commands::prepare_package(root, target, false).unwrap();
+
+        let corrupted = shared.replace("2 lock ", "2 lock 0");
+        assert_ne!(corrupted, shared);
+        write(&root.join("package.sources.lock"), corrupted).unwrap();
+        let error = acquisition.fetch_locked_target(target, true).unwrap_err();
+        assert!(
+            error.contains("package.sources.lock and package.lock disagree"),
+            "{error}"
+        );
     }
 }

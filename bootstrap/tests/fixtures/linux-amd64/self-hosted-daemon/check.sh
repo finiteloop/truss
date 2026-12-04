@@ -22,14 +22,13 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 target=x86_64-unknown-linux-gnu
-lock=package.$target.lock
 for stage in c0 c2; do
     case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
     app=$work/$stage-app
     mkdir -p "$app/exec"
     cp "$source/main.truss" "$source/replacement.truss" "$source/worker.truss" "$app/"
     cp "$source/exec/worker.truss" "$app/exec/"
-    cp "$source/package.truss" "$source/$lock" "$app/"
+    cp "$source/package.truss" "$source/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"

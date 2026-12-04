@@ -21,14 +21,12 @@ case "$platform" in
         test -z "$image"
         target=aarch64-apple-darwin
         profile=loopback
-        lock=package.lock
         xcrun clang -arch arm64 -Wall -Wextra -Werror -fsyntax-only "$here/test-fixtures/abi.c"
         ;;
     linux)
         case "$image" in sha256:*) ;; *) exit 2 ;; esac
         target=aarch64-unknown-linux-gnu
         profile=linux-loopback
-        lock=package.$target.lock
         ;;
     *) exit 2 ;;
 esac
@@ -41,7 +39,7 @@ build_fixture() (
     role=$5
     app="$work/$stage/$role"
     mkdir -p "$app"
-    cp "$here/tests/$body/main.truss" "$here/tests/$profile/package.truss" "$here/tests/$profile/$lock" "$app/"
+    cp "$here/tests/$body/main.truss" "$here/tests/$profile/package.truss" "$here/tests/$profile/package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$c0" fetch --offline --locked --target "$target" "$app"
     env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app" -o "$work/images/$stage-$role"
     env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"

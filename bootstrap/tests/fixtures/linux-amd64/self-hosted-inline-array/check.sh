@@ -19,7 +19,7 @@ for stage in c0 c2; do
     case "$stage" in c0) tool=$bootstrap ;; c2) tool=$self_hosted ;; esac
     app="$work/$stage"
     mkdir "$app"
-    cp "$fixture/"*.truss "$fixture/package.$target.lock" "$app/"
+    cp "$fixture/"*.truss "$fixture/package.lock" "$app/"
     PATH=/nonexistent "$tool" check --locked --offline --target "$target" "$app"
     PATH=/nonexistent "$tool" build --locked --offline --target "$target" "$app"
     PATH=/nonexistent "$tool" check --locked --offline --replay-only --target "$target" "$app"
@@ -39,7 +39,7 @@ done
 
 bad="$work/invalid"
 mkdir "$bad"
-cp "$fixture/package.truss" "$fixture/package.$target.lock" "$bad/"
+cp "$fixture/package.truss" "$fixture/package.lock" "$bad/"
 sed 's/values: \[fill; 8\]/values: [fill; 7]/' "$fixture/main.truss" > "$bad/main.truss"
 if PATH=/nonexistent "$bootstrap" check --locked --offline --target "$target" "$bad" > "$work/rejected" 2>&1; then exit 1; fi
 grep -Fq 'expected Array { element: Unsigned(64), len: 8 }, got Array { element: Unsigned(64), len: 7 }' "$work/rejected"

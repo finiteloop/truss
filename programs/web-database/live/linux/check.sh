@@ -10,13 +10,12 @@ usage() {
 if [ "${1-}" = --amd64 ]; then
     shift
     target=x86_64-unknown-linux-gnu
-    native_lock=package.$target.native.lock
     loader=ld-linux-x86-64.so.2
 else
     target=aarch64-unknown-linux-gnu
-    native_lock=package.linux-native.lock
     loader=ld-linux-aarch64.so.1
 fi
+native_lock=package.linux-native.lock
 [ "$#" -eq 3 ] || usage
 bootstrap=$(command -v "$1")
 self_hosted=$(command -v "$2")
@@ -80,13 +79,14 @@ bundle="$runtime/bundle"
 app="$work/app"
 tls_fixture="$checkout/library/network/tls-stream/engine/backend/tests/stage-native-fixture.sh"
 mkdir "$runtime" "$app"
-cp "$here/../"*.truss "$here/../package.$target.lock" "$app/"
+cp "$here/../"*.truss "$here/../package.lock" "$app/"
 cp "$here/../scheduling/counter_admission.truss" "$app/"
 cp "$here/../../counter.truss" "$here/../../form.truss" "$here/../../json.truss" \
     "$here/../../request.truss" "$here/../../routes.truss" "$app/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 TRUSS_RUSTLS_NATIVE_DIR="$approved" sh "$tls_fixture" "$bootstrap" "$target" "$app" "$bundle"
-cmp "$here/$native_lock" "$bundle/$native_lock"
+awk -v target="$target" -f "$checkout/tools/project-target-lock.awk" "$here/$native_lock" > "$work/approved-native.lock"
+cmp "$work/approved-native.lock" "$bundle/$native_lock"
 
 env PATH=/nonexistent "$bootstrap" build-native --linux-tls-engine --target "$target" "$app" "$bundle" web-database-c0
 env PATH=/nonexistent "$bootstrap" build-native --compiler "$self_hosted" --linux-tls-engine --target "$target" \

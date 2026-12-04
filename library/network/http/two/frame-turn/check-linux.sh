@@ -19,7 +19,7 @@ mkdir "$work/images"
 
 for test in framing reject-progress; do
     mkdir "$work/$test"
-    cp "$here/tests/$test/"*.truss "$here/tests/$test/package.$target.lock" "$work/$test/"
+    cp "$here/tests/$test/"*.truss "$here/tests/$test/package.lock" "$work/$test/"
 done
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$work/framing" "$work/reject-progress"
 

@@ -1,5 +1,0 @@
-truss-bootstrap-lock-v2
-target aarch64-unknown-linux-gnu
-package truss/io/regular-files/system e34087e4832cf3d2119b3a7ca1fb89f14e333a7c03288d92df77ef11365ebc3c
-implemented-contract RegularFiles truss/io/regular-files 1.0.0 15a6f1617c937544691b8f1ac223dcf796d948f83f327ee9c979ee239dfb8fe1 eddee0a91a2185a32e55584f21d6b946a54819aa2a3a2d3c94b37f9729e0fea8
-proof truss/io/regular-files 1.0.0 e4d407c08fd9ce6ce42b3373fee4d41e2ec8687c7b51773c763bfc5a13c35f3a

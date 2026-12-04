@@ -55,7 +55,7 @@ for role in exit stdio bytes indirect wide-arguments mutable-loan bitwise compac
             ;;
     esac
     mkdir "$app"
-    cp "$fixture/"*.truss "$fixture/package.$target.lock" "$app/"
+    cp "$fixture/"*.truss "$fixture/package.lock" "$app/"
     if [ "$role" = regions-overlimit ]; then
         # x86 translation can abort while reserving space for the native
         # ENOMEM case. Exercise the checked extent rejection instead.

@@ -51,7 +51,7 @@ for stage in c0 c2; do
             checked) original="$source/checked"; name=amd64-checked-signed ;;
             *) original="$work/$role"; name=amd64-signed-$role ;;
         esac
-        cp "$original/"*.truss "$original/package.$target.lock" "$app/"
+        cp "$original/"*.truss "$original/package.lock" "$app/"
         PATH=/nonexistent "$tool" check --locked --offline --target "$target" "$app"
         PATH=/nonexistent "$tool" build --locked --offline --target "$target" "$app"
         PATH=/nonexistent "$tool" check --locked --offline --replay-only --target "$target" "$app"
@@ -66,7 +66,7 @@ for stage in c0 c2; do
 
     bad="$work/$stage-bad-proof"
     mkdir "$bad"
-    cp "$source/scalar/package.truss" "$source/scalar/package.$target.lock" "$bad/"
+    cp "$source/scalar/package.truss" "$source/scalar/package.lock" "$bad/"
     sed 's/result == left - right/result == left + right/' "$source/scalar/main.truss" > "$bad/main.truss"
     if PATH=/nonexistent "$tool" check --locked --offline --target "$target" "$bad" > "$work/$stage-proof-error" 2>&1; then
         printf '%s\n' "$stage accepted the false signed subtraction postcondition" >&2

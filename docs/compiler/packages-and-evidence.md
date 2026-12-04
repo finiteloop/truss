@@ -2,7 +2,7 @@
 
 ## Packages and source layout
 
-A package publishes proofs at `package.proof` beside the manifest for its sources. For a provider with private variants, the public root owns `package.truss` and the target locks. The selected private directory supplies the manifest, sources, and proof for that implementation. A contract publishes its proved public lemmas, a provider publishes conformance and an application can publish its own function proofs. Coverage includes every public provider operation and the model obligations and helper declarations it needs, even when a consumer calls only one operation. An empty claim table represents a checked declaration-only package when the checker reconstructs an empty inventory. [Author a provider with variants](../language/07-packages-and-providers.md#select-a-provider-across-targets)
+A package publishes proofs at `package.proof` beside the manifest for its sources. For a provider with private variants, the public root owns `package.truss` and `package.lock`. The selected private directory supplies the manifest, sources, and proof for that implementation. A contract publishes its proved public lemmas, a provider publishes conformance and an application can publish its own function proofs. Coverage includes every public provider operation and the model obligations and helper declarations it needs, even when a consumer calls only one operation. An empty claim table represents a checked declaration-only package when the checker reconstructs an empty inventory. [Author a provider with variants](../language/07-packages-and-providers.md#select-a-provider-across-targets)
 
 | Identity | What it selects |
 | --- | --- |
@@ -19,11 +19,17 @@ For a provider with variants, the manifest pin hashes the concatenation of the t
 
 ## Git publishing and resolution
 
-Each target lock records the exact dependency graph and digests. Its companion source lock binds to that lock's digest and records Git repositories, full commits and package subdirectories. Initial acquisition resolves exact release tags. Locked Git acquisition uses the recorded commit, verifies the package snapshot and stages it atomically. A mismatched lock pair fails validation. A package owns its source files up to nested package boundaries.
+Each target recorded in `package.lock` has an exact dependency graph and digests. Its entry in `package.sources.lock` binds to that target graph's digest and records Git repositories, full commits and package subdirectories. Initial acquisition resolves exact release tags. Locked Git acquisition uses the recorded commit, verifies the package snapshot and stages it atomically. A mismatched lock pair fails validation. A package owns its source files up to nested package boundaries.
 
 Git acquisition stages private variant directories as part of the tagged release. It validates the selected variant against the target lock. A previously approved commit can supply another target's variant, whose inputs are checked against that same commit.
 
 An explicit override or workspace source map selects a local source in the root resolution. Dependency workspaces carry no authority over that selection. The bundled catalog can supply matching first-party packages offline. An online build outside a workspace can restore missing Git inputs from its approved source lock. `--locked` requires the selected graph to match its lock. `--offline` restricts acquisition to local inputs. Offline target locks can reuse approved Git commits for dependencies shared with another target. [Package commands](../language/07-packages-and-providers.md) · [Rust acquisition](../../bootstrap/src/package_acquisition.rs) · [Acquisition lock reader](../../bootstrap/src/package_acquisition/locks.rs)
+
+## Multi-target locks
+
+`package.lock` and `package.dev.lock` use `truss-bootstrap-lock-v2` for a single target. A multi-target file starts with `truss-bootstrap-lock-set-v1` and a `targets` line listing its target triples. Each following row has a decimal target membership mask, a space, and one dependency lock record. The least significant bit selects the first target listed. The compiler reads the records selected for the requested target in order and reconstructs its original `truss-bootstrap-lock-v2` bytes for verification and hashing.
+
+`package.sources.lock` uses the same target selection with the `truss-package-sources-lock-set-v1` header. The selected records reconstruct the `truss-package-sources-lock-v1` provenance and bind to the dependency lock digest for that target. A Darwin-only source lock can use the original form. Changing one target's pins leaves the reconstructed lock bytes and proof identities for other targets intact.
 
 ## Text format
 

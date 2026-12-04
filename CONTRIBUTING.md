@@ -18,7 +18,7 @@ Put the installation’s `bin` directory on `PATH` for the commands below. The i
 
 ### Scoped Linux SQLite linking
 
-Use the matching checked package lock and approved native bundle. ARM64 uses `package.linux-native.lock`. amd64 uses `package.x86_64-unknown-linux-gnu.native.lock`. Both compiler stages have managed SQLite build and verification paths on both Linux targets. [Native build commands](docs/language/reference-toolchain.md#build-with-pinned-native-libraries)
+Use the approved native bundle and the matching target entries in `package.lock` and `package.linux-native.lock`. Both compiler stages have managed SQLite build and verification paths on Linux ARM64 and amd64. [Native build commands](docs/language/reference-toolchain.md#build-with-pinned-native-libraries)
 
 ## Pick checks for a change
 
@@ -43,7 +43,7 @@ Confirm that the filter ran a test. Use `--features extended-tests` when changin
 
 Keep the working package and build directory while iterating so the compiler can replay compatible proof work. In the package that owns the claim, author with `truss proof update`, inspect with `truss proof inspect`, and replay with both `truss-bootstrap proof check` and `truss proof check`. Commit the source, manifest, lock, and `package.proof` together, then update affected consumer locks. [Proof workflow](docs/language/13-reusing-proofs.md) · [Release coordinates](docs/compiler/packages-and-evidence.md#git-publishing-and-resolution)
 
-For a provider with variants, run lock and proof commands from the public provider root with the same explicit `--target <triple>`. Publish the target locks at the root and the proofs with the implementations. Replay every declared target, including targets that share an implementation. [Variant layout](docs/language/07-packages-and-providers.md#select-a-provider-across-targets)
+For a provider with variants, run lock and proof commands from the public provider root with the same explicit `--target <triple>`. Publish `package.lock` at the root and the proofs with the implementations. Replay every declared target, including targets that share an implementation. [Variant layout](docs/language/07-packages-and-providers.md#select-a-provider-across-targets)
 
 ## Check the compiler release
 

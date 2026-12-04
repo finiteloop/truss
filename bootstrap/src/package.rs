@@ -18,6 +18,7 @@ use crate::{
     verify,
 };
 
+pub(crate) mod locks;
 mod package_work;
 mod workspace;
 use package_work::PackageIdentity;
@@ -208,7 +209,7 @@ impl Inputs {
 
     pub fn check_saved_workspace_lock(&self) -> Result<(), String> {
         let path = self.workspace_lock_path();
-        if read(&path)? == self.lock {
+        if locks::read_required(&self.root, self.target, self.is_development())? == self.lock {
             Ok(())
         } else {
             Err(format!(
@@ -339,7 +340,8 @@ impl Inputs {
             .collect();
         let name = package.name;
         let mut lock = format!(
-            "truss-bootstrap-lock-v2\ntarget {}\npackage {name} {manifest_id}\n",
+            "{}\ntarget {}\npackage {name} {manifest_id}\n",
+            locks::SEMANTIC_HEADER,
             target.name()
         );
         let mut pin = |owner: Option<&Coordinate>, binding: &Binding| {
@@ -735,8 +737,12 @@ impl Inputs {
                 format!("{command} --target {}", self.target.name())
             }
         };
-        let actual_lock =
-            read(&lock_path).map_err(|error| format!("{error}; run truss {command}"))?;
+        let actual_lock = if native {
+            read(&lock_path)
+        } else {
+            locks::read_required(&self.root, self.target, false)
+        }
+        .map_err(|error| format!("{error}; run truss {command}"))?;
         if actual_lock != expected {
             for line in actual_lock
                 .lines()
@@ -781,8 +787,8 @@ impl Inputs {
 
     fn check_workspace_release_pins(&self) -> Result<(), String> {
         let approvals = [
-            fs::read_to_string(self.root.join(self.target.lock_name(false))).unwrap_or_default(),
-            fs::read_to_string(self.workspace_lock_path()).unwrap_or_default(),
+            locks::read_optional(&self.root, self.target, false)?.unwrap_or_default(),
+            locks::read_optional(&self.root, self.target, true)?.unwrap_or_default(),
         ];
         for (coordinate, package) in self
             .packages

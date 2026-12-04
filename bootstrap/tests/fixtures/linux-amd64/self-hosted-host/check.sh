@@ -52,7 +52,7 @@ for role in stdio argv map regions regions-overlimit descriptor-path image-ident
     for stage in c0 c2; do
         package=$work/$stage-$role
         mkdir "$package"
-        cp "$fixture/"*.truss "$fixture/package.$target.lock" "$package/"
+        cp "$fixture/"*.truss "$fixture/package.lock" "$package/"
         case "$role" in
             regions-overlimit)
                 # Keep the checked failed-grow case under x86 translation.
@@ -91,7 +91,7 @@ for stage in c0 c2; do
     esac
     package=$work/$stage-multipage-frame
     mkdir "$package"
-    cp "$frame/"*.truss "$frame/package.$frame_target.lock" "$package/"
+    cp "$frame/"*.truss "$frame/package.lock" "$package/"
     qualify "$stage" multipage-frame amd64-multipage-frame "$frame_target"
 done
 
@@ -113,7 +113,7 @@ cmp "$work/c0-identity-thunk" "$work/c2-identity-thunk"
 
 rejected=$work/ambiguous
 mkdir "$rejected"
-cp "$source/ambiguous-descriptor/"*.truss "$source/ambiguous-descriptor/package.$target.lock" "$rejected/"
+cp "$source/ambiguous-descriptor/"*.truss "$source/ambiguous-descriptor/package.lock" "$rejected/"
 for action in check build; do
     status=0
     env PATH=/nonexistent "$self_hosted" "$action" --offline --locked --target "$target" "$rejected" \

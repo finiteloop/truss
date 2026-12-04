@@ -62,9 +62,9 @@ for stage in c0 c2; do
     env PATH=/nonexistent "$compiler" build --offline --locked --replay-only --target "$amd64" "$app" -o "$work/$stage"
     env PATH=/nonexistent "$compiler" build --offline --locked --replay-only --target "$amd64" "$app"
     cmp "$work/$stage" "$app/build/$amd64/replace"
-    lock="$app/package.$amd64.lock"
+    lock="$app/package.lock"
     cp "$lock" "$work/exact-lock"
-    cp "$app/package.lock" "$lock"
+    awk -v target="$darwin" -f "$checkout/tools/project-target-lock.awk" "$work/exact-lock" > "$lock"
     if env PATH=/nonexistent "$compiler" proof update --target "$amd64" "$app" > "$work/stale-lock" 2>&1; then exit 1; fi
     grep -F 'lock' "$work/stale-lock" >/dev/null
     cmp "$work/$amd64-c0" "$app/package.proof"

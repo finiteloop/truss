@@ -23,7 +23,7 @@ profile="$source/linux-sqlite"
 app="$work/app"
 bundle="$work/bundle"
 mkdir "$app" "$bundle"
-cp "$source/"*.truss "$profile/package.truss" "$profile/package.$target.lock" "$app/"
+cp "$source/"*.truss "$profile/package.truss" "$profile/package.lock" "$app/"
 cp "$profile/package.linux-native.lock" "$bundle/"
 for name in libsqlite3.so.0 libm.so.6 libc.so.6 ld-linux-aarch64.so.1; do
     test -f "$assets/$name" && test ! -L "$assets/$name"

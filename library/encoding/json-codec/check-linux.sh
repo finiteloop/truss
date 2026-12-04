@@ -24,7 +24,7 @@ for stage in c0 c2; do
     for name in fields streamed reject-field; do
         package="$here/tests/$name"
         mkdir -p "$suite/$name"
-        cp "$package"/*.truss "$package/package.$target.lock" "$suite/$name/"
+        cp "$package"/*.truss "$package/package.lock" "$suite/$name/"
     done
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$suite/fields" "$suite/streamed" "$suite/reject-field"
     for name in fields streamed; do

@@ -25,6 +25,10 @@ impl Target {
     }
 
     pub(crate) const fn lock_name(self, development: bool) -> &'static str {
+        Self::DarwinArm64.legacy_lock_name(development)
+    }
+
+    pub(crate) const fn legacy_lock_name(self, development: bool) -> &'static str {
         match (self, development) {
             (Self::DarwinArm64, false) => "package.lock",
             (Self::DarwinArm64, true) => "package.dev.lock",
@@ -36,6 +40,10 @@ impl Target {
     }
 
     pub(crate) const fn sources_lock_name(self) -> &'static str {
+        Self::DarwinArm64.legacy_sources_lock_name()
+    }
+
+    pub(crate) const fn legacy_sources_lock_name(self) -> &'static str {
         match self {
             Self::DarwinArm64 => "package.sources.lock",
             Self::LinuxArm64 => "package.aarch64-unknown-linux-gnu.sources.lock",

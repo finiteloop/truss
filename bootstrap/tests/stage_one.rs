@@ -3,6 +3,12 @@
 #[path = "support/process.rs"]
 mod process_support;
 
+#[path = "support/linux_packages.rs"]
+mod linux_packages;
+
+#[path = "support/package_lock.rs"]
+mod package_lock;
+
 #[path = "stage_one/generic_graph_model.rs"]
 mod generic_graph_model;
 
@@ -1725,8 +1731,11 @@ fn package_cli_rebuilds_the_compiler_and_runs_an_application() {
     let stage_one = fixture.build_stage_one_with_sources();
     let compiler = fixture.0.join("compiler");
     let rust_lock = fs::read(compiler.join("package.lock")).unwrap();
-    let retained_lock = Path::new(env!("CARGO_MANIFEST_DIR")).join("../compiler/package.lock");
-    assert_eq!(rust_lock, fs::read(retained_lock).unwrap());
+    let compiler_source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../compiler");
+    assert_eq!(
+        rust_lock,
+        package_lock::project(&compiler_source, "aarch64-apple-darwin")
+    );
     let run = |tool: &Path, action: &str, package: &Path, args: &[&str]| {
         Command::new(tool)
             .env("PATH", "/nonexistent")

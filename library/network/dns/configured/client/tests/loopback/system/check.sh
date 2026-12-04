@@ -12,13 +12,12 @@ bootstrap=$(command -v "$2")
 self_hosted=$(command -v "$3")
 variant=
 case "$target" in
-    aarch64-apple-darwin) [ "$#" -eq 3 ] || usage; platform=darwin; lock=package.lock ;;
+    aarch64-apple-darwin) [ "$#" -eq 3 ] || usage; platform=darwin ;;
     aarch64-unknown-linux-gnu|x86_64-unknown-linux-gnu)
         [ "$#" -eq 4 ] || usage
         case "$4" in sha256:*) image=$4 ;; *) usage ;; esac
         platform=linux
         variant=linux/
-        lock=package.$target.lock
         ;;
     *) usage ;;
 esac
@@ -36,7 +35,7 @@ trap 'exit 1' HUP INT TERM
 copy_app() {
     app=$1
     mkdir "$app"
-    cp "$here/main.truss" "$here/network.truss" "$here/../support.truss" "$here/${variant}package.truss" "$here/$variant$lock" "$app/"
+    cp "$here/main.truss" "$here/network.truss" "$here/../support.truss" "$here/${variant}package.truss" "$here/${variant}package.lock" "$app/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 }
 
@@ -87,7 +86,7 @@ for stage in c0 c2; do
     reject="$work/$stage-reject"
     mkdir "$reject"
     cp "$here/reject-snapshot.truss.fixture" "$reject/main.truss"
-    cp "$app/package.truss" "$app/$lock" "$reject/"
+    cp "$app/package.truss" "$app/package.lock" "$reject/"
     TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$reject"
     if env PATH=/nonexistent "$compiler" check --offline --locked --target "$target" \
         --diagnostic-format=json "$reject" > "$reject/diagnostic" 2>&1; then

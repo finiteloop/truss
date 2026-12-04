@@ -20,14 +20,13 @@ source="$here/tests/concurrent"
 build_profile() {
     profile=$1
     target=$2
-    lock=$3
     profile_source="$source/$profile"
     if [ "$profile" = darwin-script ]; then profile_source="$source"; fi
     for stage in c0 c2; do
         case "$stage" in c0) compiler=$bootstrap ;; c2) compiler=$self_hosted ;; esac
         app="$work/$profile-$stage"
         mkdir "$app"
-        cp "$source/"*.truss "$profile_source/package.truss" "$profile_source/$lock" "$app/"
+        cp "$source/"*.truss "$profile_source/package.truss" "$profile_source/package.lock" "$app/"
         TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
         env PATH=/nonexistent "$compiler" build --offline --locked --target "$target" "$app"
         env PATH=/nonexistent "$compiler" check --offline --locked --replay-only --target "$target" "$app"
@@ -36,7 +35,7 @@ build_profile() {
 }
 
 for profile in darwin-script darwin-sqlite; do
-    build_profile "$profile" aarch64-apple-darwin package.lock
+    build_profile "$profile" aarch64-apple-darwin
     env PATH=/nonexistent "$bootstrap" verify --host "$work/$profile-c2" \
         --image "$work/$profile-c2-image" > "$work/$profile-audit"
     grep -Fq 'assumption darwin.libSystem.pipe.owned-descriptor-pair.v1' "$work/$profile-audit"
@@ -50,7 +49,7 @@ for profile in darwin-script darwin-sqlite; do
     done
 done
 
-build_profile linux-script aarch64-unknown-linux-gnu package.aarch64-unknown-linux-gnu.lock
+build_profile linux-script aarch64-unknown-linux-gnu
 env PATH=/nonexistent "$bootstrap" verify "$work/linux-script-c0" --target aarch64-unknown-linux-gnu     --image "$work/linux-script-c0-image" > "$work/linux-audit"
 grep -Fq 'checked nonblocking pipe link and thunks' "$work/linux-audit"
 grep -Fq 'checked process worker links and thunks' "$work/linux-audit"

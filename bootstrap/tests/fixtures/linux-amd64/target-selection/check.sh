@@ -40,9 +40,8 @@ for target in "$darwin" "$linux" "$amd64"; do
     "$bootstrap" lock --offline --target "$target" "$reference"
     "$self_hosted" lock --offline --target "$target" "$app"
 done
-for name in package.lock "package.$linux.lock" "package.$amd64.lock"; do
-    cmp "$app/$name" "$reference/$name"
-done
+cmp "$app/package.lock" "$reference/package.lock"
+grep -Fxq "targets $darwin $linux $amd64" "$app/package.lock"
 printf '%s\n' 'C0 and C2 standalone lock bytes agree for all three triples'
 
 for target in "$darwin" "$linux"; do
@@ -72,9 +71,7 @@ test -s "$suite/build/$amd64/.test-baseline"
 "$self_hosted" test --target "$amd64" "$suite" --affected --list > "$work/amd64-affected"
 printf 'target-check\tcheck\tunchanged\n' > "$work/amd64-expected"
 cmp "$work/amd64-expected" "$work/amd64-affected"
-for name in package.lock "package.$linux.lock" "package.$amd64.lock"; do
-    cmp "$app/$name" "$reference/$name"
-done
+cmp "$app/package.lock" "$reference/package.lock"
 printf '%s\n' 'amd64 builds and replays the scalar fixture and uses its own check-only test baseline'
 
 # A real locally bound package activates development-lock resolution.
@@ -115,9 +112,8 @@ for target in "$darwin" "$linux" "$amd64"; do
     "$bootstrap" lock --offline --target "$target" "$work/c0-workspace/app"
     "$self_hosted" lock --offline --target "$target" "$work/c2-workspace/app"
 done
-for name in package.dev.lock "package.$linux.dev.lock" "package.$amd64.dev.lock"; do
-    cmp "$work/c0-workspace/app/$name" "$work/c2-workspace/app/$name"
-done
+cmp "$work/c0-workspace/app/package.dev.lock" "$work/c2-workspace/app/package.dev.lock"
+grep -Fxq "targets $darwin $linux $amd64" "$work/c2-workspace/app/package.dev.lock"
 printf '%s\n' 'C0 and C2 workspace development lock bytes agree for all three triples'
 
 for target in "$darwin" "$linux"; do

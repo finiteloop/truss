@@ -3,13 +3,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
 };
 
 use crate::{
     native::{Stage, atomic_write},
-    package::{self, Coordinate, Inputs},
+    package::{self, Coordinate, Inputs, locks},
     package_acquisition::{ACQUISITION_LOCK, Acquisition, ReleasePin, ResolvedAcquisition},
     parser::{SourceTokenKind, parse_package, source_tokens},
     syntax::Package,
@@ -81,7 +81,7 @@ pub(crate) fn fetch(args: &[OsString]) -> Result<(), String> {
 
 pub(crate) fn prepare_package(root: &Path, target: Target, allow_git: bool) -> Result<(), String> {
     transaction::require_complete(root)?;
-    if root.join(target.lock_name(false)).is_file() && !package::in_workspace(root) {
+    if !package::in_workspace(root) && locks::read_optional(root, target, false)?.is_some() {
         let mut acquisition = Acquisition::open(root)?;
         if allow_git && has_any_source_lock(root)? {
             return acquisition.fetch_locked_target(target, false);
@@ -92,13 +92,7 @@ pub(crate) fn prepare_package(root: &Path, target: Target, allow_git: bool) -> R
 }
 
 fn has_source_lock(root: &Path, target: Target) -> Result<bool, String> {
-    let path = root.join(target.sources_lock_name());
-    match path.symlink_metadata() {
-        Ok(metadata) if metadata.is_file() => Ok(true),
-        Ok(_) => Err(format!("{}: expected a regular file", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("{}: {error}", path.display())),
-    }
+    Ok(locks::read_source(root, target)?.is_some())
 }
 
 fn has_any_source_lock(root: &Path) -> Result<bool, String> {
@@ -132,7 +126,8 @@ pub(crate) fn lock(
             if has_exact_lock || !result.pins.is_empty() {
                 return publish(root, target, None, &result);
             }
-            return atomic_write(&root.join(target.lock_name(false)), result.lock.as_bytes());
+            let lock = locks::merged(root, target, false, &result.lock)?;
+            return atomic_write(&root.join(target.lock_name(false)), lock.as_bytes());
         }
     }
     if standalone {
@@ -148,7 +143,8 @@ pub(crate) fn lock(
             Acquisition::open(root)?.check_target_git_pins(target, &inputs.lock)?;
         }
     }
-    atomic_write(&inputs.workspace_lock_path(), inputs.lock.as_bytes())
+    let lock = locks::merged(root, target, inputs.is_development(), &inputs.lock)?;
+    atomic_write(&inputs.workspace_lock_path(), lock.as_bytes())
 }
 
 pub(crate) fn outdated(args: &[OsString]) -> Result<(), String> {
@@ -160,7 +156,7 @@ pub(crate) fn outdated(args: &[OsString]) -> Result<(), String> {
     transaction::require_complete(root)?;
     let mut acquisition = Acquisition::open(root)?;
     let pins = acquisition.locked_pins()?;
-    let graph = read_text(&root.join(LOCK))?;
+    let graph = locks::read_required(root, Target::DarwinArm64, false)?;
     println!("PACKAGE CURRENT PATCH MINOR MAJOR REQUIRED BY");
     for ((id, version), pin) in pins {
         let Some(current) = Version::parse(&version) else {
@@ -585,9 +581,7 @@ fn publish(
     manifest: Option<&str>,
     result: &ResolvedAcquisition,
 ) -> Result<(), String> {
-    transaction::publish(
-        root,
-        target,
-        [Some(&result.acquisition_lock), Some(&result.lock), manifest],
-    )
+    let lock = locks::merged(root, target, false, &result.lock)?;
+    let sources = locks::merged_sources(root, target, &result.acquisition_lock)?;
+    transaction::publish(root, [Some(&sources), Some(&lock), manifest])
 }

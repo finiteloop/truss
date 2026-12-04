@@ -100,18 +100,12 @@ fn both_compilers_select_private_provider_variants_from_the_output_target() {
     )
     .unwrap();
 
-    for (index, (target, variant, lock, result)) in [
-        ("aarch64-apple-darwin", "macos", "package.lock", 17),
-        (
-            "aarch64-unknown-linux-gnu",
-            "linux",
-            "package.aarch64-unknown-linux-gnu.lock",
-            23,
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let lock = app.join("package.lock");
+    let targets = [
+        ("aarch64-apple-darwin", "macos", 17),
+        ("aarch64-unknown-linux-gnu", "linux", 23),
+    ];
+    for (index, (target, variant, result)) in targets.into_iter().enumerate() {
         let selected = provider.join(variant);
         fs::create_dir(&selected).unwrap();
         fs::write(
@@ -143,7 +137,7 @@ fn both_compilers_select_private_provider_variants_from_the_output_target() {
                 &["proof", "check", "--target", target],
             ));
             succeed(run(compiler, &app, &lock_args));
-            let current_lock = fs::read(app.join(lock)).unwrap();
+            let current_lock = fs::read(&lock).unwrap();
             if approved_lock.is_empty() {
                 let pin = format!(
                     "proof example/target-value/implementation 1.0.0 {}",
@@ -167,6 +161,28 @@ fn both_compilers_select_private_provider_variants_from_the_output_target() {
                 assert_eq!(&image[0..4], b"\x7fELF");
                 assert_eq!(&image[18..20], &183u16.to_le_bytes());
             }
+        }
+    }
+    let combined = fs::read(&lock).unwrap();
+    assert!(combined.starts_with(
+        b"truss-bootstrap-lock-set-v1\ntargets aarch64-apple-darwin aarch64-unknown-linux-gnu\n"
+    ));
+    let legacy_name = "package.aarch64-unknown-linux-gnu.lock";
+    assert!(!app.join(legacy_name).exists());
+    assert!(!provider.join(legacy_name).exists());
+    for compiler in compilers {
+        for (target, _, _) in targets {
+            succeed(run(
+                compiler,
+                &app,
+                &["check", "--locked", "--target", target],
+            ));
+            succeed(run(
+                compiler,
+                &app,
+                &["lock", "--offline", "--target", target],
+            ));
+            assert_eq!(fs::read(&lock).unwrap(), combined);
         }
     }
     assert!(!provider.join("package.proof").exists());

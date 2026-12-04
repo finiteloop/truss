@@ -302,6 +302,8 @@ pub fn execute(command: &str, args: Vec<OsString>) -> Result<ExitCode, String> {
             options.finish()?;
             let pins = distinct_pins(pins)?;
             let releases = Releases::read(paths, &pins)?;
+            let _guard = crate::package_commands::guard(&root)?;
+            crate::package::locks::check_native_write(&root)?;
             let (inputs, _) =
                 Inputs::resolve_link(&root, releases.packages, !releases.heap_reports.is_empty())?;
             let lock = inputs.native_lock(&pins);

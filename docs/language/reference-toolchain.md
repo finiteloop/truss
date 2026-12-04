@@ -54,7 +54,7 @@ truss-bootstrap build-native ./package ./bundle tls-app
 truss-bootstrap verify-native --bound --package ./package ./bundle tls-app
 ```
 
-On Linux, use `--linux-tls-engine` with the approved engine, GCC runtime, libc, loader, and native lock for the selected target and package. Copy those files from `./approved` into a fresh bundle directory before building. The native lock binds the target, the package lock, and the four native artifacts. For amd64, set `target=x86_64-unknown-linux-gnu`, `loader=ld-linux-x86-64.so.2`, and `native_lock=package.x86_64-unknown-linux-gnu.native.lock`.
+On Linux, use `--linux-tls-engine` with the approved engine, GCC runtime, libc, loader, and native lock for the selected target and package. Copy those files from `./approved` into a fresh bundle directory before building. The `package.linux-native.lock` file binds the selected target, its package lock section, and the four native artifacts. For amd64, set `target=x86_64-unknown-linux-gnu` and `loader=ld-linux-x86-64.so.2`.
 
 ```sh
 target=aarch64-unknown-linux-gnu

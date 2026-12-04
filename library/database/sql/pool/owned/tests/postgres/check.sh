@@ -12,8 +12,8 @@ if [ "$#" -ne 3 ]; then
 fi
 platform=$1
 case "$platform" in
-    darwin) target=aarch64-apple-darwin; lock=package.lock; variant=macos ;;
-    linux) target=aarch64-unknown-linux-gnu; lock=package.aarch64-unknown-linux-gnu.lock; variant=linux ;;
+    darwin) target=aarch64-apple-darwin; variant=macos ;;
+    linux) target=aarch64-unknown-linux-gnu; variant=linux ;;
     *) printf 'unsupported fixture platform %s\n' "$platform" >&2; exit 2 ;;
 esac
 bootstrap=$(command -v "$2")
@@ -49,8 +49,8 @@ cmp "$pool/sqlite/macos/inline_owned_pool.truss" "$published/inline_owned_pool.t
 mkdir -p "$app" "$implementation"
 cp "$here/darwin/main.truss" "$here/darwin/rows.truss" "$here/darwin/lost-commit.truss" \
     "$checkout/library/database/sql/tests/driver/expect.truss" \
-    "$here/$platform/package.truss" "$here/$platform/$lock" "$app/"
-cp "$release/package.truss" "$release/$lock" "$provider/"
+    "$here/$platform/package.truss" "$here/$platform/package.lock" "$app/"
+cp "$release/package.truss" "$release/package.lock" "$provider/"
 cp "$published/inline_owned_pool.truss" "$published/package.truss" "$published/package.proof" "$implementation/"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$app"
 TRUSS_LIBRARY_ROOT="$checkout" "$bootstrap" fetch --offline --locked --target "$target" "$provider"
