@@ -5,7 +5,16 @@ case $0 in
     */*) executable=$0 ;;
     *) executable=$(command -v "$0") ;;
 esac
-bin=$(CDPATH= cd -- "${executable%/*}" && pwd -P)
+case $executable in */*) ;; *) executable=./$executable ;; esac
+while [ -L "$executable" ]; do
+    destination=$(readlink -- "$executable")
+    case $destination in
+        /*) executable=$destination ;;
+        *) executable=${executable%/*}/$destination ;;
+    esac
+done
+directory=${executable%/*}
+bin=$(CDPATH= cd -P -- "${directory:-/}" && pwd -P)
 payload=$bin/../share/truss
 compiler=$payload/truss-compiler
 
@@ -65,7 +74,11 @@ case ${1-} in
         ;;
     check|build|run|test|proof|batch)
         case ${2-} in
-            -h|--help) ;;
+            -h|--help)
+                if [ "$1" = proof ]; then
+                    exec "$bin/truss-bootstrap" "$@"
+                fi
+                ;;
             *) "$bin/truss-bootstrap" prepare-build "$@" ;;
         esac
         ;;

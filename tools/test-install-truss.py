@@ -283,11 +283,39 @@ class InstallTrussTests(unittest.TestCase):
                 self.assertEqual(dispatch(*explicit_batch), prepared(*explicit_batch))
                 self.assertEqual(dispatch("batch", "--help"), ["truss-compiler", "batch", "--help"])
                 self.assertEqual(dispatch("check", "--help"), ["truss-compiler", "check", "--help"])
+                for help_flag in ("-h", "--help"):
+                    self.assertEqual(dispatch("proof", help_flag), ["truss-bootstrap", "proof", help_flag])
                 self.assertEqual(dispatch(*explicit), prepared(*explicit))
                 forwarded = ["run", "--target", linux, "pkg", "--", "--target"]
                 self.assertEqual(
                     dispatch("run", "pkg", "--", "--target"), prepared(*forwarded),
                 )
+
+    def test_installed_launcher_resolves_symlink_chains(self):
+        source = self.fixture("Launcher source")
+        destination = self.install(source, "Truss installation")
+        launcher = destination / "bin/truss"
+        links = self.root / "user bin"
+        links.mkdir()
+        absolute = links / "absolute-truss"
+        absolute.symlink_to(launcher)
+        relative = links / "truss"
+        relative.symlink_to(absolute.name)
+
+        real_dir = self.root / "actual" / "nested"
+        real_dir.mkdir(parents=True)
+        (real_dir / "truss").symlink_to("../../Truss installation/bin/truss")
+        alias = self.root / "alias"
+        alias.symlink_to(real_dir, target_is_directory=True)
+
+        for command in (launcher, absolute, relative, alias / "truss", "truss"):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [command, "--version"], cwd=self.root, capture_output=True, text=True, timeout=10,
+                    env={**os.environ, "PATH": os.pathsep.join([str(links), os.environ["PATH"]])},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"truss {FIXTURE_VERSION}\n")
 
     def fixture(self, name, *, linux=False, extra_files=()):
         source = self.root / name
