@@ -87,14 +87,12 @@ impl Checker<'_, '_> {
             return false;
         };
         let premises: Vec<_> = scope
-            .formulas
-            .iter()
-            .map(|premise| scope.rewrite(premise))
+            .rewritten_formulas()
             .flat_map(|premise| {
                 let Formula::Compare(op, a, b) = premise else {
                     return Vec::new();
                 };
-                self.comparison(op, &a, &b).unwrap_or_default()
+                self.comparison(*op, a, b).unwrap_or_default()
             })
             .collect();
         goals.iter().all(|goal| {
@@ -169,11 +167,10 @@ impl Checker<'_, '_> {
             return true;
         }
         let equalities: Vec<_> = scope
-            .formulas
-            .iter()
-            .filter_map(|fact| match scope.rewrite(fact) {
+            .rewritten_formulas()
+            .filter_map(|fact| match fact {
                 Formula::Compare(Comparison::Equal, a, b) => {
-                    Some((Self::known_operand(&a), Self::known_operand(&b)))
+                    Some((Self::known_operand(a), Self::known_operand(b)))
                 }
                 _ => None,
             })
@@ -335,9 +332,8 @@ impl Checker<'_, '_> {
     }
 
     fn structural_conflict(&self, scope: &Scope) -> bool {
-        scope.formulas.iter().any(|formula| {
-            let original = scope.rewrite(formula);
-            matches!(original, Formula::Truth(false)) || scope.knows(&negate(&original))
+        scope.rewritten_formulas().any(|formula| {
+            matches!(formula, Formula::Truth(false)) || scope.knows(&negate(formula))
         })
     }
 

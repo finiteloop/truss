@@ -434,9 +434,8 @@ impl Checker<'_, '_> {
         // Congruence can connect an, as yet, unreached calculation to such
         // an edge without giving an uninterpreted result an arithmetic value.
         let equalities = scope
-            .formulas
-            .iter()
-            .filter_map(|fact| match scope.rewrite(fact) {
+            .rewritten_formulas()
+            .filter_map(|fact| match fact {
                 Formula::Compare(Comparison::Equal, a, b) => Some((a, b)),
                 _ => None,
             })
@@ -450,7 +449,7 @@ impl Checker<'_, '_> {
             if self.equal_inputs(scope, &term, right) {
                 return true;
             }
-            for (a, b) in &equalities {
+            for &(a, b) in &equalities {
                 if !visited.contains(b) && self.equal_inputs(scope, &term, a) {
                     pending.push(b.clone());
                 }

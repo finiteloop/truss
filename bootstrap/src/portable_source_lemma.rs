@@ -5,7 +5,11 @@
 //! Formula transport preserves the complete typed predicate, including guards
 //! and views. Only affine comparisons produce obligations for a proof artifact.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use super::Types;
 use crate::{
@@ -520,7 +524,7 @@ impl Source<'_, '_> {
             }
             Term::Old(term) if scope.mutable_view.is_some() => {
                 let mut entry = scope.clone();
-                entry.word_write = None;
+                entry.set_word_write(None);
                 self.value(term, &entry)?
             }
             Term::Index { local, index, ty } => Value::Read(
@@ -974,6 +978,7 @@ impl Source<'_, '_> {
 #[derive(Clone, Default)]
 struct Scope {
     formulas: Vec<Formula>,
+    rewritten: OnceCell<Rc<[OnceCell<Formula>]>>,
     locals: BTreeMap<usize, Value>,
     observations: BTreeMap<usize, runtime::RecordObservation>,
     next_call: usize,
@@ -992,6 +997,7 @@ impl Scope {
             self.remember(*left);
             self.remember(*right);
         } else {
+            self.rewritten.take();
             self.formulas.push(formula);
         }
     }
@@ -1191,10 +1197,40 @@ impl Scope {
         })
     }
 
-    fn knows(&self, wanted: &Formula) -> bool {
+    fn rewritten_formulas(&self) -> impl Iterator<Item = &Formula> {
+        // A rewrite depends only on this scope's formulas, checked widths,
+        // and write. Forks can share these results until one changes.
+        let rewritten = self
+            .rewritten
+            .get_or_init(|| (0..self.formulas.len()).map(|_| OnceCell::new()).collect());
         self.formulas
             .iter()
-            .any(|fact| &self.rewrite(fact) == wanted)
+            .zip(rewritten.iter())
+            .map(|(formula, cell)| cell.get_or_init(|| self.rewrite(formula)))
+    }
+
+    fn knows(&self, wanted: &Formula) -> bool {
+        self.rewritten_formulas().any(|fact| fact == wanted)
+    }
+
+    fn remove_formula(&mut self, index: usize) {
+        self.rewritten.take();
+        self.formulas.remove(index);
+    }
+
+    fn remember_width(&mut self, value: Value, width: u8) {
+        self.rewritten.take();
+        self.runtime_widths.insert(value, width);
+    }
+
+    fn copy_widths(&mut self, other: &Self) {
+        self.rewritten.take();
+        self.runtime_widths.clone_from(&other.runtime_widths);
+    }
+
+    fn set_word_write(&mut self, write: Option<(Value, Value)>) {
+        self.rewritten.take();
+        self.word_write = write;
     }
 }
 
@@ -1612,14 +1648,11 @@ impl Checker<'_, '_> {
                 ))
             });
         let Some((index, guard, negation, yes, no)) = branch else {
-            scope.formulas = scope
-                .formulas
-                .iter()
-                .map(|formula| scope.rewrite(formula))
-                .collect();
+            scope.formulas = scope.rewritten_formulas().cloned().collect();
+            scope.rewritten.take();
             return self.affine(&scope, Linear::constant(-1));
         };
-        scope.formulas.remove(index);
+        scope.remove_formula(index);
         if scope.knows(&guard) {
             scope.remember(yes);
             return self.contradiction(scope);
@@ -2075,6 +2108,42 @@ mod tests {
     use truss::digest::Digest;
 
     const BYTE_MAP: &str = include_str!("../../library/collections/byte-map/byte_map.truss");
+
+    #[test]
+    fn scope_rewrites_follow_checked_facts_without_crossing_branches() {
+        let equal = |left, right| compare(Comparison::Equal, left, right);
+        let value = Value::Arbitrary(1);
+        let narrowed = Value::Narrow(Box::new(value.clone()), 8);
+        let mut scope = Scope::default();
+        scope.remember(equal(narrowed.clone(), Value::Integer(7)));
+
+        let goal = equal(value.clone(), Value::Integer(7));
+        assert!(!scope.knows(&goal));
+        let mut branch = scope.clone();
+        branch.remember_width(value.clone(), 8);
+        assert!(branch.knows(&goal));
+        assert!(!scope.knows(&goal));
+
+        let alias = equal(value, Value::Argument(0));
+        branch.remember(alias);
+        let entry_goal = equal(Value::Argument(0), Value::Integer(7));
+        assert!(branch.knows(&entry_goal));
+        branch.remove_formula(1);
+        assert!(!branch.knows(&entry_goal));
+        assert!(branch.knows(&goal));
+
+        let point = Value::Argument(0);
+        let stored = Value::Integer(17);
+        let overlay = View::Written(0, Box::new(point.clone()), Box::new(stored.clone()));
+        let read = Value::Read(Box::new(overlay), Box::new(point.clone()), None, 64);
+        scope.remember(equal(read, stored.clone()));
+        let stored_goal = equal(stored.clone(), stored.clone());
+        assert!(!scope.knows(&stored_goal));
+        scope.set_word_write(Some((point, stored)));
+        assert!(scope.knows(&stored_goal));
+        scope.set_word_write(None);
+        assert!(!scope.knows(&stored_goal));
+    }
 
     fn check(input: &str) -> Check<Vec<Judgment>> {
         let source = parse_source(input)?;

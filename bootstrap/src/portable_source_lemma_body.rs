@@ -648,7 +648,7 @@ impl Checker<'_, '_> {
             let Some((index, formula)) = selected else {
                 return Ok(result);
             };
-            result.formulas.remove(index);
+            result.remove_formula(index);
             result.remember(formula);
         }
     }
@@ -1017,7 +1017,7 @@ impl Checker<'_, '_> {
                 no.as_ref().clone(),
             );
             let mut base = scope;
-            base.formulas.remove(index);
+            base.remove_formula(index);
             for (truth, consequence) in [(true, yes), (false, no)] {
                 for mut case in self.when(&base, &guard, truth)? {
                     case.remember(consequence.clone());
@@ -1035,7 +1035,7 @@ impl Checker<'_, '_> {
         {
             let branches = [left.as_ref().clone(), right.as_ref().clone()];
             let mut base = scope;
-            base.formulas.remove(index);
+            base.remove_formula(index);
             for premise in branches {
                 let mut case = base.clone();
                 case.remember(premise);
@@ -1052,7 +1052,7 @@ impl Checker<'_, '_> {
             })
         {
             let mut base = scope;
-            base.formulas.remove(index);
+            base.remove_formula(index);
             for (low, high) in [(left.clone(), right.clone()), (right, left)] {
                 let strict = compare(Comparison::Less, low, high);
                 if self.decide(&base, &strict) != Some(false) {

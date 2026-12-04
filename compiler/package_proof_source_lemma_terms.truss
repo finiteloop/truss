@@ -2,7 +2,9 @@
 
 // The normalized formula DAG has stable parameter and binder identities.
 // Native offsets are used only to resolve the typed field declaration.
-const SCOPED_LEMMA_DAG: UnsignedWord = 1 + 4 * 2048
+const SCOPED_LEMMA_NODE_LIMIT: UnsignedWord = 2048
+const SCOPED_LEMMA_DAG: UnsignedWord = 1 + 4 * SCOPED_LEMMA_NODE_LIMIT
+const SCOPED_LEMMA_INDEX_SLOTS: UnsignedWord = 1024
 const SCOPED_LEMMA_DEPTH: UnsignedWord = 48
 const SCOPED_LEMMA_ARGUMENT: UnsignedWord = 1
 const SCOPED_LEMMA_ARBITRARY: UnsignedWord = 2
@@ -41,21 +43,38 @@ function scoped_lemma_get(nodes: &Slice<UnsignedWord>, id: UnsignedWord) -> Scop
 function scoped_lemma_intern(nodes: &mutable Slice<UnsignedWord>, kind: UnsignedWord,
     a: UnsignedWord, b: UnsignedWord, c: UnsignedWord) -> UnsignedWord
     effects { read(nodes), write(nodes) } {
-    let mutable id: UnsignedWord = 1
-    while id <= nodes[0] {
-        let row = scoped_lemma_row(id)
+    let first = wrapping_multiply(bitwise_xor(kind, a), 1099511628211)
+    let second = wrapping_multiply(bitwise_xor(first, b), 1099511628211)
+    let hash = wrapping_multiply(bitwise_xor(second, c), 1099511628211)
+    let bucket = SCOPED_LEMMA_INDEX + bitwise_and(bitwise_xor(hash, shift_right(hash, 32)), SCOPED_LEMMA_INDEX_SLOTS - 1)
+    let indexed = bucket < nodes.len
+    let count = nodes[0]
+    let cached = if indexed { nodes[bucket] } else { 0 }
+    // A mismatched entry falls through to the original node order. The
+    // index is only a hint and does not assign or recycle node identities.
+    if cached != 0 and cached <= count and cached <= SCOPED_LEMMA_NODE_LIMIT {
+        let row = scoped_lemma_row(cached)
         if nodes[row] == kind and nodes[row + 1] == a and nodes[row + 2] == b and nodes[row + 3] == c {
+            return cached
+        }
+    };
+    let mutable id: UnsignedWord = 1
+    let mutable row: UnsignedWord = 1
+    while id <= count {
+        if nodes[row] == kind and nodes[row + 1] == a and nodes[row + 2] == b and nodes[row + 3] == c {
+            if indexed { nodes[bucket] = id };
             return id
         }
         id = id + 1
+        row = row + 4
     }
-    let row = scoped_lemma_row(id)
     if row + 3 >= nodes.len or row + 3 >= SCOPED_LEMMA_DAG { return 0 }
     nodes[row] = kind
     nodes[row + 1] = a
     nodes[row + 2] = b
     nodes[row + 3] = c
     nodes[0] = id
+    if indexed { nodes[bucket] = id };
     id
 }
 

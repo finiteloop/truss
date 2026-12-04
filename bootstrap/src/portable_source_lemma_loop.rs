@@ -313,7 +313,7 @@ fn runtime_entry<'a>(
                 for (offset, ty) in fields.iter().copied().enumerate() {
                     let width = if ty == Ty::Bool { 1 } else { unsigned(ty)? };
                     let value = Value::Arbitrary(ENTRY_FIELD + slot * 8 + offset);
-                    scope.runtime_widths.insert(value.clone(), width);
+                    scope.remember_width(value.clone(), width);
                     scope.remember(compare(
                         Comparison::LessEqual,
                         Value::Integer(0),
@@ -404,7 +404,7 @@ pub(crate) fn tagged_forwarding_obligations(
         for &(offset, ty) in shape {
             let width = unsigned(ty)?;
             let value = Value::Arbitrary(CALL_RESULT + offset - 1);
-            returned.runtime_widths.insert(value.clone(), width);
+            returned.remember_width(value.clone(), width);
             returned.remember(compare(
                 Comparison::LessEqual,
                 value.clone(),
@@ -417,7 +417,7 @@ pub(crate) fn tagged_forwarding_obligations(
             tag: tag as u64,
             fields: fields.clone(),
         });
-        receiver.runtime_widths = returned.runtime_widths.clone();
+        receiver.copy_widths(&returned);
         returned.remember(contract.formula(post, &receiver)?);
         returned.returned = Some(RuntimeOutcome {
             slot: *output,
@@ -577,7 +577,7 @@ impl Checker<'_, '_> {
                             return Err(OUTSIDE.into());
                         }
                         path.locals.insert(local, value.clone());
-                        path.runtime_widths.insert(value.clone(), width);
+                        path.remember_width(value.clone(), width);
                     } else {
                         let Ty::Aggregate { id, .. } = target else {
                             return Err(OUTSIDE.into());
@@ -738,7 +738,7 @@ impl Checker<'_, '_> {
             for &(offset, ty) in layout {
                 let width = unsigned(ty)?;
                 let value = Value::Arbitrary(CALL_RESULT + result.next_call + offset - 1);
-                result.runtime_widths.insert(value.clone(), width);
+                result.remember_width(value.clone(), width);
                 result.remember(compare(
                     Comparison::LessEqual,
                     value.clone(),
@@ -751,7 +751,7 @@ impl Checker<'_, '_> {
                 tag: tag as u64,
                 fields: fields.clone(),
             });
-            actuals.runtime_widths = result.runtime_widths.clone();
+            actuals.copy_widths(&result);
             let contract_post = contract.formula(post, &actuals)?;
             if contract_post != super::Formula::Truth(false) {
                 result.next_call += result_type.words();
@@ -930,7 +930,7 @@ impl Checker<'_, '_> {
         self.runtime_count(scope, *id);
         let result = Value::Arbitrary(CALL_RESULT + scope.next_call);
         scope.next_call += 1;
-        scope.runtime_widths.insert(result.clone(), width);
+        scope.remember_width(result.clone(), width);
         scope.remember(compare(
             Comparison::LessEqual,
             result.clone(),
@@ -1086,7 +1086,7 @@ impl Checker<'_, '_> {
                                 self.expose_guards(&mut outcome)?;
                                 let value = self.executable_value(&outcome, tail)?;
                                 outcome.locals.insert(*slot, value.clone());
-                                outcome.runtime_widths.insert(value, unsigned(tail.ty)?);
+                                outcome.remember_width(value, unsigned(tail.ty)?);
                                 next.push(outcome);
                             }
                         }
@@ -1102,7 +1102,7 @@ impl Checker<'_, '_> {
                         }
                         let (_, index) = self.runtime_index(&path, base, index, value.ty)?;
                         let value = self.executable_value(&path, value)?;
-                        path.word_write = Some((index, value));
+                        path.set_word_write(Some((index, value)));
                         next.push(path);
                     }
                     Stmt::Set(slot, expression)
@@ -1154,7 +1154,7 @@ impl Checker<'_, '_> {
                                 self.runtime_scalar(path, expression, proofs)?
                             {
                                 if let Ok(width) = unsigned(expression.ty) {
-                                    path.runtime_widths.insert(value.clone(), width);
+                                    path.remember_width(value.clone(), width);
                                 }
                                 path.locals.insert(*slot, value);
                                 next.push(path);
@@ -1341,7 +1341,7 @@ impl Checker<'_, '_> {
             let value = Value::Arbitrary(*id);
             *id += 1;
             head.locals.insert(slot, value.clone());
-            head.runtime_widths.insert(value.clone(), width);
+            head.remember_width(value.clone(), width);
             if self.source.ranked_imports.is_some() {
                 head.remember(compare(
                     Comparison::LessEqual,
