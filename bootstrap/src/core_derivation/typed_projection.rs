@@ -897,7 +897,7 @@ pub(super) fn predicate(
             let bias = match spec.alphabet {
                 FoldAlphabet::Consecutive(bias) => bias.to_string(),
                 FoldAlphabet::AsciiHex => "ascii_hex".into(),
-                FoldAlphabet::Fnv1a64 => return Err(OUTSIDE.into()),
+                FoldAlphabet::AsciiBase64 | FoldAlphabet::Fnv1a64 => return Err(OUTSIDE.into()),
             };
             format!(
                 "(radix-fold-pair {} {} {} {} {} {} {} {} {} {})",
@@ -929,6 +929,7 @@ pub(super) fn predicate(
             let bias = match spec.alphabet {
                 FoldAlphabet::Consecutive(bias) => bias.to_string(),
                 FoldAlphabet::AsciiHex => "ascii_hex".into(),
+                FoldAlphabet::AsciiBase64 => "ascii_base64".into(),
                 FoldAlphabet::Fnv1a64 => return Err(OUTSIDE.into()),
             };
             format!(

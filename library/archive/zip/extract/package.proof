@@ -1,1 +1,9 @@
 truss-proof-v1
+
+claim lemma RootedZip.extend_disjoint_plan {
+  subject 287d866438f86fcf66e5b7e537b1f1ce651823f1f8bf18510c361966e3e27e30
+}
+
+claim lemma RootedZip.extend_earlier_records {
+  subject f8558f1f111a450eef3bc9659ea88420bae1707f0a71583d724196ec2e59f458
+}

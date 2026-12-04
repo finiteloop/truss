@@ -1,0 +1,28 @@
+implementation InlineRowsToBytes of RowsToBytes {
+    private function write_head(output: &mutable Slice<UInt8>, fields: &Slice<Field>, seed: &Slice<UInt8>) -> UnsignedWord
+        effects { write(output), read(fields), read(seed) }
+        requires output.len > 0 and fields.len > 0 and seed.len > 0
+        ensures result <= 1
+        terminates
+    {
+        let field = fields[0]
+        output[0] = if field.enabled { field.byte } else { seed[0] }
+        1
+    }
+
+    function encode(guard: &mutable Slice<UInt8>, fields: &Slice<Field>) -> UnsignedWord {
+        if fields.len == 0 { return 0 }
+        let entry_byte = fields[0].byte
+        if entry_byte != 42 { return 0 }
+        let mutable scratch: [UInt8; 16] = [19; 16]
+        let seed: [UInt8; 1] = [7; 1]
+        if scratch[0] != 19 { return 0 }
+        let count = write_head(&mutable scratch[0..8], fields, &seed)
+        proof {
+            assert fields[0].byte == entry_byte
+            assert fields[0].byte == 42
+            assert count <= 1
+        }
+        count
+    }
+}

@@ -678,6 +678,55 @@ fn reconstruct(
     nominal_layout: Option<NominalResult<'_>>,
     published: Option<&crate::package_proof::PublishedClaims>,
 ) -> Check<Vec<Judgment>> {
+    reconstruct_fragment(
+        program,
+        function,
+        callees,
+        transfers,
+        entry_ranges,
+        entry_fields,
+        projected_calls,
+        nominal_layout,
+        published,
+        None,
+    )
+}
+
+pub(crate) fn ordinary_fragment(
+    program: &Program,
+    function: &Function,
+    callees: &BTreeSet<usize>,
+    transfers: &BTreeMap<usize, usize>,
+    published: &crate::package_proof::PublishedClaims,
+    guarantee: &Predicate,
+) -> Check<Vec<Judgment>> {
+    reconstruct_fragment(
+        program,
+        function,
+        callees,
+        transfers,
+        &[],
+        &BTreeMap::new(),
+        &[],
+        None,
+        Some(published),
+        Some(guarantee),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconstruct_fragment(
+    program: &Program,
+    function: &Function,
+    callees: &BTreeSet<usize>,
+    transfers: &BTreeMap<usize, usize>,
+    entry_ranges: &[Option<(i128, i128)>],
+    entry_fields: &BTreeMap<usize, Vec<Option<RecordField>>>,
+    projected_calls: &[generic::Call],
+    nominal_layout: Option<NominalResult<'_>>,
+    published: Option<&crate::package_proof::PublishedClaims>,
+    ordinary_guarantee: Option<&Predicate>,
+) -> Check<Vec<Judgment>> {
     let parameters = &function.locals[..function.parameters];
     let provider = function.representation_scope;
     let inventory = owner_product::inventory_in(program, parameters, provider);
@@ -1129,6 +1178,7 @@ fn reconstruct(
             projected_calls,
             nominal_layout,
             published,
+            ordinary_guarantee,
             roots,
             remaining,
         };
@@ -2316,9 +2366,22 @@ fn apply_value_contract(
             }
         }
     }
+    let row_byte_write = row_byte_write_slot(callee, result_shape);
+    if let Some(slot) = row_byte_write {
+        let output = actuals.get(slot).ok_or(OUTSIDE)?.clone().slice()?;
+        if !output.mutable
+            || output.element != Ty::Unsigned(8)
+            || actuals.iter().enumerate().any(|(index, argument)| {
+                index != slot
+                    && matches!(argument, Value::Slice(view) if view.origin == output.origin)
+            })
+        {
+            return Err(OUTSIDE.into());
+        }
+    }
     // The callee has its own slots and observes old parameters at call entry.
     let mut values = vec![None; callee.locals.len()];
-    let readonly_rows = readonly_rows_call(callee, result_shape);
+    let readonly_rows = readonly_rows_call(callee, result_shape) || row_byte_write.is_some();
     let readonly_views = readonly_rows || matches!(result_shape, ResultShape::OwnedCall(..));
     for (slot, value) in actuals.iter_mut().enumerate() {
         if readonly_views
@@ -2567,6 +2630,52 @@ fn native_record_call_write(callee: &Function, shape: &ResultShape<'_>) -> Optio
     .then_some(*slot)
 }
 
+// A scalar helper can serialize immutable rows into one byte view. Call
+// admission also checks that the actual byte backing is disjoint from every
+// other slice before importing the independently checked helper's guarantee.
+fn row_byte_write_slot(callee: &Function, shape: &ResultShape<'_>) -> Option<usize> {
+    let [slot] = callee.proof.writes.as_slice() else {
+        return None;
+    };
+    if callee.host_io
+        || callee.proof.stream_io
+        || *slot >= callee.parameters
+        || !matches!(shape, ResultShape::Scalar)
+        || bounds(callee.result).is_none()
+        || !matches!(
+            callee.locals[*slot],
+            Ty::Slice {
+                element: Element::Unsigned(8),
+                mutable: true,
+            }
+        )
+    {
+        return None;
+    }
+    let mut rows = false;
+    for (index, &ty) in callee.locals[..callee.parameters].iter().enumerate() {
+        if index == *slot {
+            continue;
+        }
+        match ty {
+            Ty::Slice {
+                element: Element::Record { words: 1..=8, .. },
+                mutable: false,
+            } => rows = true,
+            Ty::Slice {
+                element: Element::Unsigned(8),
+                mutable: false,
+            } => {}
+            ty if bounds(ty).is_some() => {}
+            _ => return None,
+        }
+    }
+    (rows
+        && proof_budget::storage_effects(&callee.body)
+            .is_ok_and(|effects| !effects.allocates && !effects.releases))
+    .then_some(*slot)
+}
+
 fn check_call_signature(callee: &Function, shape: &ResultShape<'_>, actuals: usize) -> Check<()> {
     if !admits_signature(callee)
         || matches!(shape, ResultShape::Scalar | ResultShape::ProjectedScalar)
@@ -2581,7 +2690,8 @@ fn check_call_signature(callee: &Function, shape: &ResultShape<'_>, actuals: usi
                                       || matches!(shape, ResultShape::Record(_)) && native_record_view(ty)
                                           && callee.proof.writes.len() == 1 && !callee.host_io }
                           else { matches!(shape, ResultShape::ProjectedIndexOption | ResultShape::ProjectedScalar | ResultShape::ProjectedRecordOption(_) | ResultShape::OwnedCall(..))
-                              || readonly_rows_call(callee, shape) || native_record_call_write(callee, shape).is_some()
+                              || readonly_rows_call(callee, shape) || row_byte_write_slot(callee, shape).is_some()
+                              || native_record_call_write(callee, shape).is_some()
                               || matches!(shape, ResultShape::Scalar | ResultShape::Tagged { .. })
                                   && scalar_write::origin(callee).is_some() }))
         })
@@ -2816,11 +2926,16 @@ struct Planner<'a> {
     projected_calls: &'a [generic::Call],
     nominal_layout: Option<NominalResult<'a>>,
     published: Option<&'a crate::package_proof::PublishedClaims>,
+    ordinary_guarantee: Option<&'a Predicate>,
     roots: BTreeMap<Key, Judgment>,
     remaining: usize,
 }
 
 impl<'a> Planner<'a> {
+    fn omits_ranked(&self, predicate: &Predicate) -> bool {
+        self.ordinary_guarantee.is_some() && predicate.contains_ranked_call()
+    }
+
     fn nominal_result_fields(&self, ty: Ty) -> Option<&'a [Ty]> {
         match self.nominal_layout {
             Some(NominalResult::Record { ty: record, fields }) if ty == record => Some(fields),
@@ -2832,9 +2947,9 @@ impl<'a> Planner<'a> {
         record_goal(&mut self.roots, &path.facts, goal)
     }
 
-    fn clauses(
+    fn clauses<'p>(
         &mut self,
-        predicates: &[Predicate],
+        predicates: impl IntoIterator<Item = &'p Predicate>,
         mut paths: Vec<Path>,
         require: bool,
     ) -> Check<Vec<Path>> {
@@ -2902,6 +3017,7 @@ impl<'a> Planner<'a> {
             return Err(OUTSIDE.into());
         }
         if let Some((result, ensures)) = &self.function.proof.ensures {
+            let ensures = self.ordinary_guarantee.unwrap_or(ensures);
             path.values[*result] = Some(value);
             history::prepare(self.program, self.function, ensures, &mut path)?;
             retain_true(
@@ -2939,6 +3055,7 @@ impl<'a> Planner<'a> {
                             self.exit(path, value)?;
                         }
                     }
+                    Stmt::Assert(predicate) if self.omits_ranked(predicate) => next.push(path),
                     Stmt::Assert(predicate) => {
                         let mut path = path;
                         if capture::assertion(
@@ -4368,7 +4485,9 @@ impl<'a> Planner<'a> {
         }
         check_call_signature(helper, &result_shape, args.len())?;
         let readonly = readonly_scalar_call(self.program, helper, &result_shape);
-        if readonly_rows_call(helper, &result_shape) && (!readonly || bindings.is_some()) {
+        if readonly_rows_call(helper, &result_shape) && (!readonly || bindings.is_some())
+            || bindings.is_some() && row_byte_write_slot(helper, &result_shape).is_some()
+        {
             return Err(OUTSIDE.into());
         }
         let moved_type = if storage::scalar_element(helper.result).is_some() {
@@ -5684,7 +5803,9 @@ fn evaluate_predicate(
         }
         Predicate::Quantified(claim)
             if !old
-                && path.scoped_owner
+                && (path.scoped_owner
+                    || matches!(claim.action, crate::proof::QuantifiedAction::Instantiate(_))
+                        && model_facts::readonly_byte_scope(&path, entry))
                 && matches!(
                     claim.action,
                     crate::proof::QuantifiedAction::Generalize { .. }

@@ -633,3 +633,140 @@ fn both_compilers_replay_paired_radix_windows() {
         succeed(run(compiler, &package, &["check", "--replay-only"]));
     }
 }
+
+#[test]
+fn both_compilers_reject_packed_window_equality_after_a_partial_frame() {
+    const SOURCE: &str = include_str!("../fixtures/radix-fold/base64-partial-frame.truss");
+    const END: &str = "    }\n}\n\nfunction main";
+    const WRONG: &str = "        assert same_bytes(after, 0, before, 0, 4)\n";
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("package.truss"),
+        "package \"base64-partial-frame\" {}\n",
+    )
+    .unwrap();
+    let entry = fixture.0.join("main.truss");
+    let c0 = Path::new(env!("CARGO_BIN_EXE_truss"));
+    let c2 = fixture.stage_one();
+    assert_eq!(SOURCE.matches(END).count(), 1);
+    let wrong = SOURCE.replace(END, &format!("{WRONG}{END}"));
+    fs::write(&entry, SOURCE).unwrap();
+    succeed(run(c0, &fixture.0, &["lock", "--offline"]));
+    for compiler in [c0, c2.as_path()] {
+        fs::write(&entry, SOURCE).unwrap();
+        succeed(run(compiler, &fixture.0, &["check"]));
+        fs::write(&entry, &wrong).unwrap();
+        assert_rejected(
+            &run(compiler, &fixture.0, &["check", "--diagnostic-format=json"]),
+            &["proof.assertion"],
+        );
+    }
+}
+
+#[test]
+fn base64_quartet_rejects_fresh_wrong_alphabet_packing_and_padding_evidence() {
+    let fixture = Fixture::new();
+    let package = fresh_provider(&fixture, "encoding/base64/inline");
+    let source = package.join("inline_base64.truss");
+    let proof = package.join("package.proof");
+    let actual = fs::read_to_string(&source).unwrap();
+    let c0 = Path::new(env!("CARGO_BIN_EXE_truss"));
+    let c2 = fixture.stage_one();
+    let mutations = [
+        (
+            &["read_full_digit", "read_admitted_digit"][..],
+            &[
+                (
+                    "if byte == '+' { return 62 }",
+                    "if byte == '+' { return 63 }",
+                ),
+                (
+                    "if byte == '+' { result == to_natural(byte) + 19 }",
+                    "if byte == '+' { result == to_natural(byte) + 20 }",
+                ),
+            ][..],
+        ),
+        (
+            &["decode_sextets"][..],
+            &[(
+                "output[2] = UInt8(64 * third_low + fourth)",
+                "output[2] = 0",
+            )][..],
+        ),
+        (
+            &["finish_double_padding"][..],
+            &[("        if packed != 16 * decoded { return false }\n", "")][..],
+        ),
+        (
+            &["finish_single_padding"][..],
+            &[("        if packed != 4 * decoded { return false }\n", "")][..],
+        ),
+        (
+            &["write_admitted_prefix"][..],
+            &[(
+                "            write_admitted_quartet(input, prefix_end, 4 * at, &mutable output[3 * at..3 * at + 3]);",
+                "            write_admitted_quartet(input, prefix_end, 4 * at, &mutable output[3 * at..3 * at + 3]);\n            output[3 * at + 2] = 0",
+            )][..],
+        ),
+        (
+            &["write_admitted_prefix"][..],
+            &[(
+                "            write_admitted_quartet(input, prefix_end, 4 * at, &mutable output[3 * at..3 * at + 3]);",
+                "            write_admitted_quartet(input, prefix_end, 4 * at, &mutable output[3 * at..3 * at + 3]);\n            if at > 0 { output[3 * at - 1] = 0 }",
+            )][..],
+        ),
+        (
+            &["write_admitted_prefix"][..],
+            &[(
+                "write_admitted_quartet(input, prefix_end, 4 * at,",
+                "write_admitted_quartet(input, prefix_end, 0,",
+            )][..],
+        ),
+        (
+            &["valid_prefix"][..],
+            &[(
+                "or byte == '+' or byte == '/') == false { return at }",
+                "or byte == '+' or byte == '/' or byte == '=') == false { return at }",
+            )][..],
+        ),
+        (
+            &["read_admitted_digit"][..],
+            &[(
+                "alphabet_byte(snapshot(input), i), index) }",
+                "alphabet_byte(snapshot(input), i), prefix_end) }",
+            )][..],
+        ),
+    ];
+    for compiler in [c0, c2.as_path()] {
+        fs::write(&source, &actual).unwrap();
+        if proof.is_file() {
+            fs::remove_file(&proof).unwrap();
+        }
+        succeed(run(c0, &package, &["lock", "--offline"]));
+        succeed(run(compiler, &package, &["proof", "update"]));
+        for checker in [c0, c2.as_path()] {
+            succeed(run(checker, &package, &["proof", "check"]));
+        }
+        for (operations, edits) in mutations {
+            let mut changed = actual.clone();
+            for &(before, after) in edits {
+                assert_eq!(changed.matches(before).count(), 1);
+                changed = changed.replace(before, after);
+            }
+            fs::write(&source, changed).unwrap();
+            if proof.is_file() {
+                fs::remove_file(&proof).unwrap();
+            }
+            succeed(run(c0, &package, &["lock", "--offline"]));
+            let rejected = run(compiler, &package, &["proof", "update"]);
+            let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+            assert!(!rejected.status.success(), "{edits:?} unexpectedly passed");
+            assert!(
+                operations
+                    .iter()
+                    .any(|operation| diagnostic.contains(operation)),
+                "expected {operations:?} to reject {edits:?}: {diagnostic}"
+            );
+        }
+    }
+}

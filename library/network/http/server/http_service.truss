@@ -37,6 +37,20 @@ contract HttpService {
         } else { false }
     }
 
+    // The little-endian word used for peer generations and exchange IDs.
+    model predicate service_word(work: &Slice<UInt8>, at: UnsignedWord, value: UInt64) {
+        if at <= work.len and 8 <= work.len - at {
+            value == work[at + 7] * 72057594037927936
+                + work[at + 6] * 281474976710656
+                + work[at + 5] * 1099511627776
+                + work[at + 4] * 4294967296
+                + work[at + 3] * 16777216
+                + work[at + 2] * 65536
+                + work[at + 1] * 256
+                + work[at]
+        } else { false }
+    }
+
     // Open a TLS 1.3 listener. Handshake ALPN selects the HTTP driver per peer.
     function listen(endpoint: &Slice<UInt8>, port: UInt16, certificate: &Slice<UInt8>,
         private_key: &Slice<UInt8>) -> Server
@@ -89,14 +103,73 @@ contract HttpService {
         terminates
 
     // Copy a final response before returning Accepted. Field offsets name
-    // parts of field_bytes. A rejected reply leaves the exchange answerable.
+    // parts of field_bytes. Acceptance takes the supplied live exchange
+    // from delivered to staged with its entry generation and request number.
+    // A rejected reply leaves the workspace intact.
     function respond(work: &mutable Slice<UInt8>, exchange: ExchangeId, status: UInt16,
         fields: &Slice<ServiceField>, field_bytes: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
         effects { read(work), write(work), read(fields), read(field_bytes), read(body) }
         ensures match result {
             ServiceAccepted => exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
                 and status >= 200 and status <= 599 and body.len <= HTTP_SERVICE_BODY_BYTES
-                and field_bytes.len <= HTTP_SERVICE_FIELD_BYTES,
+                and field_bytes.len <= HTTP_SERVICE_FIELD_BYTES and work.len == HTTP_SERVICE_WORK_BYTES
+                and (if exchange.peer == 0 {
+                    old(work[508018]) < 128
+                        and exchange.generation == old(work[507977]) * 72057594037927936
+                        + old(work[507976]) * 281474976710656
+                        + old(work[507975]) * 1099511627776
+                        + old(work[507974]) * 4294967296
+                        + old(work[507973]) * 16777216
+                        + old(work[507972]) * 65536
+                        + old(work[507971]) * 256
+                        + old(work[507970])
+                        and ((old(work[508234]) == 3 and work[508234] == 4
+                                and exchange.request == old(work[508233]) * 72057594037927936
+                                + old(work[508232]) * 281474976710656
+                                + old(work[508231]) * 1099511627776
+                                + old(work[508230]) * 4294967296
+                                + old(work[508229]) * 16777216
+                                + old(work[508228]) * 65536
+                                + old(work[508227]) * 256
+                                + old(work[508226]))
+                                or (old(work[508298]) == 3 and work[508298] == 4
+                                        and exchange.request == old(work[508297]) * 72057594037927936
+                                        + old(work[508296]) * 281474976710656
+                                        + old(work[508295]) * 1099511627776
+                                        + old(work[508294]) * 4294967296
+                                        + old(work[508293]) * 16777216
+                                        + old(work[508292]) * 65536
+                                        + old(work[508291]) * 256
+                                        + old(work[508290])))
+                } else {
+                    old(work[508082]) < 128
+                        and exchange.generation == old(work[508041]) * 72057594037927936
+                        + old(work[508040]) * 281474976710656
+                        + old(work[508039]) * 1099511627776
+                        + old(work[508038]) * 4294967296
+                        + old(work[508037]) * 16777216
+                        + old(work[508036]) * 65536
+                        + old(work[508035]) * 256
+                        + old(work[508034])
+                        and ((old(work[508362]) == 3 and work[508362] == 4
+                                and exchange.request == old(work[508361]) * 72057594037927936
+                                + old(work[508360]) * 281474976710656
+                                + old(work[508359]) * 1099511627776
+                                + old(work[508358]) * 4294967296
+                                + old(work[508357]) * 16777216
+                                + old(work[508356]) * 65536
+                                + old(work[508355]) * 256
+                                + old(work[508354]))
+                                or (old(work[508426]) == 3 and work[508426] == 4
+                                        and exchange.request == old(work[508425]) * 72057594037927936
+                                        + old(work[508424]) * 281474976710656
+                                        + old(work[508423]) * 1099511627776
+                                        + old(work[508422]) * 4294967296
+                                        + old(work[508421]) * 16777216
+                                        + old(work[508420]) * 65536
+                                        + old(work[508419]) * 256
+                                        + old(work[508418])))
+                }),
             ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len), ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len),
             ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
         }
@@ -106,6 +179,12 @@ contract HttpService {
     function drain(work: &mutable Slice<UInt8>) -> () effects { read(work), write(work) }
         ensures if work.len == HTTP_SERVICE_WORK_BYTES {
             admissions_closed(work)
+                and (if old(work[508018]) < 64 or (128 <= old(work[508018]) and old(work[508018]) < 192) {
+                    work[508018] == old(work[508018]) + 64
+                } else { work[508018] == old(work[508018]) })
+                and (if old(work[508082]) < 64 or (128 <= old(work[508082]) and old(work[508082]) < 192) {
+                    work[508082] == old(work[508082]) + 64
+                } else { work[508082] == old(work[508082]) })
                 and same_bytes(work, 0, old(work), 0, 508018)
                 and same_bytes(work, 508019, old(work), 508019, 63)
                 and same_bytes(work, 508083, old(work), 508083, work.len - 508083)

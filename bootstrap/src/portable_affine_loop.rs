@@ -24,7 +24,14 @@ impl Planner<'_> {
         if path.entry_record_owners.len() > 1 {
             return Err(OUTSIDE.into());
         }
-        path.byte_exclusions_active |= proof.invariants.iter().any(indexed_byte_disequality);
+        let invariants = proof
+            .invariants
+            .iter()
+            .filter(|predicate| !self.omits_ranked(predicate))
+            .collect::<Vec<_>>();
+        path.byte_exclusions_active |= invariants
+            .iter()
+            .any(|predicate| indexed_byte_disequality(predicate));
         let rank = proof.decreases.as_ref();
         // An unannotated partial loop has the invariant true. We still
         // check its guard and one arbitrary iteration after havoc.
@@ -39,7 +46,7 @@ impl Planner<'_> {
             &mut self.remaining,
         )?;
         let mut exits = Vec::new();
-        for mut entry in self.clauses(&proof.invariants, vec![path], true)? {
+        for mut entry in self.clauses(invariants.iter().copied(), vec![path], true)? {
             let record_owners = entry
                 .values
                 .iter()
@@ -142,7 +149,7 @@ impl Planner<'_> {
                 &proof.invariants,
                 self.entry,
             )?;
-            for mut head in self.clauses(&proof.invariants, vec![entry], false)? {
+            for mut head in self.clauses(invariants.iter().copied(), vec![entry], false)? {
                 let previous = rank
                     .map(|rank| {
                         evaluate_term(
@@ -169,7 +176,9 @@ impl Planner<'_> {
                             if resources != edge.allocations {
                                 return Err(OUTSIDE.into());
                             }
-                            for mut edge in self.clauses(&proof.invariants, vec![edge], true)? {
+                            for mut edge in
+                                self.clauses(invariants.iter().copied(), vec![edge], true)?
+                            {
                                 if let (Some(rank), Some(previous)) = (rank, &previous) {
                                     let next = evaluate_term(
                                         rank,

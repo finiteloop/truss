@@ -1,0 +1,23 @@
+implementation InlineRankedMatch of RankedMatch {
+    function step() -> MatchStep {
+        MatchStep { branch: Hit, byte: 1 }
+    }
+
+    function sample() -> UInt8 {
+        let mutable value: UInt8 = 0
+        let mutable at: UInt64 = 0
+        while at < 2
+            invariant at <= 2 and value <= 1
+            decreases 2 - at
+        {
+            let step = step()
+            match step.branch {
+                Hit => { value = step.byte },
+                Miss => (),
+            };
+            at = at + 1
+        }
+        proof { assert unfold(zero(0)) }
+        value
+    }
+}

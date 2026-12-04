@@ -1449,7 +1449,7 @@ function package_affine_run_path(plan: &Slice<UnsignedWord>, symbols: UnsignedWo
         } else if op == PACKAGE_AFFINE_SCOPE_WITNESS {
             let point = package_affine_pop(world, frame)
             let extent = package_affine_pop(world, frame)
-            if world[PACKAGE_AFFINE_SCOPED_OWNER] == 0 or operand == 0 or operand > PROOF_LOGIC_BINDER_LIMIT
+            if world[PACKAGE_AFFINE_SCOPED_OWNER] == 0 and world[PACKAGE_AFFINE_READONLY_MODEL] == 0 or operand == 0 or operand > PROOF_LOGIC_BINDER_LIMIT
                 or point == 0 or point >= PACKAGE_AFFINE_POINTER_BASE or extent == 0 or extent >= PACKAGE_AFFINE_POINTER_BASE
                 or package_affine_index_goals(rows, symbols, &world, frame, extent, point, leaves, roots) == false { return false }
             let binding = frame + PACKAGE_AFFINE_SCOPE_BINDINGS + operand - 1
@@ -1457,7 +1457,7 @@ function package_affine_run_path(plan: &Slice<UnsignedWord>, symbols: UnsignedWo
             world[binding] = point
         } else if op == PACKAGE_AFFINE_SCOPE_END {
             let count = plan[pc + 2]
-            if world[PACKAGE_AFFINE_SCOPED_OWNER] == 0 or operand == 0 or operand > PROOF_LOGIC_BINDER_LIMIT
+            if world[PACKAGE_AFFINE_SCOPED_OWNER] == 0 and world[PACKAGE_AFFINE_READONLY_MODEL] == 0 or operand == 0 or operand > PROOF_LOGIC_BINDER_LIMIT
                 or count == 0 or count > PROOF_LOGIC_BINDER_LIMIT - operand + 1 { return false }
             let mutable i: UnsignedWord = 0
             while i < count {

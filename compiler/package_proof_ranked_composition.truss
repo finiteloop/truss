@@ -1,0 +1,146 @@
+// Copyright Bret Taylor
+
+// A composed provider claim uses both proof views of one parsed function.
+// The ordinary plan must close without retained leaves. The ranked plan
+// supplies the retained affine leaves under the full original identity.
+function package_composed_has_ranked(state: &Slice<UnsignedWord>, node: UnsignedWord, depth: UnsignedWord)
+    -> Bool effects { read(state) } {
+    if node == 0 or node > state[PARSER_PROOF_NODE_COUNT] or depth >= SCOPED_LEMMA_DEPTH { return false }
+    let row = proof_node_row(state, node)
+    let kind = state[row]
+    if kind == PROOF_RANKED_APPLICATION or kind == PROOF_RANKED_UNFOLD { return true }
+    let left = state[row + 1]
+    let right = state[row + 2]
+    if kind == PROOF_IF or kind == PROOF_IF_INTEGER or kind == PROOF_BYTES_IF {
+        return package_composed_has_ranked(state, left, depth + 1)
+            or package_composed_has_ranked(state, right, depth + 1)
+            or package_composed_has_ranked(state, state[row + 3], depth + 1)
+    }
+    if kind >= 20 and kind <= 24 or kind >= 30 and kind <= 35
+        or kind == 40 or kind == 41 or kind == PROOF_BYTES_AND {
+        return package_composed_has_ranked(state, left, depth + 1)
+            or package_composed_has_ranked(state, right, depth + 1)
+    }
+    if kind == PROOF_LOGIC_TERM_CLAIM or kind == PROOF_LOGIC_TYPED_TERM {
+        return package_composed_has_ranked(state, left, depth + 1)
+    }
+    false
+}
+
+record PackageComposedClauses { ordinary: UnsignedWord, ranked: UnsignedWord }
+
+function package_composed_unwrap(state: &Slice<UnsignedWord>, node: UnsignedWord)
+    -> UnsignedWord effects { read(state) } {
+    if node == 0 or node > state[PARSER_PROOF_NODE_COUNT] { return 0 }
+    let row = proof_node_row(state, node)
+    return if state[row] == PROOF_LOGIC_TERM_CLAIM { state[row + 1] } else { node }
+}
+
+// The two complete groups stay intact. The byte-proof parser may
+// transport the ordinary group as an equivalent logical proposition.
+function package_composed_split(state: &Slice<UnsignedWord>, node: UnsignedWord)
+    -> PackageComposedClauses effects { read(state) } {
+    let invalid = PackageComposedClauses { ordinary: 0, ranked: 0 }
+    let head = package_composed_unwrap(state, node)
+    if head == 0 or head > state[PARSER_PROOF_NODE_COUNT] { return invalid }
+    let row = proof_node_row(state, head)
+    if state[row] != 40 and state[row] != PROOF_BYTES_AND { return invalid }
+    let ordinary = package_composed_unwrap(state, state[row + 1])
+    let ranked = package_composed_unwrap(state, state[row + 2])
+    if ordinary == 0 or ranked == 0 or package_composed_has_ranked(state, ordinary, 0)
+        or package_composed_has_ranked(state, ranked, 0) == false { return invalid }
+    PackageComposedClauses { ordinary: ordinary, ranked: ranked }
+}
+
+function package_composed_invariants(state: &mutable Slice<UnsignedWord>, head: UnsignedWord,
+    ordinary: Bool, omit_conditionals: Bool) -> UnsignedWord effects { read(state), write(state) } {
+    let mutable first: UnsignedWord = 0
+    let mutable last: UnsignedWord = 0
+    let mutable at = head
+    let mutable count: UnsignedWord = 0
+    while at != 0 {
+        if at > state[PARSER_PROOF_NODE_COUNT] or count == SCOPED_LEMMA_DEPTH { return FILE_FAILURE }
+        let row = proof_node_row(&state, at)
+        let formula = state[row + 1]
+        if formula == 0 or formula > state[PARSER_PROOF_NODE_COUNT] { return FILE_FAILURE }
+        let ranked = package_composed_has_ranked(&state, formula, 0)
+        let kind = state[proof_node_row(&state, formula)]
+        let keep = if ordinary { ranked == false }
+            else { ranked or omit_conditionals == false or kind != PROOF_IF and kind != PROOF_BYTES_IF }
+        if keep {
+            let node = add_proof_node(state, 0, formula, 0, 0)
+            if node == 0 { return FILE_FAILURE }
+            if last == 0 { first = node } else { state[proof_node_row(&state, last)] = node };
+            last = node
+        };
+        at = state[row]
+        count = count + 1
+    }
+    first
+}
+
+function package_composed_ghosts(state: &mutable Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    id: UnsignedWord, ordinary: Bool, omit_conditionals: Bool) -> Bool
+    effects { read(state), write(state), read(words), write(words) } {
+    let obligation = proof_function_row(&state, id)
+    let header = state[obligation + 4]
+    let end = state[obligation + 7]
+    if header > end or end > words.len or end - header < 8 or (end - header) modulo 4 != 0 { return false }
+    let truth = if ordinary { add_proof_node(state, PROOF_TRUTH, 1, 0, 0) } else { 0 }
+    if ordinary and truth == 0 { return false }
+    let mutable at = header + 4
+    while at < end {
+        if words[at] == PROOF_LOOP_INSTRUCTION {
+            let metadata = words[at + 3]
+            let first = state[PARSER_PROOF_LOOP_OFFSET]
+            if metadata < first or (metadata - first) modulo PROOF_LOOP_WORDS != 0
+                or (metadata - first) / PROOF_LOOP_WORDS >= state[PARSER_PROOF_LOOP_COUNT] { return false }
+            let invariants = package_composed_invariants(state, state[metadata], ordinary, omit_conditionals)
+            if invariants == FILE_FAILURE { return false }
+            state[metadata] = invariants
+        } else if ordinary and words[at] == PROOF_ASSERT_INSTRUCTION and package_composed_has_ranked(&state, words[at + 1], 0) {
+            // Preserve every native instruction and replace only a removed
+            // rank proof directive with a proof assertion of literal true.
+            words[at + 1] = truth
+        };
+        at = at + 4
+    }
+    true
+}
+
+function package_composed_subject(state: &Slice<UnsignedWord>, words: &Slice<UnsignedWord>,
+    id: UnsignedWord, name: &Slice<UInt8>,
+    identities: &Slice<UInt8>, subject: &mutable Slice<UInt8>, digest: &mutable Slice<UInt8>)
+    -> UnsignedWord effects { host_io, read(state), read(words), read(name),
+        read(identities), read(subject), write(subject), write(digest) } {
+    if package_scoped_runtime_candidate(state, words, id, false) == false { return 0 }
+    let obligation = proof_function_row(state, id)
+    let postcondition = state[obligation + 1]
+    let clauses = package_composed_split(state, postcondition)
+    if clauses.ordinary == 0 or clauses.ranked == 0 { return 0 }
+    let mutable view = match workspace_words(state.len) {
+        Success(values) => values, Error(_) => { return 0 },
+    }
+    defer release_storage(view)
+    proof_copy_flow(&mutable view, state)
+    let mutable instructions = match workspace_words(words.len) {
+        Success(values) => values, Error(_) => { return 0 },
+    }
+    defer release_storage(instructions)
+    proof_copy_flow(&mutable instructions, words)
+    view[obligation + 1] = clauses.ordinary
+    if package_composed_ghosts(&mutable view, &mutable instructions, id, true, false) == false { return 0 }
+    let transfers: [UnsignedWord; 1] = [0]
+    let checked = package_affine_subject(&view, &instructions, id, name, identities,
+        subject, digest, &transfers[0..0])
+    if checked != PORTABLE_BUNDLE_HEADER or package_affine_family(&subject) == false
+        or proof_cache_read_word(&subject, 40, 2) != 0 { return 0 }
+
+    // Reset auxiliary hypotheses before beginning the second independent
+    // check. The original precondition and declared effects are never cut.
+    proof_copy_flow(&mutable view, state)
+    view[obligation + 1] = clauses.ranked
+    proof_copy_flow(&mutable instructions, words)
+    if package_composed_ghosts(&mutable view, &mutable instructions, id, false, true) == false { return 0 }
+    package_scoped_runtime_subject(&view, &instructions, id, name, identities, subject, digest, false)
+}

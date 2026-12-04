@@ -16,7 +16,24 @@ const MAX_FOLD_EVIDENCE: usize = 32;
 pub enum FoldAlphabet {
     Consecutive(u64),
     AsciiHex,
+    AsciiBase64,
     Fnv1a64,
+}
+
+impl FoldAlphabet {
+    pub(crate) fn domains(self) -> &'static [(i128, i128, i128)] {
+        match self {
+            Self::AsciiHex => &[(48, 57, 48), (65, 70, 55), (97, 102, 87)],
+            Self::AsciiBase64 => &[
+                (65, 90, 65),
+                (97, 122, 71),
+                (48, 57, -4),
+                (43, 43, -19),
+                (47, 47, -16),
+            ],
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -151,7 +168,7 @@ impl Checker<'_> {
                 };
                 digit
             }
-            FoldAlphabet::AsciiHex => last,
+            FoldAlphabet::AsciiHex | FoldAlphabet::AsciiBase64 => last,
             FoldAlphabet::Fnv1a64 => unreachable!("handled by ranked proof lowering"),
         };
         Ok(if self.fold_append_holds(&state, &fold, &shorter, &last)? {
@@ -187,7 +204,7 @@ impl Checker<'_> {
         count: &Linear,
         last: &Linear,
     ) -> Check<bool> {
-        if goal.alphabet == FoldAlphabet::AsciiHex
+        if !goal.alphabet.domains().is_empty()
             && self.equal_index(state, count, &Linear::constant(0))?
             && self.fold_step_holds(state, goal, &goal.initial, last)?
         {
@@ -225,9 +242,9 @@ impl Checker<'_> {
             FoldAlphabet::Consecutive(_) => {
                 self.equal_index(state, &goal.expected, &product.add(last.clone())?)
             }
-            FoldAlphabet::AsciiHex => {
+            FoldAlphabet::AsciiHex | FoldAlphabet::AsciiBase64 => {
                 let digit = goal.expected.clone().sub(product)?;
-                self.fold_hex_digit(state, last, &digit)
+                self.fold_alphabet_digit(state, goal.alphabet, last, &digit)
             }
             FoldAlphabet::Fnv1a64 => unreachable!("handled by ranked proof lowering"),
         }
@@ -261,8 +278,14 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    fn fold_hex_digit(&mut self, state: &State, byte: &Linear, digit: &Linear) -> Check<bool> {
-        for (low, high, bias) in [(48, 57, 48), (65, 70, 55), (97, 102, 87)] {
+    fn fold_alphabet_digit(
+        &mut self,
+        state: &State,
+        alphabet: FoldAlphabet,
+        byte: &Linear,
+        digit: &Linear,
+    ) -> Check<bool> {
+        for &(low, high, bias) in alphabet.domains() {
             let lower = byte.clone().sub(Linear::constant(low))?;
             let upper = Linear::constant(high).sub(byte.clone())?;
             if self.cache.search_implication(&state.facts, &lower)?

@@ -1284,12 +1284,16 @@ fn fixed_radix_prefix(
     witness: Option<Term>,
     locals: &[Ty],
 ) -> Option<FoldPrefixSpec> {
-    let FoldAlphabet::Consecutive(bias) = fold.alphabet else {
-        return None;
-    };
-    if bias > 255 || fold.radix > 256 - bias || !matches!(fold.initial, Term::Constant(0)) {
+    if !matches!(fold.initial, Term::Constant(0)) {
         return None;
     }
+    let (radix, bias) = match fold.alphabet {
+        FoldAlphabet::Consecutive(bias) if bias <= 255 && fold.radix <= 256 - bias => {
+            (fold.radix, bias)
+        }
+        FoldAlphabet::AsciiBase64 if fold.radix == 64 => (0, 1),
+        _ => return None,
+    };
     let (stride, base) = fixed_digit_start(&fold.start, locals)?;
     if stride == 0 {
         return None;
@@ -1314,31 +1318,86 @@ fn fixed_radix_prefix(
     if stride != end_stride || !equal_base {
         return None;
     }
-    let Term::Index {
-        local,
-        index,
-        ty: ty @ Ty::Unsigned(_),
-    } = &fold.expected
-    else {
-        return None;
+    let (local, ty) = if radix == 0 {
+        if stride != 4 {
+            return None;
+        }
+        (fixed_base64_packed(&fold.expected)?, Ty::Unsigned(8))
+    } else {
+        let Term::Index {
+            local,
+            index,
+            ty: ty @ Ty::Unsigned(_),
+        } = &fold.expected
+        else {
+            return None;
+        };
+        if !matches!(index.as_ref(), Term::Local(BOUND_INDEX)) {
+            return None;
+        }
+        (*local, *ty)
     };
-    if !matches!(index.as_ref(), Term::Local(BOUND_INDEX)) {
-        return None;
-    }
     Some(FoldPrefixSpec {
         bytes: fold.local,
-        values: *local,
+        values: local,
         storage_offset: None,
-        projection: PrefixProjection::Integer(*ty),
+        projection: PrefixProjection::Integer(ty),
         bound,
         witness,
         stride,
         maximum_width: stride,
-        radix: fold.radix,
+        radix,
         bias,
         separator: 0,
         fixed_base: Some(Box::new(base)),
     })
+}
+
+fn fixed_base64_packed(term: &Term) -> Option<usize> {
+    let Term::Add(high, low) = term else {
+        return None;
+    };
+    let Term::Add(first, middle) = high.as_ref() else {
+        return None;
+    };
+    let first = base64_packed_cell(first, 65536, 0)?;
+    let middle = base64_packed_cell(middle, 256, 1)?;
+    let low = base64_packed_cell(low, 1, 2)?;
+    (first == middle && first == low).then_some(first)
+}
+
+fn base64_packed_cell(term: &Term, expected_weight: i128, offset: i128) -> Option<usize> {
+    let byte = if expected_weight == 1 {
+        term
+    } else {
+        let Term::Multiply(weight, byte) = term else {
+            return None;
+        };
+        if !matches!(weight.as_ref(), Term::Constant(value) if *value == expected_weight) {
+            return None;
+        }
+        byte.as_ref()
+    };
+    let Term::Index {
+        local,
+        index,
+        ty: Ty::Unsigned(8),
+    } = byte
+    else {
+        return None;
+    };
+    let group = if offset == 0 {
+        index.as_ref()
+    } else {
+        let Term::Add(group, displacement) = index.as_ref() else {
+            return None;
+        };
+        if !matches!(displacement.as_ref(), Term::Constant(value) if *value == offset) {
+            return None;
+        }
+        group.as_ref()
+    };
+    (byte_stride(group) == Some(3)).then_some(*local)
 }
 
 fn fixed_digit_start(term: &Term, locals: &[Ty]) -> Option<(u64, Term)> {

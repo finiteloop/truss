@@ -157,6 +157,61 @@ pub struct QuantifiedClaim {
 }
 
 impl QuantifiedClaim {
+    pub(super) fn contains_ranked_call(&self) -> bool {
+        fn term<V, S>(value: &QuantifiedTerm<V, S>) -> bool {
+            match value {
+                QuantifiedTerm::RankedCall { .. } => true,
+                QuantifiedTerm::Read { index, .. }
+                | QuantifiedTerm::WordArgument { value: index, .. } => term(index),
+                QuantifiedTerm::SequenceRead {
+                    sequence, index, ..
+                } => seq(sequence) || term(index),
+                QuantifiedTerm::SequenceLength(sequence) => seq(sequence),
+                QuantifiedTerm::WordOperation { left, right, .. }
+                | QuantifiedTerm::Add(left, right)
+                | QuantifiedTerm::Subtract(left, right)
+                | QuantifiedTerm::Multiply(left, right) => term(left) || term(right),
+                _ => false,
+            }
+        }
+
+        fn seq<V, S>(value: &QuantifiedSequence<V, S>) -> bool {
+            match value {
+                QuantifiedSequence::Singleton { value, .. } => term(value),
+                QuantifiedSequence::Update {
+                    sequence,
+                    index,
+                    value,
+                } => seq(sequence) || term(index) || term(value),
+                QuantifiedSequence::Slice {
+                    sequence,
+                    first,
+                    end,
+                } => seq(sequence) || term(first) || term(end),
+                QuantifiedSequence::Concat { left, right } => seq(left) || seq(right),
+                _ => false,
+            }
+        }
+
+        fn body<V, S>(formula: &QuantifiedBody<V, S>) -> bool {
+            match formula {
+                QuantifiedBody::Truth(_) => false,
+                QuantifiedBody::Compare(_, left, right) => term(left) || term(right),
+                QuantifiedBody::And(left, right) | QuantifiedBody::Or(left, right) => {
+                    body(left) || body(right)
+                }
+                QuantifiedBody::If(test, yes, no) => body(test) || body(yes) || body(no),
+                QuantifiedBody::Quantify {
+                    extent,
+                    body: nested,
+                    ..
+                } => term(extent) || body(nested),
+            }
+        }
+
+        matches!(self.action, QuantifiedAction::Unfold) || body(&self.formula)
+    }
+
     pub(super) fn contains_record_index(&self) -> bool {
         self.formula.contains_record_index()
             || match &self.action {

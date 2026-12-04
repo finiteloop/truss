@@ -819,7 +819,7 @@ The proof tracks the input ranges and their versions at each call. [Example](../
 
 ### Check a radix fold over written bytes
 
-`radix_fold(bytes, start, end, initial, radix, bias, expected)` describes a half-open window of a named borrowed byte slice. The window must fit the slice. Starting at `initial`, each byte contributes the digit `byte - bias`, which must be at least zero and less than `radix`. The next accumulator is the previous accumulator times the radix plus that digit. The final accumulator must equal `expected`. The radix and bias are unsigned integer literals, and the radix is at least two.
+`radix_fold(bytes, start, end, initial, radix, bias, expected)` describes a half-open window of a named borrowed byte slice. The window must fit the slice. The radix is an unsigned integer literal of at least two. With a numeric bias, each byte contributes the digit `byte - bias`, which must be at least zero and less than `radix`. Starting at `initial`, each step multiplies the accumulator by the radix and adds the digit. The final accumulator must equal `expected`.
 
 An empty window establishes the fold when the initial and expected values agree. With a numeric bias, Truss can check the first byte of a nonempty window and reuse a proved fold for its strictly shorter suffix with the updated accumulator. The evidence follows the underlying byte contents across checked disjoint writes. An overlapping write requires fresh evidence for the changed window.
 
@@ -828,6 +828,8 @@ Use a radix fold as a positive contract clause, loop invariant, or proof asserti
 A forward reader can reuse a proved fold for the same starting position and one fewer byte. Truss checks the last byte of the current window and proves that the new accumulator equals the prefix accumulator times the radix plus that digit. The rule reuses earlier prefix evidence when the exact bytes still agree. [Checked forward step](../../bootstrap/tests/fixtures/radix-fold/forward.truss)
 
 For ASCII hexadecimal, write `radix_fold(bytes, start, end, initial, 16, ascii_hex, expected)`. The erased alphabet maps `0` through `9` to zero through nine and both `A` through `F` and `a` through `f` to ten through fifteen. The forward rule checks the current last byte against these ranges and adds its exact digit to sixteen times the proved prefix value. [Checked hexadecimal caller](../../bootstrap/tests/fixtures/radix-fold/hex-parser-client.truss)
+
+For standard Base64, write `radix_fold(bytes, start, end, initial, 64, ascii_base64, expected)`. The digits follow the order `A`–`Z`, `a`–`z`, `0`–`9`, `+`, and `/`. Handle terminal `=` padding outside the fold. [Base64 decoder contract](../../library/encoding/base64/base64.truss)
 
 Two proved folds give equal values when a checked byte relation establishes
 equal windows of the same length, and both folds have the same initial value,
@@ -873,6 +875,15 @@ windows gives equality of the corresponding elements. Equality of the
 elements gives equality of their fixed-width encodings. Both directions
 use checked equality at the exact origins and content versions.
 [Checked word encoding](../../library/crypto/sha256/tests/chain-codec.truss)
+
+For a complete Base64 prefix, four input bytes correspond to three output bytes at each rank.
+
+```truss
+forall(group, groups, radix_fold(input, 4 * group, 4 * group + 4, 0, 64, ascii_base64,
+    65536 * output[3 * group] + 256 * output[3 * group + 1] + output[3 * group + 2]))
+```
+
+Both prefixes must fit their views. To extend this proof, establish the exact fold for the new group and preserve the earlier output bytes. [Base64 decoder provider](../../library/encoding/base64/inline/inline_base64.truss)
 
 ### Bound a value by a radix power
 

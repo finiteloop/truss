@@ -110,12 +110,41 @@ function proof_radix_same_base(state: &Slice<UnsignedWord>, left: UnsignedWord, 
     state[a] == state[b] and state[a + 1] == state[b + 1] and state[a + 2] == state[b + 2]
 }
 
+function proof_base64_packed_byte(state: &Slice<UnsignedWord>, node: UnsignedWord,
+    weight: UnsignedWord, offset: UnsignedWord) -> UnsignedWord effects { read(state) } {
+    let root = proof_node_row(state, node)
+    let cell = if weight == 1 { root } else {
+        if state[root] != 22 or proof_radix_literal(state, state[root + 1], weight) == false { return 0 }
+        proof_node_row(state, state[root + 2])
+    }
+    if state[cell] != PROOF_INDEX or state[cell + 3] != 8 { return 0 }
+    let index = proof_node_row(state, state[cell + 2])
+    let rank = if offset == 0 { index } else {
+        if state[index] != 20 or proof_radix_literal(state, state[index + 2], offset) == false { return 0 }
+        proof_node_row(state, state[index + 1])
+    }
+    if proof_sequence_stride(state, rank) != 3 { return 0 }
+    state[cell + 1] + 1
+}
+
+function proof_base64_packed_values(state: &Slice<UnsignedWord>, node: UnsignedWord)
+    -> UnsignedWord effects { read(state) } {
+    let root = proof_node_row(state, node)
+    let high = proof_node_row(state, state[root + 1])
+    if state[root] != 20 or state[high] != 20 { return 0 }
+    let first = proof_base64_packed_byte(state, state[high + 1], 65536, 0)
+    let middle = proof_base64_packed_byte(state, state[high + 2], 256, 1)
+    let last = proof_base64_packed_byte(state, state[root + 2], 1, 2)
+    if first != 0 and first == middle and first == last { first } else { 0 }
+}
+
 function proof_fixed_radix_prefix(state: &Slice<UnsignedWord>, fold: UnsignedWord) -> FoldPrefixSyntax
     effects { read(state) }
 {
     let missing = FoldPrefixSyntax { bytes: 0, values: 0, returned_values: false, shift: 0, field: 0,
         stride: 0, maximum: 0, radix: 0, bias: 0, separator: 0 }
-    if state[fold + 2] < 2 or state[fold + 3] > 255 or state[fold + 2] > 256 - state[fold + 3] { return missing }
+    let packed = state[fold + 2] == PROOF_FOLD_ASCII_HEX and state[fold + 3] == PROOF_FOLD_BASE64_BIAS
+    if packed == false and (state[fold + 2] < 2 or state[fold + 3] > 255 or state[fold + 2] > 256 - state[fold + 3]) { return missing }
     let args = proof_node_row(state, state[fold + 1])
     let window = proof_node_row(state, state[args + 1])
     if state[window] != PROOF_BYTES_WINDOW { return missing }
@@ -127,6 +156,13 @@ function proof_fixed_radix_prefix(state: &Slice<UnsignedWord>, fold: UnsignedWor
     if unshifted == 0 { return missing }
     let end_start = proof_radix_fixed_start(state, unshifted)
     if start.stride != end_start.stride or proof_radix_same_base(state, start.base, end_start.base) == false { return missing }
+    if packed {
+        let values = proof_base64_packed_values(state, state[args + 3])
+        if values == 0 or start.stride != 4 { return missing }
+        return FoldPrefixSyntax { bytes: state[window + 1], values: values - 1, returned_values: false,
+            shift: start.base, field: 8, stride: 4, maximum: 4, radix: PROOF_FOLD_ASCII_HEX,
+            bias: PROOF_FOLD_BASE64_BIAS, separator: 0 }
+    }
     let expected = proof_node_row(state, state[args + 3])
     if state[expected] != PROOF_INDEX or native_width(state[expected + 3]) == false
         or state[proof_node_row(state, state[expected + 2])] != PROOF_QUANTIFIED_INDEX { return missing }
@@ -259,6 +295,12 @@ function proof_fold_prefix_view(
     }
 }
 
+function proof_fold_values_extent(context: UnsignedWord, count: UnsignedWord,
+    engine: &mutable Slice<UnsignedWord>) -> UnsignedWord effects { read(engine), write(engine) } {
+    if engine[context + 6] != PROOF_FOLD_ASCII_HEX { return count }
+    proof_term_arithmetic(22, count, proof_term_constant(3, engine), engine)
+}
+
 function proof_fold_prefix_fits(view: &FoldPrefixView, engine: &mutable Slice<UnsignedWord>) -> UnsignedWord
     effects { read(view), read(engine), write(engine) }
 {
@@ -268,7 +310,7 @@ function proof_fold_prefix_fits(view: &FoldPrefixView, engine: &mutable Slice<Un
     let stride = proof_term_constant(engine[context + 4], engine)
     let footprint = proof_term_arithmetic(22, bound, stride, engine)
     let bytes = proof_compare(33, footprint, view.extent, engine)
-    let values = proof_compare(33, bound, engine[context + 2], engine)
+    let values = proof_compare(33, proof_fold_values_extent(context, bound, engine), engine[context + 2], engine)
     let floor = proof_compare(35, bound, proof_term_constant(0, engine), engine)
     let base = proof_compare(35, view.shift, proof_term_constant(0, engine), engine)
     let bounds = proof_predicate_combine(40, floor, base, engine)
@@ -286,7 +328,7 @@ function proof_fold_prefix_frames(
     let bytes = ProofByteRange { destination: goal.destination, start: goal.start, source: prior.destination,
         offset: prior.start, length: count, kind: PROOF_RANGE_BYTES, guard: 0 }
     let values = ProofByteRange { destination: engine[current], start: engine[current + 1], source: engine[previous],
-        offset: engine[previous + 1], length: bound, kind: PROOF_RANGE_UNCHANGED_ELEMENTS, guard: 0 }
+        offset: engine[previous + 1], length: proof_fold_values_extent(current, bound, engine), kind: PROOF_RANGE_UNCHANGED_ELEMENTS, guard: 0 }
     (proof_bytes_known(&bytes, flow, engine) or proof_byte_frame_holds(&bytes, PROOF_RANGE_BYTES, flow, engine))
         and proof_elements_frame_holds(&values, flow, engine)
 }
@@ -306,7 +348,17 @@ function proof_fold_prefix_point(
     let stride = proof_term_constant(engine[context + 4], engine)
     let width_at = proof_term_arithmetic(22, rank, stride, engine)
     if engine[context + 4] == engine[context + 5] {
-        let expected = proof_bytes_read(view.values, rank, engine[context + 3], flow, engine, false)
+        let expected = if engine[context + 6] == PROOF_FOLD_ASCII_HEX {
+            let first = proof_fold_values_extent(context, rank, engine)
+            let second = proof_term_arithmetic(20, first, one, engine)
+            let third = proof_term_arithmetic(20, second, one, engine)
+            let a = proof_bytes_read(view.values, first, 8, flow, engine, false)
+            let b = proof_bytes_read(view.values, second, 8, flow, engine, false)
+            let c = proof_bytes_read(view.values, third, 8, flow, engine, false)
+            let scale = proof_term_constant(256, engine)
+            let high = proof_term_arithmetic(20, proof_term_arithmetic(22, a, scale, engine), b, engine)
+            proof_term_arithmetic(20, proof_term_arithmetic(22, high, scale, engine), c, engine)
+        } else { proof_bytes_read(view.values, rank, engine[context + 3], flow, engine, false) }
         let point = proof_term_arithmetic(20, view.range.start, width_at, engine)
         return FoldPrefixRow {
             digits: ProofByteRange { destination: view.range.destination, start: point, source: 0, offset: zero,
@@ -391,7 +443,7 @@ function proof_fold_prefix_assume(
     let bytes = ProofByteRange { destination: range.destination, start: range.start, source: range.destination,
         offset: range.start, length: count, kind: PROOF_RANGE_BYTES, guard: range.guard }
     let values = ProofByteRange { destination: engine[context], start: engine[context + 1], source: engine[context],
-        offset: engine[context + 1], length: range.length, kind: PROOF_RANGE_UNCHANGED_ELEMENTS, guard: range.guard }
+        offset: engine[context + 1], length: proof_fold_values_extent(context, range.length, engine), kind: PROOF_RANGE_UNCHANGED_ELEMENTS, guard: range.guard }
     proof_bytes_add(&bytes, flow, engine) and proof_bytes_add(&values, flow, engine)
         and proof_bytes_add(&range, flow, engine)
 }
@@ -450,7 +502,7 @@ function proof_fixed_fold_side(
     if fact.kind != PROOF_RANGE_FOLD_PREFIX { return false }
     let context = fact.source
     let stride = engine[context + 4]
-    if stride == 0 or stride != engine[context + 5] { return false }
+    if stride == 0 or stride != engine[context + 5] or engine[context + 6] == PROOF_FOLD_ASCII_HEX { return false }
     if encoded {
         if content != fact.destination or proof_term_same(start, fact.start, &engine) == false
             and proof_bytes_compare(30, start, fact.start, flow, engine) == false { return false }

@@ -117,7 +117,8 @@ implementation ReactorHttpService of HttpService {
     }
 
     private function close_admissions(tx: UInt8) -> UInt8
-        ensures (64 <= result and result < 128) or result >= 192
+        ensures ((64 <= result and result < 128) or result >= 192)
+            and (if tx < 64 or (128 <= tx and tx < 192) { result == tx + 64 } else { result == tx })
         terminates {
         if tx < 64 or (128 <= tx and tx < 192) { tx + TX_DRAIN } else { tx }
     }
@@ -1668,19 +1669,61 @@ implementation ReactorHttpService of HttpService {
         if written <= 2 or written > output.len { 0 } else { written - 2 }
     }
 
-    private function select_reply(work: &Slice<UInt8>, token: ExchangeId) -> UnsignedWord
+    private function reply_word(work: &Slice<UInt8>, at: UnsignedWord) -> UnsignedWord
+        imports B = ByteOrder effects { read(work) }
+        requires at <= work.len and 8 <= work.len - at
+        ensures service_word(work, at, result)
+        terminates
+    {
+        B.read_little_64(&work[at..at + 8])
+    }
+
+    // Read the live generation and request words before choosing a delivered exchange.
+    // The first active matching exchange retains priority when both IDs coincide.
+    private function select_delivered_exchange(work: &Slice<UInt8>, token: ExchangeId) -> UnsignedWord
         effects { read(work) }
         ensures result <= 4 and (if result < 4 {
             token.peer < 2 and token.generation > 0 and token.request > 0 and work.len == WORK_BYTES
+                and 2 * token.peer <= result and result < 2 * token.peer + 2
+                and token.generation == work[507970 + 64 * token.peer + 7] * 72057594037927936
+                + work[507970 + 64 * token.peer + 6] * 281474976710656 + work[507970 + 64 * token.peer + 5] * 1099511627776
+                + work[507970 + 64 * token.peer + 4] * 4294967296 + work[507970 + 64 * token.peer + 3] * 16777216
+                + work[507970 + 64 * token.peer + 2] * 65536 + work[507970 + 64 * token.peer + 1] * 256
+                + work[507970 + 64 * token.peer]
+                and work[508018 + 64 * token.peer] < 128
+                and token.request == work[508226 + 64 * result + 7] * 72057594037927936
+                + work[508226 + 64 * result + 6] * 281474976710656 + work[508226 + 64 * result + 5] * 1099511627776
+                + work[508226 + 64 * result + 4] * 4294967296 + work[508226 + 64 * result + 3] * 16777216
+                + work[508226 + 64 * result + 2] * 65536 + work[508226 + 64 * result + 1] * 256
+                + work[508226 + 64 * result]
+                and work[508234 + 64 * result] == EXCHANGE_DELIVERED
         } else { true })
     {
         if token.peer >= 2 or token.request == 0 or valid_workspace(&work) == false { return 4 }
         let slot = UnsignedWord(token.peer)
-        let peer = read_peer(&work, slot)
-        if peer.generation == 0 or peer.generation != token.generation or bitwise_and(peer.tx, TX_RETIRED) != 0 { return 4 }
-        let index = lookup_exchange(&work, slot, token.request)
-        if index >= 4 or read_exchange(&work, index).stage != EXCHANGE_DELIVERED { return 4 }
-        index
+        let at = STATE_START + slot * STATE_ROW_BYTES
+        let current_generation = reply_word(work, at)
+        if current_generation == 0 or current_generation != token.generation or work[at + 48] >= TX_RETIRED { return 4 }
+        let index = slot * 2
+        let first = STATE_START + (4 + index) * STATE_ROW_BYTES
+        let stage = work[first + 8]
+        if reply_word(work, first) == token.request and stage != EXCHANGE_FREE and stage != EXCHANGE_CANCELLED {
+            return if stage == EXCHANGE_DELIVERED { index } else { 4 }
+        }
+        let second = first + STATE_ROW_BYTES
+        if reply_word(work, second) == token.request and work[second + 8] == EXCHANGE_DELIVERED { return index + 1 }
+        4
+    }
+
+    private function select_reply(work: &Slice<UInt8>, token: ExchangeId) -> UnsignedWord
+        effects { read(work) }
+        ensures result <= 4 and (if result < 4 {
+            token.peer < 2 and token.generation > 0 and token.request > 0 and work.len == WORK_BYTES
+                and 2 * token.peer <= result and result < 2 * token.peer + 2
+                and work[508234 + 64 * result] == EXCHANGE_DELIVERED
+        } else { true })
+    {
+        select_delivered_exchange(work, token)
     }
 
     private function append_reply_field(output: &mutable Slice<UInt8>, at: UnsignedWord, h2: Bool,
@@ -1706,13 +1749,24 @@ implementation ReactorHttpService of HttpService {
     private function mark_reply_staged(control: &mutable Slice<UInt8>, index: UnsignedWord,
         flags: UInt8, head: UnsignedWord, body: UnsignedWord) -> () effects { read(control), write(control) }
         requires index < 4 and control.len == WORK_BYTES - STATE_START
+        ensures control[264 + 64 * index] == EXCHANGE_REPLY
+            and same_bytes(control, 0, old(control), 0, 264 + 64 * index)
+            and same_bytes(control, 280 + 64 * index, old(control), 280 + 64 * index, 280)
+            and same_bytes(control, 576 + 64 * index, old(control), 576 + 64 * index, control.len - (576 + 64 * index))
     {
         let stream = (8 + index) * STATE_ROW_BYTES
         let exchange = (4 + index) * STATE_ROW_BYTES
-        write_word(control, stream + 48, head)
-        write_word(control, stream + 56, body)
-        write_word(control, exchange + 16, UnsignedWord(flags))
-        write_word(control, exchange + 8, UnsignedWord(EXCHANGE_REPLY))
+        write_word(&mutable control[stream + 48..stream + 56], 0, head)
+        write_word(&mutable control[stream + 56..stream + 64], 0, body)
+        write_word(&mutable control[exchange + 16..exchange + 24], 0, UnsignedWord(flags))
+        control[exchange + 8] = EXCHANGE_REPLY
+        control[exchange + 9] = 0
+        control[exchange + 10] = 0
+        control[exchange + 11] = 0
+        control[exchange + 12] = 0
+        control[exchange + 13] = 0
+        control[exchange + 14] = 0
+        control[exchange + 15] = 0
     }
 
     private function stage_reply(work: &mutable Slice<UInt8>, index: UnsignedWord, flags: UInt8,
@@ -1721,6 +1775,12 @@ implementation ReactorHttpService of HttpService {
         ensures match result {
             ServiceAccepted => index < 4 and work.len == WORK_BYTES
                 and head.len <= RESPONSE_HEAD_BYTES and body.len <= SERVICE_BODY_BYTES
+                and work[508234 + 64 * index] == EXCHANGE_REPLY
+                and same_bytes(work, 0, old(work), 0, 206402 + 86784 * index)
+                and same_bytes(work, 247618 + 86784 * index, old(work), 247618 + 86784 * index, 507970 - (247618 + 86784 * index))
+                and same_bytes(work, 507970, old(work), 507970, 264 + 64 * index)
+                and same_bytes(work, 508250 + 64 * index, old(work), 508250 + 64 * index, 280)
+                and same_bytes(work, 508546 + 64 * index, old(work), 508546 + 64 * index, 508754 - (508546 + 64 * index))
                 and same_bytes(work, PEERS_END + index * EXCHANGE_BYTES + RESPONSE_HEAD_AT, head, 0, head.len)
                 and same_bytes(work, PEERS_END + index * EXCHANGE_BYTES + RESPONSE_BODY_AT, body, 0, body.len),
             ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len),
@@ -1728,8 +1788,16 @@ implementation ReactorHttpService of HttpService {
         }
     {
         if index >= 4 or valid_workspace(&work) == false { return ServiceUnknownExchange }
-        let at = request_base(index)
+        let at = PEERS_END + index * EXCHANGE_BYTES
         if head.len > RESPONSE_HEAD_BYTES or body.len > SERVICE_BODY_BYTES { return ServiceReplyTooLarge }
+        // Separate the response data and control windows before either write.
+        proof {
+            assert at + RESPONSE_HEAD_AT <= STATE_START
+            assert at + EXCHANGE_BYTES <= STATE_START
+            assert at + EXCHANGE_BYTES <= 508234 + 64 * index
+            assert at + EXCHANGE_BYTES <= 508250 + 64 * index
+            assert at + EXCHANGE_BYTES <= 508546 + 64 * index
+        }
         let written_head = copy_bytes(&mutable work[at + RESPONSE_HEAD_AT..at + RESPONSE_BODY_AT], 0, head, 0, head.len)
         let written_body = copy_bytes(&mutable work[at + RESPONSE_BODY_AT..at + EXCHANGE_BYTES], 0, body, 0, body.len)
         if written_head.ok == false or written_body.ok == false { return ServiceReplyTooLarge }
@@ -1743,6 +1811,246 @@ implementation ReactorHttpService of HttpService {
         ServiceAccepted
     }
 
+    private record ReplyMode { flags: UInt8, h2: Bool }
+
+    private function reply_mode(work: &Slice<UInt8>, index: UnsignedWord, no_content: Bool) -> ReplyMode
+        effects { read(work) }
+    {
+        let peer = read_peer(work, index / 2)
+        let request = read_exchange(work, index)
+        let mutable flags = request.flags
+        if no_content { flags = bitwise_or(flags, SUPPRESS_BODY) }
+        if bitwise_and(peer.tx, TX_DRAIN) != 0 { flags = bitwise_and(flags, 253) }
+        let h2 = peer.wire == WIRE_HTTP2
+        ReplyMode { flags: flags, h2: h2 }
+    }
+
+    private function response_content_length(flags: UInt8, length: UnsignedWord) -> UnsignedWord
+        ensures result <= length
+        terminates
+    {
+        if bitwise_and(flags, SUPPRESS_BODY) == 0 { length } else { 0 }
+    }
+
+    // Encode into a local byte view with no access to the service workspace.
+    // Zero preserves the field error outcome. The out-of-range sentinel
+    // preserves the header-size outcome before any field is inspected.
+    private function prepare_reply_head(encoded: &mutable Slice<UInt8>, status: UInt16,
+        h2: Bool, flags: UInt8, length: UnsignedWord, fields: &Slice<ServiceField>,
+        field_bytes: &Slice<UInt8>) -> UnsignedWord
+        effects { write(encoded), read(fields), read(field_bytes) }
+        requires encoded.len == RESPONSE_HEAD_BYTES
+        ensures result <= RESPONSE_HEAD_BYTES + 1
+    {
+        let budget = if h2 { RESPONSE_HEAD_BYTES } else { RESPONSE_HEAD_BYTES - 2 }
+        let mutable head_bytes = if h2 {
+            http_two_reply_start(&mutable encoded[0..budget], status, length)
+        } else {
+            http_one_reply_start(&mutable encoded[0..budget], status, length, flags)
+        }
+        if head_bytes == 0 or head_bytes > budget { return RESPONSE_HEAD_BYTES + 1 }
+        let mutable field_index: UnsignedWord = 0
+        while field_index < fields.len
+            invariant field_index <= fields.len and head_bytes <= budget
+        {
+            let field = fields[field_index]
+            let count = append_reply_field(&mutable encoded[0..budget], head_bytes, h2, field, field_bytes)
+            if count == 0 or count > budget { return 0 }
+            head_bytes = count
+            field_index = field_index + 1
+        }
+        if h2 == false {
+            if head_bytes > RESPONSE_HEAD_BYTES - 2 { return RESPONSE_HEAD_BYTES + 1 }
+            encoded[head_bytes] = '\r'
+            encoded[head_bytes + 1] = '\n'
+            head_bytes = head_bytes + 2
+        }
+        if head_bytes > RESPONSE_HEAD_BYTES { return RESPONSE_HEAD_BYTES + 1 }
+        head_bytes
+    }
+
+    // Recheck the chosen slot against the untouched workspace before publishing the response.
+    // Each peer has two fixed control rows and shares the same response writer.
+    private function stage_first_peer_reply(work: &mutable Slice<UInt8>, exchange: ExchangeId,
+        index: UnsignedWord, flags: UInt8, head: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+        effects { read(work), write(work), read(head), read(body) }
+        requires work.len == WORK_BYTES and exchange.peer == 0 and exchange.generation > 0 and exchange.request > 0
+            and index < 2
+        ensures match result {
+            ServiceAccepted => old(work[508018]) < 128
+                and exchange.generation == old(work[507977]) * 72057594037927936
+                + old(work[507976]) * 281474976710656
+                + old(work[507975]) * 1099511627776
+                + old(work[507974]) * 4294967296
+                + old(work[507973]) * 16777216
+                + old(work[507972]) * 65536
+                + old(work[507971]) * 256
+                + old(work[507970])
+                and ((old(work[508234]) == 3 and work[508234] == 4
+                        and exchange.request == old(work[508233]) * 72057594037927936
+                        + old(work[508232]) * 281474976710656
+                        + old(work[508231]) * 1099511627776
+                        + old(work[508230]) * 4294967296
+                        + old(work[508229]) * 16777216
+                        + old(work[508228]) * 65536
+                        + old(work[508227]) * 256
+                        + old(work[508226]))
+                        or (old(work[508298]) == 3 and work[508298] == 4
+                                and exchange.request == old(work[508297]) * 72057594037927936
+                                + old(work[508296]) * 281474976710656
+                                + old(work[508295]) * 1099511627776
+                                + old(work[508294]) * 4294967296
+                                + old(work[508293]) * 16777216
+                                + old(work[508292]) * 65536
+                                + old(work[508291]) * 256
+                                + old(work[508290]))),
+            ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
+        }
+    {
+        if reply_word(&work, STATE_START) != exchange.generation or work[STATE_START + 48] >= TX_RETIRED {
+            return ServiceUnknownExchange
+        }
+        if index == 0 {
+            if work[508234] != EXCHANGE_DELIVERED or reply_word(&work, 508226) != exchange.request {
+                return ServiceUnknownExchange
+            }
+            return stage_reply(work, 0, flags, head, body)
+        }
+        if work[508298] != EXCHANGE_DELIVERED or reply_word(&work, 508290) != exchange.request {
+            return ServiceUnknownExchange
+        }
+        stage_reply(work, 1, flags, head, body)
+    }
+
+    private function stage_second_peer_reply(work: &mutable Slice<UInt8>, exchange: ExchangeId,
+        index: UnsignedWord, flags: UInt8, head: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+        effects { read(work), write(work), read(head), read(body) }
+        requires work.len == WORK_BYTES and exchange.peer == 1 and exchange.generation > 0 and exchange.request > 0
+            and 2 <= index and index < 4
+        ensures match result {
+            ServiceAccepted => old(work[508082]) < 128
+                and exchange.generation == old(work[508041]) * 72057594037927936
+                + old(work[508040]) * 281474976710656
+                + old(work[508039]) * 1099511627776
+                + old(work[508038]) * 4294967296
+                + old(work[508037]) * 16777216
+                + old(work[508036]) * 65536
+                + old(work[508035]) * 256
+                + old(work[508034])
+                and ((old(work[508362]) == 3 and work[508362] == 4
+                        and exchange.request == old(work[508361]) * 72057594037927936
+                        + old(work[508360]) * 281474976710656
+                        + old(work[508359]) * 1099511627776
+                        + old(work[508358]) * 4294967296
+                        + old(work[508357]) * 16777216
+                        + old(work[508356]) * 65536
+                        + old(work[508355]) * 256
+                        + old(work[508354]))
+                        or (old(work[508426]) == 3 and work[508426] == 4
+                                and exchange.request == old(work[508425]) * 72057594037927936
+                                + old(work[508424]) * 281474976710656
+                                + old(work[508423]) * 1099511627776
+                                + old(work[508422]) * 4294967296
+                                + old(work[508421]) * 16777216
+                                + old(work[508420]) * 65536
+                                + old(work[508419]) * 256
+                                + old(work[508418]))),
+            ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
+        }
+    {
+        if reply_word(&work, STATE_START + STATE_ROW_BYTES) != exchange.generation or work[STATE_START + STATE_ROW_BYTES + 48] >= TX_RETIRED {
+            return ServiceUnknownExchange
+        }
+        if index == 2 {
+            if work[508362] != EXCHANGE_DELIVERED or reply_word(&work, 508354) != exchange.request {
+                return ServiceUnknownExchange
+            }
+            return stage_reply(work, 2, flags, head, body)
+        }
+        if work[508426] != EXCHANGE_DELIVERED or reply_word(&work, 508418) != exchange.request {
+            return ServiceUnknownExchange
+        }
+        stage_reply(work, 3, flags, head, body)
+    }
+
+    private function stage_selected_reply(work: &mutable Slice<UInt8>, exchange: ExchangeId,
+        index: UnsignedWord, flags: UInt8, head: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
+        effects { read(work), write(work), read(head), read(body) }
+        requires work.len == WORK_BYTES and exchange.peer < 2 and exchange.generation > 0 and exchange.request > 0
+            and 2 * exchange.peer <= index and index < 2 * exchange.peer + 2 and index < 4
+        ensures match result {
+            ServiceAccepted => if exchange.peer == 0 {
+                old(work[508018]) < 128
+                    and exchange.generation == old(work[507977]) * 72057594037927936
+                    + old(work[507976]) * 281474976710656
+                    + old(work[507975]) * 1099511627776
+                    + old(work[507974]) * 4294967296
+                    + old(work[507973]) * 16777216
+                    + old(work[507972]) * 65536
+                    + old(work[507971]) * 256
+                    + old(work[507970])
+                    and ((old(work[508234]) == 3 and work[508234] == 4
+                            and exchange.request == old(work[508233]) * 72057594037927936
+                            + old(work[508232]) * 281474976710656
+                            + old(work[508231]) * 1099511627776
+                            + old(work[508230]) * 4294967296
+                            + old(work[508229]) * 16777216
+                            + old(work[508228]) * 65536
+                            + old(work[508227]) * 256
+                            + old(work[508226]))
+                            or (old(work[508298]) == 3 and work[508298] == 4
+                                    and exchange.request == old(work[508297]) * 72057594037927936
+                                    + old(work[508296]) * 281474976710656
+                                    + old(work[508295]) * 1099511627776
+                                    + old(work[508294]) * 4294967296
+                                    + old(work[508293]) * 16777216
+                                    + old(work[508292]) * 65536
+                                    + old(work[508291]) * 256
+                                    + old(work[508290])))
+            } else {
+                old(work[508082]) < 128
+                    and exchange.generation == old(work[508041]) * 72057594037927936
+                    + old(work[508040]) * 281474976710656
+                    + old(work[508039]) * 1099511627776
+                    + old(work[508038]) * 4294967296
+                    + old(work[508037]) * 16777216
+                    + old(work[508036]) * 65536
+                    + old(work[508035]) * 256
+                    + old(work[508034])
+                    and ((old(work[508362]) == 3 and work[508362] == 4
+                            and exchange.request == old(work[508361]) * 72057594037927936
+                            + old(work[508360]) * 281474976710656
+                            + old(work[508359]) * 1099511627776
+                            + old(work[508358]) * 4294967296
+                            + old(work[508357]) * 16777216
+                            + old(work[508356]) * 65536
+                            + old(work[508355]) * 256
+                            + old(work[508354]))
+                            or (old(work[508426]) == 3 and work[508426] == 4
+                                    and exchange.request == old(work[508425]) * 72057594037927936
+                                    + old(work[508424]) * 281474976710656
+                                    + old(work[508423]) * 1099511627776
+                                    + old(work[508422]) * 4294967296
+                                    + old(work[508421]) * 16777216
+                                    + old(work[508420]) * 65536
+                                    + old(work[508419]) * 256
+                                    + old(work[508418])))
+            },
+            ServiceUnknownExchange => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceInvalidReply => same_bytes(work, 0, old(work), 0, work.len),
+            ServiceReplyTooLarge => same_bytes(work, 0, old(work), 0, work.len),
+        }
+    {
+        if exchange.peer == 0 {
+            return stage_first_peer_reply(work, exchange, index, flags, head, body)
+        }
+        stage_second_peer_reply(work, exchange, index, flags, head, body)
+    }
+
     function respond(work: &mutable Slice<UInt8>, exchange: ExchangeId, status: UInt16,
         fields: &Slice<ServiceField>, field_bytes: &Slice<UInt8>, body: &Slice<UInt8>) -> ServiceReply
     {
@@ -1753,40 +2061,16 @@ implementation ReactorHttpService of HttpService {
         if body.len > SERVICE_BODY_BYTES or fields.len > 128 or field_bytes.len > SERVICE_FIELD_BYTES {
             return ServiceReplyTooLarge
         }
-        let peer = read_peer(&work, index / 2)
-        let request = read_exchange(&work, index)
-        let mutable flags = request.flags
-        if no_content { flags = bitwise_or(flags, SUPPRESS_BODY) }
-        if bitwise_and(peer.tx, TX_DRAIN) != 0 { flags = bitwise_and(flags, 253) }
-        let h2 = peer.wire == WIRE_HTTP2
+        let mode = reply_mode(&work, index, no_content)
+        let flags = mode.flags
+        let h2 = mode.h2
         let mutable encoded: [UInt8; RESPONSE_HEAD_BYTES] = [0; RESPONSE_HEAD_BYTES]
-        let budget = if h2 { RESPONSE_HEAD_BYTES } else { RESPONSE_HEAD_BYTES - 2 }
-        let mutable head_bytes = if h2 {
-            http_two_reply_start(&mutable encoded[0..budget], status, body.len)
-        } else {
-            http_one_reply_start(&mutable encoded[0..budget], status, body.len, flags)
-        }
-        if head_bytes == 0 or head_bytes > budget { return ServiceReplyTooLarge }
-        let mutable field_index: UnsignedWord = 0
-        while field_index < fields.len
-            invariant field_index <= fields.len and head_bytes <= budget
-            invariant same_bytes(work, 0, old(work), 0, work.len)
-        {
-            let field = fields[field_index]
-            let count = append_reply_field(&mutable encoded[0..budget], head_bytes, h2, field, field_bytes)
-            if count == 0 or count > budget { return ServiceInvalidReply }
-            head_bytes = count
-            field_index = field_index + 1
-        }
-        if h2 == false {
-            if head_bytes > RESPONSE_HEAD_BYTES - 2 { return ServiceReplyTooLarge }
-            encoded[head_bytes] = '\r'
-            encoded[head_bytes + 1] = '\n'
-            head_bytes = head_bytes + 2
-        }
+        let head_bytes = prepare_reply_head(&mutable encoded[0..RESPONSE_HEAD_BYTES],
+            status, h2, flags, body.len, fields, field_bytes)
+        if head_bytes == 0 { return ServiceInvalidReply }
         if head_bytes > RESPONSE_HEAD_BYTES { return ServiceReplyTooLarge }
-        let content = if bitwise_and(flags, SUPPRESS_BODY) == 0 { body.len } else { 0 }
-        stage_reply(work, index, flags, &encoded[0..head_bytes], &body[0..content])
+        let content = response_content_length(flags, body.len)
+        stage_selected_reply(work, exchange, index, flags, &encoded[0..head_bytes], &body[0..content])
     }
 
     private function schedule_one(work: &mutable Slice<UInt8>, slot: UnsignedWord) -> UInt8

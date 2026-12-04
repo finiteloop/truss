@@ -62,8 +62,22 @@ record ScopedRuntimeCall {
     target: UnsignedWord, inputs: UnsignedWord, width: UnsignedWord, top: UnsignedWord,
 }
 
+function scoped_runtime_count_call(state: &Slice<UnsignedWord>, work: &mutable Slice<UnsignedWord>,
+    signature: UnsignedWord, target: UnsignedWord, locals: &mutable Slice<UnsignedWord>) -> Bool
+    effects { read(state), read(work), write(work), read(locals), write(locals) } {
+    let count = locals[SCOPED_RUNTIME_RESULT]
+    if count == 0 or package_affine_count_target(state, (signature - PARSER_FUNCTION_BASE) / FUNCTION_ROW_WORDS) != target {
+        return true
+    }
+    let one = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, 1, 0, 0)
+    let incremented = scoped_lemma_pair(&mutable work[0..SCOPED_LEMMA_SCOPE], 20, count, one)
+    if incremented == 0 { return false }
+    locals[SCOPED_RUNTIME_RESULT] = incremented
+    true
+}
+
 function scoped_runtime_call_arguments(state: &Slice<UnsignedWord>, signature: UnsignedWord,
-    nodes: &Slice<UnsignedWord>, incoming: &Slice<UnsignedWord>, arguments: &mutable Slice<UnsignedWord>)
+    nodes: &Slice<UnsignedWord>, incoming: &Slice<UnsignedWord>, arguments: &mutable Slice<UnsignedWord>, records: Bool)
     -> Bool effects { read(state), read(nodes), read(incoming), write(arguments) } {
     if incoming.len > SCOPED_RUNTIME_CALL_RESULT or arguments.len < SCOPED_RUNTIME_CALL_RESULT { return false }
     let mutable parameter: UnsignedWord = 0
@@ -81,6 +95,17 @@ function scoped_runtime_call_arguments(state: &Slice<UnsignedWord>, signature: U
             arguments[slot] = value
             arguments[slot + 1] = length
             slot = slot + 2
+        } else if records and scoped_runtime_plain_scalars(state, ty) != 0 {
+            let width = scoped_runtime_plain_scalars(state, ty)
+            if width > incoming.len - slot { return false }
+            let mutable index: UnsignedWord = 0
+            while index < width {
+                let cell = incoming[slot + index]
+                if cell == 0 or scoped_lemma_get(nodes, cell).kind == SCOPED_LEMMA_VIEW { return false }
+                arguments[slot + index] = cell
+                index = index + 1
+            }
+            slot = slot + width
         } else {
             if scoped_lemma_word(ty) == false or descriptor.kind == SCOPED_LEMMA_VIEW or value == 0 { return false }
             arguments[slot] = value
@@ -109,7 +134,7 @@ function scoped_runtime_call(state: &Slice<UnsignedWord>, work: &mutable Slice<U
     let first = call.top - call.inputs
     let mutable arguments: [UnsignedWord; SCOPED_RUNTIME_CALL_LOCALS] = [0; SCOPED_RUNTIME_CALL_LOCALS]
     if first >= stack.len or scoped_runtime_call_arguments(state, signature, &work[0..SCOPED_LEMMA_SCOPE],
-        &stack[first..call.top], &mutable arguments) == false { return 0 }
+        &stack[first..call.top], &mutable arguments, false) == false { return 0 }
     if state[obligation] != 0 {
         let premise = scoped_forward_capture(state, signature, work, state[obligation], &arguments)
         if scoped_forward_require(work, premise, leaves, 0) == false { return 0 }
@@ -125,6 +150,36 @@ function scoped_runtime_call(state: &Slice<UnsignedWord>, work: &mutable Slice<U
     if scoped_lemma_assume_in(work, guarantee) == false { return 0 }
     stack[first] = result
     first + 1
+}
+
+function scoped_runtime_plain_scalars(state: &Slice<UnsignedWord>, ty: UnsignedWord)
+    -> UnsignedWord effects { read(state) } {
+    let width = package_affine_record_width(state, ty)
+    if width == 0 or width > REGISTER_ABI_WORDS { return 0 }
+    let mutable index: UnsignedWord = 0
+    while index < width {
+        let field = package_affine_record_field_type(state, ty, index, 0)
+        if field != 2 and scoped_lemma_word(field) == false { return 0 }
+        index = index + 1
+    }
+    width
+}
+
+// Recognize a flat by-value record whose first actual ABI cell is a
+// payload-free enum. Its other cells are immutable unsigned values.
+function scoped_runtime_record_tags(state: &Slice<UnsignedWord>, ty: UnsignedWord)
+    -> UnsignedWord effects { read(state) } {
+    let width = package_affine_record_width(state, ty)
+    if width < 2 or width > REGISTER_ABI_WORDS { return 0 }
+    let tags = package_affine_enum_count(state, package_affine_record_field_type(state, ty, 0, 0))
+    if tags == 0 or tags > 8 { return 0 }
+    let mutable index: UnsignedWord = 1
+    while index < width {
+        let field = package_affine_record_field_type(state, ty, index, 0)
+        if scoped_lemma_word(field) == false { return 0 }
+        index = index + 1
+    }
+    tags
 }
 
 function scoped_runtime_result_type(state: &Slice<UnsignedWord>, ty: UnsignedWord) -> Bool
@@ -215,10 +270,11 @@ function scoped_runtime_return(state: &Slice<UnsignedWord>, work: &mutable Slice
     values: &Slice<UnsignedWord>) -> Bool
     effects { host_io, read(state), read(work), write(work), read(frame), read(leaves), write(leaves), read(locals), read(values) } {
     let ty = state[frame.signature + 2]
-    if scoped_runtime_result_type(state, ty) == false or values.len != value_words(ty) { return false }
+    let plain = if work[SCOPED_RUNTIME_RANKED] != 0 { scoped_runtime_plain_scalars(state, ty) } else { 0 }
+    if scoped_runtime_result_type(state, ty) == false and plain == 0 or values.len != value_words(ty) { return false }
     let mutable returned: [UnsignedWord; SCOPED_RUNTIME_RETURN_LOCALS] = [0; SCOPED_RUNTIME_RETURN_LOCALS]
     proof_copy_flow(&mutable returned[0..SCOPED_FORWARD_LOCALS], locals)
-    let used = if ty == 1 { 0 } else if scoped_lemma_word(ty) { 1 } else {
+    let used = if ty == 1 { 0 } else if scoped_lemma_word(ty) { 1 } else if plain != 0 { plain } else {
         let tag = scoped_lemma_get(&work[0..SCOPED_LEMMA_SCOPE], values[0])
         let shape = aggregate_layout(state, aggregate_id(ty))
         if tag.kind != SCOPED_LEMMA_LITERAL or tag.a >= state[shape + 5] { return false }
@@ -272,8 +328,13 @@ function scoped_runtime_havoc(words: &Slice<UnsignedWord>,
         if words[scan] == 5 {
             let slot = words[scan + 1]
             let width = words[scan + 2]
-            if slot >= SCOPED_RUNTIME_RESULT or scoped_lemma_word(width) == false { return false }
-            if locals[slot] != 0 { changed[slot] = width };
+            if slot >= SCOPED_RUNTIME_RESULT { return false }
+            if width == 0 {
+                if locals[slot] != 0 { return false }
+            } else {
+                if width != 1 and scoped_lemma_word(width) == false { return false }
+                if locals[slot] != 0 { changed[slot] = width }
+            };
         };
         scan = scan + 4
     }
@@ -305,8 +366,17 @@ function scoped_runtime_prepare(state: &Slice<UnsignedWord>, words: &Slice<Unsig
     if scoped_runtime_invariants(state, frame.signature, work, invariants, locals, leaves, false) == false { return false }
     let mutable arbitrary: [UnsignedWord; SCOPED_FORWARD_LOCALS] = [0; SCOPED_FORWARD_LOCALS]
     proof_copy_flow(&mutable arbitrary, locals)
-    if scoped_runtime_havoc(words, work, &loop, &mutable arbitrary) == false
-        or scoped_runtime_invariants(state, frame.signature, work, invariants, &arbitrary, leaves, true) == false { return false }
+    if scoped_runtime_havoc(words, work, &loop, &mutable arbitrary) == false { return false }
+    if arbitrary[SCOPED_RUNTIME_RESULT] != 0 {
+        let ordinal = work[SCOPED_RUNTIME_INDEX]
+        work[SCOPED_RUNTIME_INDEX] = ordinal + 1
+        let count = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_ARBITRARY, ordinal, 0, 0)
+        let zero = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, 0, 0, 0)
+        let lower = scoped_lemma_pair(&mutable work[0..SCOPED_LEMMA_SCOPE], 33, zero, count)
+        if count == 0 or scoped_lemma_assume_in(work, lower) == false { return false }
+        arbitrary[SCOPED_RUNTIME_RESULT] = count
+    };
+    if scoped_runtime_invariants(state, frame.signature, work, invariants, &arbitrary, leaves, true) == false { return false }
     let guard = ScopedForwardFrame { signature: frame.signature, next: loop.head + 4, end: frame.end,
         guarantee: frame.guarantee, measure: 0, depth: frame.depth + 1, mode: SCOPED_RUNTIME_GUARD, loop_marker: marker }
     scoped_forward_body(state, words, work, &guard, leaves, &locals[0..0], &arbitrary)
@@ -399,13 +469,16 @@ function package_scoped_runtime_candidate(state: &Slice<UnsignedWord>, words: &S
     -> Bool effects { read(state), read(words) } {
     let obligation = proof_function_row(state, id)
     let signature = function_record(id)
-    if state[signature + 5] != 0 or scoped_runtime_result_type(state, state[signature + 2]) == false
+    let result = state[signature + 2]
+    if state[signature + 5] != 0
+        or scoped_runtime_result_type(state, result) == false and (checked_call or scoped_runtime_plain_scalars(state, result) == 0)
         or package_affine_signature(state, id) == false or package_affine_writes(state, id)
         or state[obligation + 2] == 0 or state[obligation + 1] == 0 { return false }
     let mutable parameter: UnsignedWord = 0
     while parameter < state[signature + 1] {
         let ty = state[signature + 8 + parameter]
-        if scoped_lemma_word(ty) == false and (slice_type(ty) == false or mutable_borrow(ty)) { return false }
+        if scoped_lemma_word(ty) == false and (slice_type(ty) == false or mutable_borrow(ty))
+            and (checked_call or scoped_runtime_plain_scalars(state, ty) == 0) { return false }
         parameter = parameter + 1
     }
     let header = state[obligation + 4]
@@ -486,11 +559,39 @@ function scoped_runtime_seed(state: &Slice<UnsignedWord>, id: UnsignedWord, work
     work[SCOPED_RUNTIME_VIEW_PROFILE] = if package_affine_readonly_byte_scope(state, id)
         and package_affine_model_contains_quantifier(state, state[obligation + 1], 0) { SCOPED_RUNTIME_BYTE_SEQUENCE_PROFILE }
     else { scoped_runtime_view_profile(state, signature) }
+    if work[SCOPED_RUNTIME_RANKED] != 0 and scoped_runtime_record_seed(state, signature, work) == false { return false }
     let empty: [UnsignedWord; 1] = [0]
     if state[obligation] != 0 {
         let premise = scoped_lemma_capture_in(state, signature, work, state[obligation], &empty[0..0])
         if scoped_lemma_assume_in(work, premise) == false { return false }
     };
+    true
+}
+
+function scoped_runtime_record_seed(state: &Slice<UnsignedWord>, signature: UnsignedWord, work: &mutable Slice<UnsignedWord>)
+    -> Bool effects { read(state), read(work), write(work) } {
+    let zero = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, 0, 0, 0)
+    let mutable parameter: UnsignedWord = 0
+    let mutable offset: UnsignedWord = 0
+    while parameter < state[signature + 1] {
+        let ty = state[signature + 8 + parameter]
+        let width = scoped_runtime_plain_scalars(state, ty)
+        let mutable index: UnsignedWord = 0
+        while index < width {
+            let field = package_affine_record_field_type(state, ty, index, 0)
+            let value = scoped_lemma_parameter(state, signature, &mutable work[0..SCOPED_LEMMA_SCOPE], offset + index, false)
+            let maximum = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL,
+                proof_maximum(if field == 2 { 1 } else { field }), 0, 0)
+            let lower = scoped_lemma_pair(&mutable work[0..SCOPED_LEMMA_SCOPE], 33, zero, value)
+            let upper = scoped_lemma_pair(&mutable work[0..SCOPED_LEMMA_SCOPE], 33, value, maximum)
+            if value == 0 or scoped_lemma_assume_in(work, lower) == false or scoped_lemma_assume_in(work, upper) == false {
+                return false
+            }
+            index = index + 1
+        }
+        parameter = parameter + 1
+        offset = offset + value_words(ty)
+    }
     true
 }
 
@@ -521,7 +622,12 @@ function package_scoped_runtime_plan(state: &Slice<UnsignedWord>, words: &Slice<
     }
     if scoped_runtime_seed(state, id, &mutable work) == false { return false }
     let empty: [UnsignedWord; 1] = [0]
-    let locals: [UnsignedWord; SCOPED_FORWARD_LOCALS] = [0; SCOPED_FORWARD_LOCALS]
+    let mutable locals: [UnsignedWord; SCOPED_FORWARD_LOCALS] = [0; SCOPED_FORWARD_LOCALS]
+    if work[SCOPED_RUNTIME_RANKED] != 0 and package_affine_count_target(state, id) != 0 {
+        let zero = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, 0, 0, 0)
+        if zero == 0 { return false }
+        locals[SCOPED_RUNTIME_RESULT] = zero
+    };
     let frame = ScopedForwardFrame { signature: signature, next: header + 4, end: end,
         guarantee: state[obligation + 1], measure: 0, depth: 0,
         mode: if mutable_parameter == 0 { SCOPED_RUNTIME_FUNCTION } else { SCOPED_RUNTIME_WORD_STORE }, loop_marker: 0 }

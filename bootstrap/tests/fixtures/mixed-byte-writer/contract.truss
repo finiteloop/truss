@@ -1,0 +1,8 @@
+record Field { byte: UInt8, enabled: Bool }
+
+contract RowsToBytes {
+    function encode(guard: &mutable Slice<UInt8>, fields: &Slice<Field>) -> UnsignedWord
+        effects { write(guard), read(fields) }
+        ensures result <= 1 and unchanged(guard)
+        terminates
+}

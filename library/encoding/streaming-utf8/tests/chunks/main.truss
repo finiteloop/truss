@@ -15,6 +15,22 @@ function checked_offer(cursor: U.Utf8Cursor, input: &Slice<UInt8>, visited: Unsi
             input[examined - 1] == 244 and report.cursor.remaining == 3
         } else { true }
     }
+    if report.malformed {
+        proof {
+            assert U.first_failure(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == examined
+        }
+    } else {
+        if input.len == 0 { () } else {
+            proof {
+                assert U.first_failure(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 0
+            }
+            if report.cursor.lower == 160 {
+                proof {
+                    assert U.final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 4
+                }
+            };
+        };
+    };
     report
 }
 
@@ -42,6 +58,26 @@ function agrees_with_steps(cursor: U.Utf8Cursor, input: &Slice<UInt8>) -> Bool
     chunk.malformed == false and chunk.examined == input.len and same_cursor(chunk.cursor, next)
 }
 
+function restricted_lead(input: &Slice<UInt8>) -> U.Utf8Cursor
+    imports U = StreamingUtf8 effects { read(input) }
+    requires input.len == 1 and input[0] == 224
+    ensures result.remaining == 2 and result.lower == 160 and result.upper == 191
+    terminates
+{
+    U.accept_chunk(U.begin(), input).cursor
+}
+
+function rejects_first_continuation(cursor: U.Utf8Cursor, input: &Slice<UInt8>) -> Bool
+    imports U = StreamingUtf8 effects { read(input) }
+    requires cursor.remaining > 0 and cursor.remaining <= 3 and input.len > 0
+    requires input[0] < cursor.lower
+    ensures result
+    terminates
+{
+    let chunk = U.accept_chunk(cursor, input)
+    chunk.malformed and chunk.examined == 1 and chunk.cursor.remaining == 0
+}
+
 function main() -> UInt8 imports U = StreamingUtf8 {
     let lead: [UInt8; 2] = [244, 143]
     let empty_buffer: [UInt8; 1] = [0]
@@ -59,5 +95,9 @@ function main() -> UInt8 imports U = StreamingUtf8 {
     if complete.malformed or complete.examined != 4 or complete.cursor.remaining != 0 { return 4 }
     if agrees_with_steps(U.begin(), &lead) == false or agrees_with_steps(first.cursor, &accepted) == false
         or agrees_with_steps(first.cursor, &malformed) == false { return 5 }
+    let restricted: [UInt8; 1] = [224]
+    let invalid_continuation: [UInt8; 3] = [159, 128, 65]
+    let paused = restricted_lead(&restricted)
+    if rejects_first_continuation(paused, &invalid_continuation) == false { return 6 }
     0
 }

@@ -27,6 +27,40 @@ pub(super) struct Fact {
 }
 
 impl Fact {
+    fn packed_base64(&self) -> bool {
+        self.layout.1 == 0
+    }
+    fn values_extent(&self, ranks: Linear) -> Check<Linear> {
+        Ok(ranks.scale(if self.packed_base64() { 3 } else { 1 })?)
+    }
+
+    fn packed_value(&self, path: &Path, rank: Linear) -> Check<Option<Linear>> {
+        let index = self.values_start.clone().add(rank.scale(3)?)?;
+        let mut packed = Linear::constant(0);
+        for offset in 0..3 {
+            let index = index.clone().add(Linear::constant(offset))?;
+            let observed = super::history::initialized_cell(path, self.values, &index)
+                .or_else(|| path.reads.get(&(self.values, index.clone())));
+            let observed = if observed.is_some() {
+                observed
+            } else {
+                let mut found = None;
+                for ((origin, known), value) in &path.reads {
+                    if *origin == self.values && windows::direct_equality(path, &index, known)? {
+                        found = Some(value);
+                        break;
+                    }
+                }
+                found
+            };
+            let Some(byte) = observed else {
+                return Ok(None);
+            };
+            packed = packed.scale(256)?.add(byte.clone())?;
+        }
+        Ok(Some(packed))
+    }
+
     pub(super) fn restore_after_call(
         &self,
         path: &mut Path,
@@ -40,7 +74,7 @@ impl Fact {
                 writes_before,
                 self.values,
                 &self.values_start,
-                &self.count,
+                &self.values_extent(self.count.clone())?,
             )?
         {
             retain(path, self.clone())?;
@@ -63,13 +97,15 @@ pub(super) fn evaluate(
     let PrefixProjection::Integer(ty @ Ty::Unsigned(8 | 16 | 32 | 64)) = spec.projection else {
         return Err(OUTSIDE.into());
     };
+    let packed_base64 =
+        spec.radix == 0 && spec.bias == 1 && spec.stride == 4 && ty == Ty::Unsigned(8);
     if old
         || spec.storage_offset.is_some()
         || spec.stride == 0
         || spec.stride > 8
         || spec.maximum_width != spec.stride
         || spec.bias > 255
-        || spec.radix < 2
+        || spec.radix < 2 && !packed_base64
         || spec.radix > 256 - spec.bias
     {
         return Err(OUTSIDE.into());
@@ -125,7 +161,9 @@ pub(super) fn evaluate(
         for goal in [
             offset.clone(),
             bytes.length.sub(offset.clone())?.sub(footprint)?,
-            values.length.sub(count.clone())?,
+            values
+                .length
+                .sub(count.clone().scale(if packed_base64 { 3 } else { 1 })?)?,
         ] {
             record_goal(roots, &path.facts, goal)?;
         }
@@ -141,15 +179,21 @@ pub(super) fn evaluate(
             if !established(&path, &wanted)? {
                 return Err(OUTSIDE.into());
             }
-            let position = wanted.values_start.clone().add(witness.clone())?;
             let encoded = wanted
                 .bytes_start
                 .clone()
                 .add(witness.clone().scale(i128::from(spec.stride))?)?;
-            let expected = super::history::initialized_cell(&path, wanted.values, &position)
-                .or_else(|| path.reads.get(&(wanted.values, position)))
-                .ok_or(OUTSIDE)?
-                .clone();
+            let expected = if wanted.packed_base64() {
+                wanted
+                    .packed_value(&path, witness.clone())?
+                    .ok_or(OUTSIDE)?
+            } else {
+                let position = wanted.values_start.clone().add(witness.clone())?;
+                super::history::initialized_cell(&path, wanted.values, &position)
+                    .or_else(|| path.reads.get(&(wanted.values, position)))
+                    .ok_or(OUTSIDE)?
+                    .clone()
+            };
             fold::instantiate(&mut path, wanted.bytes, encoded, wanted.layout, expected)?;
             results.push((path, true));
         } else if established(&path, &wanted)? {
@@ -196,11 +240,17 @@ fn established(path: &Path, wanted: &Fact) -> Check<bool> {
 
     // A successful runtime read provides exactly the value encoded by the
     // adjoining fold. Both facts carry their current backing identity.
-    let position = wanted.values_start.clone().add(rank.clone())?;
     let encoded = wanted
         .bytes_start
         .clone()
         .add(rank.clone().scale(i128::from(wanted.layout.0))?)?;
+    if wanted.packed_base64() {
+        if let Some(value) = wanted.packed_value(path, rank)? {
+            return fold::encoded_cell(path, wanted.bytes, &encoded, wanted.layout, &value);
+        }
+        return Ok(false);
+    }
+    let position = wanted.values_start.clone().add(rank.clone())?;
     for ((origin, index), value) in &path.reads {
         if *origin == wanted.values
             && equal(index, &position)?
@@ -220,7 +270,12 @@ pub(super) fn forget(path: &mut Path, origin: usize) {
 pub(super) fn write(path: &mut Path, write: &windows::WriteWindow) -> Check<()> {
     for fact in std::mem::take(&mut path.fold_prefixes) {
         if fact.values == write.origin
-            && !windows::disjoint_range(path, write, &fact.values_start, &fact.count)?
+            && !windows::disjoint_range(
+                path,
+                write,
+                &fact.values_start,
+                &fact.values_extent(fact.count.clone())?,
+            )?
         {
             continue;
         }

@@ -45,6 +45,16 @@ pub(super) struct FoldPrefixEvidence {
     layout: RadixLayout,
 }
 
+impl RadixLayout {
+    // Only the fixed 4-to-3 Base64 profile uses the mapped-alphabet sentinel.
+    fn packed_base64(self) -> bool {
+        self.fixed && self.radix == 0
+    }
+    fn values_extent(self, ranks: Linear) -> Check<Linear> {
+        Ok(ranks.scale(if self.packed_base64() { 3 } else { 1 })?)
+    }
+}
+
 struct RadixRow {
     fold: FoldEvidence,
     framing: Option<RadixFraming>,
@@ -153,7 +163,10 @@ impl Checker<'_> {
             bound.clone(),
             base,
             bytes.length.clone().sub(footprint.clone())?,
-            values.length.clone().sub(bound.clone())?,
+            values
+                .length
+                .clone()
+                .sub(bound.clone().scale(if spec.radix == 0 { 3 } else { 1 })?)?,
         ] {
             if truth {
                 let Some(next) = state.add_fact(fit) else {
@@ -220,7 +233,7 @@ impl Checker<'_> {
                 kind: RangeKind::Elements(element),
                 destination: goal.values.clone(),
                 source: goal.values.clone(),
-                count: goal.bound.clone(),
+                count: layout.values_extent(goal.bound.clone())?,
             })?;
             state.fold_prefixes.push(goal);
         }
@@ -241,7 +254,10 @@ impl Checker<'_> {
             _ => return Ok(false),
         };
         for left in &state.fold_prefixes {
-            if !left.layout.fixed || !self.fixed_fold_side(state, goal, left, encoded, true)? {
+            if !left.layout.fixed
+                || left.layout.packed_base64()
+                || !self.fixed_fold_side(state, goal, left, encoded, true)?
+            {
                 continue;
             }
             for right in &state.fold_prefixes {
@@ -328,14 +344,33 @@ impl Checker<'_> {
             let PrefixProjection::Integer(ty) = goal.layout.projection else {
                 return Err("fixed radix windows require unsigned scalar values".into());
             };
-            let expected = self.read_projected_storage_point(state, values, rank, ty, old)?;
+            let expected = if goal.layout.packed_base64() {
+                let mut packed = Linear::constant(0);
+                let rank = rank.scale(3)?;
+                for offset in 0..3 {
+                    let index = rank.clone().add(Linear::constant(offset))?;
+                    let byte = self.read_projected_storage_point(state, values, index, ty, old)?;
+                    packed = packed.scale(256)?.add(byte)?;
+                }
+                packed
+            } else {
+                self.read_projected_storage_point(state, values, rank, ty, old)?
+            };
             return Ok(RadixRow {
                 fold: FoldEvidence {
                     point,
                     count: Linear::constant(i128::from(goal.layout.stride)),
                     initial: Linear::constant(0),
-                    radix: goal.layout.radix,
-                    alphabet: FoldAlphabet::Consecutive(goal.layout.bias),
+                    radix: if goal.layout.packed_base64() {
+                        64
+                    } else {
+                        goal.layout.radix
+                    },
+                    alphabet: if goal.layout.packed_base64() {
+                        FoldAlphabet::AsciiBase64
+                    } else {
+                        FoldAlphabet::Consecutive(goal.layout.bias)
+                    },
                     expected,
                 },
                 framing: None,
@@ -411,7 +446,7 @@ impl Checker<'_> {
                     },
                     destination: goal.values.clone(),
                     source: known.values.clone(),
-                    count: count.clone(),
+                    count: goal.layout.values_extent(count.clone())?,
                 },
             )? {
                 continue;

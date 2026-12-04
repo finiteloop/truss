@@ -15,6 +15,64 @@ record RootedZipReport {
 }
 
 contract RootedZip {
+    model predicate complete_record(starts: &Slice<UnsignedWord>, payloads: &Slice<UnsignedWord>,
+        ends: &Slice<UnsignedWord>, row: UnsignedWord, bound: UnsignedWord) {
+            snapshot(starts)[row] < snapshot(payloads)[row] and snapshot(payloads)[row] <= snapshot(ends)[row] and snapshot(ends)[row] <= bound
+        }
+
+    model predicate separate_records(starts: &Slice<UnsignedWord>, ends: &Slice<UnsignedWord>,
+        earlier: UnsignedWord, later: UnsignedWord) {
+            if snapshot(ends)[earlier] <= snapshot(starts)[later] { true } else { snapshot(ends)[later] <= snapshot(starts)[earlier] }
+        }
+
+    model predicate earlier_records(starts: &Slice<UnsignedWord>, ends: &Slice<UnsignedWord>,
+        count: UnsignedWord, later: UnsignedWord) {
+            forall(prior, count, if prior < later { separate_records(starts, ends, prior, later) } else { true })
+        }
+
+    model predicate disjoint_plan(starts: &Slice<UnsignedWord>, payloads: &Slice<UnsignedWord>,
+        ends: &Slice<UnsignedWord>, count: UnsignedWord, bound: UnsignedWord) {
+            forall(row, count, if row < starts.len {
+                complete_record(starts, payloads, ends, row, bound) and earlier_records(starts, ends, row, row)
+            } else { false })
+        }
+
+    model lemma extend_earlier_records(starts: &Slice<UnsignedWord>, ends: &Slice<UnsignedWord>,
+        count: UnsignedWord, later: UnsignedWord) {
+            requires count < later and later < starts.len and later < ends.len
+            requires earlier_records(starts, ends, count, later)
+            requires separate_records(starts, ends, count, later)
+            ensures forall(prior, to_natural(count) + 1, if prior < later {
+                separate_records(starts, ends, prior, later)
+            } else { true })
+            proof {
+                assert prove_forall(prior, to_natural(count) + 1, if prior < later {
+                    separate_records(starts, ends, prior, later)
+                } else { true }, if prior < count {
+                    instantiate(scan, count, if scan < later { separate_records(starts, ends, scan, later) } else { true }, prior)
+                } else { prior == count })
+            }
+        }
+
+    model lemma extend_disjoint_plan(starts: &Slice<UnsignedWord>, payloads: &Slice<UnsignedWord>,
+        ends: &Slice<UnsignedWord>, count: UnsignedWord, bound: UnsignedWord) {
+            requires count < starts.len and count < payloads.len and count < ends.len
+            requires disjoint_plan(starts, payloads, ends, count, bound)
+            requires complete_record(starts, payloads, ends, count, bound) and earlier_records(starts, ends, count, count)
+            ensures forall(row, to_natural(count) + 1, if row < starts.len {
+                complete_record(starts, payloads, ends, row, bound) and earlier_records(starts, ends, row, row)
+            } else { false })
+            proof {
+                assert prove_forall(row, to_natural(count) + 1, if row < starts.len {
+                    complete_record(starts, payloads, ends, row, bound) and earlier_records(starts, ends, row, row)
+                } else { false }, if row < count {
+                    instantiate(scan, count, if scan < starts.len {
+                        complete_record(starts, payloads, ends, scan, bound) and earlier_records(starts, ends, scan, scan)
+                    } else { false }, row)
+                } else { row == count })
+            }
+        }
+
     // Validate the single-volume archive before writing any entry. The root is
     // a trusted absolute host path with one terminal NUL. Members are regular
     // files, and parent directories already exist under cooperating writers.

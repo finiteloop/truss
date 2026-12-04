@@ -308,8 +308,8 @@ impl Checker<'_, '_> {
             ExprKind::Project { base, offset }
                 if matches!(self.source.records, super::Records::Runtime(_)) =>
             {
-                if let ExprKind::Local(slot) = base.kind
-                    && let Some((ty, field)) = scope.tagged_fields.get(&(slot, *offset))
+                if let Some(place) = super::runtime::runtime_local_projection(value)
+                    && let Some((ty, field)) = scope.tagged_fields.get(&place)
                 {
                     if *ty != value.ty {
                         return Err(OUTSIDE.into());
@@ -452,6 +452,16 @@ impl Checker<'_, '_> {
                 } else {
                     opposite(*op, left, right)
                 };
+                // The operands have already been checked on this immutable
+                // path; a normalized comparison can rule out its opposite.
+                if scope.next_call != 0
+                    && let Formula::Compare(operator, first, second) = &selected
+                    && let Formula::Compare(denied, a, b) =
+                        opposite(*operator, first.clone(), second.clone())
+                    && self.direct_affine(scope, denied, &a, &b)
+                {
+                    return Ok(Vec::new());
+                }
                 if let Formula::Compare(Comparison::NotEqual, left, right) = selected {
                     return self.when_either(
                         scope,

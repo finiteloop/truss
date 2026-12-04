@@ -230,7 +230,11 @@ function package_proof_claim(state: &Slice<UnsignedWord>, words: &Slice<Unsigned
         return package_proof_operation_subject(state, tokens, context, start, end, 0, kind)
     }
     if context != 0 {
-        let lemma = package_scoped_runtime_subject(state, words, id, &input[start..end], &identities[0..64], subject, digest, false)
+        let composed = package_composed_subject(state, words, id, &input[start..end],
+            &identities[0..64], subject, digest)
+        let lemma = if composed != 0 { composed } else {
+            package_scoped_runtime_subject(state, words, id, &input[start..end], &identities[0..64], subject, digest, false)
+        }
         let scoped = if lemma != 0 { lemma } else {
             package_scoped_runtime_subject(state, words, id, &input[start..end], &identities[0..64], subject, digest, true)
         }

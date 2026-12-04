@@ -2786,8 +2786,11 @@ impl<'a> Builder<'a, '_> {
                         Expr::Name(name) if name == "ascii_hex" && *radix == 16 => {
                             crate::proof::FoldAlphabet::AsciiHex
                         }
+                        Expr::Name(name) if name == "ascii_base64" && *radix == 64 => {
+                            crate::proof::FoldAlphabet::AsciiBase64
+                        }
                         _ => return Err(
-                            "radix_fold requires a literal bias or ascii_hex with radix sixteen"
+                            "radix_fold requires a literal bias, ascii_hex with radix sixteen, or ascii_base64 with radix sixty-four"
                                 .into(),
                         ),
                     };

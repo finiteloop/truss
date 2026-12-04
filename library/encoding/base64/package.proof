@@ -1,1 +1,5 @@
 truss-proof-v1
+
+claim lemma Base64.extend_alphabet {
+  subject d40868c36c1a57a5a2d2b0648705fff01c4e8590178d62d3cc435ce6a3a8d13f
+}

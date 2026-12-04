@@ -46,6 +46,7 @@ pub(super) fn evaluate(
         || slice.element != Ty::Unsigned(8)
         || matches!(spec.alphabet, FoldAlphabet::Fnv1a64)
         || spec.alphabet == FoldAlphabet::AsciiHex && spec.radix != 16
+        || spec.alphabet == FoldAlphabet::AsciiBase64 && spec.radix != 64
         || old
     {
         return Err(OUTSIDE.into());
@@ -78,7 +79,7 @@ pub(super) fn evaluate(
     if path.folds.contains(&wanted) {
         return Ok(vec![(path, true)]);
     }
-    let observe_digit = !slice.mutable || wanted.alphabet == FoldAlphabet::AsciiHex;
+    let observe_digit = !slice.mutable || !wanted.alphabet.domains().is_empty();
     if check_step(&path, &wanted, roots, observe_digit)? {
         if observe_digit {
             if path.folds.len() == 16 {
@@ -127,6 +128,23 @@ fn check_step(
     let more = Linear::constant(1);
     let successor = wanted.start.clone().add(more.clone())?;
     let predecessor = wanted.end.clone().sub(more)?;
+    // Prefer an already checked full Base64 fold to an optional digit step
+    // from an earlier prefix. A caller can know that the expected bytes fit
+    // the full fold without retaining its many local alphabet paths.
+    if wanted.alphabet == FoldAlphabet::AsciiBase64 {
+        for prior in &path.folds {
+            if prior.origin == wanted.origin
+                && prior.radix == wanted.radix
+                && prior.alphabet == wanted.alphabet
+                && windows::direct_equality(path, &prior.start, &wanted.start)?
+                && windows::direct_equality(path, &prior.end, &wanted.end)?
+                && windows::direct_equality(path, &prior.initial, &wanted.initial)?
+                && windows::direct_equality(path, &prior.expected, &wanted.expected)?
+            {
+                return Ok(true);
+            }
+        }
+    }
     for prior in &path.folds {
         if prior.radix != wanted.radix || prior.alphabet != wanted.alphabet {
             continue;
@@ -199,9 +217,9 @@ fn prove_step(
             let floor = i128::from(bias);
             (floor, floor + i128::from(wanted.radix - 1), floor)
         }
-        FoldAlphabet::AsciiHex => {
+        FoldAlphabet::AsciiHex | FoldAlphabet::AsciiBase64 => {
             let inferred = byte.clone().sub(to.clone().sub(product.clone())?)?;
-            hex_bias(path, &inferred)?.ok_or(OUTSIDE)?
+            alphabet_bias(path, wanted.alphabet, &inferred)?.ok_or(OUTSIDE)?
         }
         FoldAlphabet::Fnv1a64 => return Err(OUTSIDE.into()),
     };
@@ -220,8 +238,12 @@ fn prove_step(
     Ok(true)
 }
 
-fn hex_bias(path: &Path, inferred: &Linear) -> Check<Option<(i128, i128, i128)>> {
-    for domain in [(48, 57, 48), (65, 70, 55), (97, 102, 87)] {
+fn alphabet_bias(
+    path: &Path,
+    alphabet: FoldAlphabet,
+    inferred: &Linear,
+) -> Check<Option<(i128, i128, i128)>> {
+    for &domain in alphabet.domains() {
         if windows::direct_equality(path, inferred, &Linear::constant(domain.2))? {
             return Ok(Some(domain));
         }
@@ -268,7 +290,10 @@ pub(super) fn evaluate_pair(
         || spec.width == 0
         || spec.span == 0
         || spec.radix < 2
-        || spec.alphabet == FoldAlphabet::Fnv1a64
+        || matches!(
+            spec.alphabet,
+            FoldAlphabet::Fnv1a64 | FoldAlphabet::AsciiBase64
+        )
         || spec.alphabet == FoldAlphabet::AsciiHex && spec.radix != 16
     {
         return Err(OUTSIDE.into());
@@ -368,6 +393,11 @@ pub(super) fn instantiate(
     expected: Linear,
 ) -> Check<()> {
     let (stride, radix, bias) = layout;
+    let (radix, alphabet) = if radix == 0 {
+        (64, FoldAlphabet::AsciiBase64)
+    } else {
+        (radix, FoldAlphabet::Consecutive(bias))
+    };
     let count = Linear::constant(i128::from(stride));
     let end = start.clone().add(count.clone())?;
     let fact = Fold {
@@ -377,7 +407,7 @@ pub(super) fn instantiate(
         end,
         initial: Linear::constant(0),
         radix,
-        alphabet: FoldAlphabet::Consecutive(bias),
+        alphabet,
         expected,
     };
     if path.folds.contains(&fact) {
@@ -398,10 +428,15 @@ pub(super) fn encoded_cell(
     value: &Linear,
 ) -> Check<bool> {
     let (stride, radix, bias) = layout;
+    let (radix, alphabet) = if radix == 0 {
+        (64, FoldAlphabet::AsciiBase64)
+    } else {
+        (radix, FoldAlphabet::Consecutive(bias))
+    };
     for fold in &path.folds {
         if fold.origin == origin
             && fold.radix == radix
-            && fold.alphabet == FoldAlphabet::Consecutive(bias)
+            && fold.alphabet == alphabet
             && windows::direct_equality(path, &fold.initial, &Linear::constant(0))?
             && windows::direct_equality(path, &fold.count, &Linear::constant(i128::from(stride)))?
             && windows::direct_equality(path, &fold.start, start)?

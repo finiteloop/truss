@@ -47,5 +47,7 @@ function main() -> UInt8 {
     if rejected(&"Zg") == false or rejected(&"Zh==") == false or rejected(&"Zm9=") == false { return 5 }
     if rejected(&"=g==") == false or rejected(&"Zm=v") == false or rejected(&"Zg==Zm9v") == false { return 6 }
     if rejected(&"Z g=") == false or rejected(&"Zm9v____") == false or too_small() == false { return 7 }
+    if vector(&"abcdefghijklmn", &"YWJjZGVmZ2hpamtsbW4=") == false
+        or rejected(&"YWJjZGV=Z2hpamtsbW4=") == false { return 8 }
     0
 }

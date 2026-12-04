@@ -42,36 +42,56 @@ implementation InlineStreamingUtf8 of StreamingUtf8 {
     }
 
     function accept_chunk(cursor: Utf8Cursor, input: &Slice<UInt8>) -> Utf8ChunkStep {
-        let mutable pending = cursor
-        let mutable at: UnsignedWord = 0
+        if input.len == 0 { return Utf8ChunkStep { examined: 0, malformed: false, cursor: cursor } }
+        let initial_remaining = cursor.remaining
+        let initial_lower = cursor.lower
+        let initial_upper = cursor.upper
+        let mutable remaining = initial_remaining
+        let mutable lower = initial_lower
+        let mutable upper = initial_upper
+        let mutable at: UInt64 = 0
+        let mutable byte = input[0]
         while at < input.len
-            invariant pending.remaining <= 3
-            invariant at <= input.len
+            invariant at < input.len and remaining <= 3
+            invariant byte == input[at]
+            invariant first_failure(snapshot(input), at, input.len, byte, remaining, lower, upper)
+                == first_failure(snapshot(input), 0, input.len, input[0], initial_remaining, initial_lower, initial_upper)
+            invariant final_state(snapshot(input), at, input.len, byte, remaining, lower, upper)
+                == final_state(snapshot(input), 0, input.len, input[0], initial_remaining, initial_lower, initial_upper)
+            invariant if at == 0 {
+                byte == input[0] and remaining == initial_remaining and lower == initial_lower and upper == initial_upper
+            } else {
+                if initial_remaining == 0 {
+                    input[0] < 128 or input[0] >= 194 and input[0] <= 244
+                } else { input[0] >= initial_lower and input[0] <= initial_upper }
+            }
             invariant calls(accept) == to_natural(at)
-            invariant if at == 0 { pending.remaining == cursor.remaining
-                    and pending.lower == cursor.lower and pending.upper == cursor.upper } else { true }
-            invariant if at > 0 {
-                (pending.lower == 128 and pending.upper == 191)
-                    or (pending.lower == 144 and pending.upper == 191
-                            and input[at - 1] == 240 and pending.remaining == 3)
-                    or (pending.lower == 160 and pending.upper == 191
-                            and input[at - 1] == 224 and pending.remaining == 2)
-                    or (pending.lower == 128 and pending.upper == 143
-                            and input[at - 1] == 244 and pending.remaining == 3)
-                    or (pending.lower == 128 and pending.upper == 159
-                            and input[at - 1] == 237 and pending.remaining == 2)
-            } else { true }
             decreases input.len - at
         {
-            let next = accept(pending, input[at])
-            at = at + 1
-            pending = next.cursor
-            match next.kind {
-                Utf8Malformed => { return Utf8ChunkStep { examined: at, malformed: true, cursor: pending } },
+            let step = accept(Utf8Cursor { remaining: remaining, lower: lower, upper: upper }, byte)
+            match step.kind {
+                Utf8Malformed => {
+                    proof { assert unfold(first_failure(snapshot(input), at, input.len, byte, remaining, lower, upper)) }
+                    proof { assert first_failure(snapshot(input), at, input.len, byte, remaining, lower, upper) == at + 1 }
+                    proof { assert first_failure(snapshot(input), 0, input.len, input[0], initial_remaining, initial_lower, initial_upper) == at + 1 }
+                    return Utf8ChunkStep { examined: at + 1, malformed: true, cursor: step.cursor }
+                },
                 Utf8Separator => (),
                 Utf8WordByte => (),
             };
+            if at + 1 == input.len {
+                proof { assert unfold(first_failure(snapshot(input), at, input.len, byte, remaining, lower, upper)) }
+                proof { assert unfold(final_state(snapshot(input), at, input.len, byte, remaining, lower, upper)) }
+                return Utf8ChunkStep { examined: at + 1, malformed: false, cursor: step.cursor }
+            }
+            proof { assert unfold(first_failure(snapshot(input), at, input.len, byte, remaining, lower, upper)) }
+            proof { assert unfold(final_state(snapshot(input), at, input.len, byte, remaining, lower, upper)) }
+            remaining = step.cursor.remaining
+            lower = step.cursor.lower
+            upper = step.cursor.upper
+            at = at + 1
+            byte = input[at]
         }
-        Utf8ChunkStep { examined: at, malformed: false, cursor: pending }
+        Utf8ChunkStep { examined: at, malformed: false, cursor: Utf8Cursor { remaining: remaining, lower: lower, upper: upper } }
     }
 }

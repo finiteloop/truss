@@ -213,7 +213,14 @@ function package_affine_scoped_witness_plan(state: &Slice<UnsignedWord>, plan: &
         binder = binder + 1
     }
     if binder <= first { return 0 }
-    let value = package_affine_model_plan_in(state, plan, scope, formula, at, binder - 1)
+    // A selected immutable byte can enter the ordinary affine path after the
+    // quantified premise and the witness bounds have both been checked.
+    let scalar_instance = action.witness == false and first == 1 and binder == 2
+        and package_affine_readonly_byte_scope(state, scope.id)
+    let opened = PackageAffineGhost { id: scope.id, slots: scope.slots, current: scope.current,
+        snapshot: scope.snapshot, bound: true, projected: true }
+    let scalar = if scalar_instance { package_affine_ghost(state, plan, formula, at, action.depth + 1, &opened) } else { 0 }
+    let value = if scalar != 0 { scalar } else { package_affine_model_plan_in(state, plan, scope, formula, at, binder - 1) }
     if value == 0 { return 0 }
     let accepted = package_affine_instruction(plan, value,
         if action.witness { PACKAGE_AFFINE_CALL_PRE } else { PACKAGE_AFFINE_CALL_POST }, 0)

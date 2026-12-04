@@ -18,10 +18,12 @@ use crate::{
 const LOOP_VARIABLE: usize = 1 << 20;
 // Fresh call results are distinct from both loop-carried and quantified indices.
 const CALL_RESULT: usize = 1 << 21;
+const ENTRY_FIELD: usize = 1 << 22;
 
 struct RuntimeProofs<'a> {
     published: &'a PublishedClaims,
     callees: &'a BTreeSet<usize>,
+    ranked_fragment: Option<&'a Predicate>,
 }
 
 fn is_unfold(predicate: &Predicate) -> bool {
@@ -77,6 +79,7 @@ pub(crate) fn loop_obligations(
     admitted: &PublishedClaims,
     callees: &BTreeSet<usize>,
     checked_call: bool,
+    ranked_fragment: Option<&Predicate>,
 ) -> Check<Vec<Judgment>> {
     crate::proof_budget::function_depth(&function.body)?;
     let match_call = function.body.tail.as_deref().is_some_and(|expr| {
@@ -114,25 +117,37 @@ pub(crate) fn loop_obligations(
     };
     if !readonly(function)
         || !candidate
-        || function.locals[..function.parameters]
-            .iter()
-            .any(|ty| !matches!(ty, Ty::Slice { mutable: false, .. }) && unsigned(*ty).is_err())
+        || function.locals[..function.parameters].iter().any(|ty| {
+            !matches!(ty, Ty::Slice { mutable: false, .. })
+                && unsigned(*ty).is_err()
+                && (!ranked || runtime_plain_fields(program, *ty).is_none())
+        })
     {
         return Err(OUTSIDE.into());
     }
     if function.result != Ty::Unit && unsigned(function.result).is_err() {
-        runtime_variants(program, function.result).ok_or(OUTSIDE)?;
+        if runtime_variants(program, function.result).is_none()
+            && (!ranked || runtime_plain_fields(program, function.result).is_none())
+        {
+            return Err(OUTSIDE.into());
+        }
     }
     let proofs = RuntimeProofs {
         published: admitted,
         callees,
+        ranked_fragment,
     };
     let (mut checker, scope) = runtime_entry(
         program,
         function,
         (ranked || guarded_call || match_call).then_some(admitted),
+        ranked,
     )?;
+    if ranked {
+        checker.remaining = 8 * STEPS;
+    }
     let (result, guarantee) = function.proof.ensures.as_ref().ok_or(OUTSIDE)?;
+    let guarantee = ranked_fragment.unwrap_or(guarantee);
     let mut induction = LOOP_VARIABLE;
     for scope in checker.runtime_statements(
         &function.body.statements,
@@ -209,6 +224,7 @@ pub(crate) fn word_store_obligations(
     let proofs = RuntimeProofs {
         published: admitted,
         callees,
+        ranked_fragment: None,
     };
     let exits = checker.runtime_statements(&function.body.statements, scope, &proofs, None)?;
     for exit in exits {
@@ -276,10 +292,43 @@ fn runtime_entry<'a>(
     program: &'a Program,
     function: &'a Function,
     ranked_imports: Option<&'a PublishedClaims>,
+    ranked: bool,
 ) -> Check<(Checker<'a, 'a>, Scope)> {
     let mut checker = runtime_checker(program, function);
     checker.source.ranked_imports = ranked_imports;
     let mut scope = Scope::default();
+    if ranked {
+        if let Some(count) = function.proof.counted_callee {
+            if !count.count_calls || count.sum.is_some() {
+                return Err(OUTSIDE.into());
+            }
+            scope.call_count = Some(Value::Integer(0));
+        }
+        for (slot, ty) in function.locals[..function.parameters]
+            .iter()
+            .copied()
+            .enumerate()
+        {
+            if let Some(fields) = runtime_plain_fields(program, ty) {
+                for (offset, ty) in fields.iter().copied().enumerate() {
+                    let width = if ty == Ty::Bool { 1 } else { unsigned(ty)? };
+                    let value = Value::Arbitrary(ENTRY_FIELD + slot * 8 + offset);
+                    scope.runtime_widths.insert(value.clone(), width);
+                    scope.remember(compare(
+                        Comparison::LessEqual,
+                        Value::Integer(0),
+                        value.clone(),
+                    ));
+                    scope.remember(compare(
+                        Comparison::LessEqual,
+                        value.clone(),
+                        Value::Integer((1_i128 << width) - 1),
+                    ));
+                    scope.tagged_fields.insert((slot, offset), (ty, value));
+                }
+            }
+        }
+    }
     for requirement in &function.proof.requires {
         scope.remember(
             checker
@@ -390,6 +439,53 @@ pub(super) struct RuntimeOutcome {
     pub(super) fields: ResultFields,
 }
 
+pub(super) fn runtime_local_projection(mut expr: &Expr) -> Option<(usize, usize)> {
+    let mut projection = 0usize;
+    while let ExprKind::Project { base, offset } = &expr.kind {
+        projection = projection.checked_add(*offset)?;
+        expr = base;
+    }
+    let ExprKind::Local(slot) = expr.kind else {
+        return None;
+    };
+    Some((slot, projection))
+}
+
+fn runtime_plain_fields(program: &Program, ty: Ty) -> Option<&[Ty]> {
+    let Ty::Aggregate { id, words: 1..=8 } = ty else {
+        return None;
+    };
+    let fields = program.flat_scalar_records.get(&id)?;
+    (fields.len() == ty.words()
+        && fields
+            .iter()
+            .all(|&ty| ty == Ty::Bool || unsigned(ty).is_ok()))
+    .then_some(fields)
+}
+
+fn runtime_enum_tags(program: &Program, ty: Ty) -> Option<usize> {
+    let Ty::Aggregate { id, words: 1 } = ty else {
+        return None;
+    };
+    let tags = *program.payload_free_enums.get(&id)?;
+    (1..=8).contains(&tags).then_some(tags)
+}
+
+// A flat by-value record may split on exactly one leading payload-free enum.
+fn runtime_tagged_record(program: &Program, ty: Ty) -> Option<(Ty, Vec<Vec<(usize, Ty)>>)> {
+    let Ty::Aggregate { id, words: 2..=8 } = ty else {
+        return None;
+    };
+    let fields = program.flat_scalar_records.get(&id)?;
+    let tag_type = *fields.first()?;
+    let tags = runtime_enum_tags(program, tag_type)?;
+    if fields.len() != ty.words() || fields.iter().skip(1).any(|&field| unsigned(field).is_err()) {
+        return None;
+    }
+    let payload: Vec<_> = fields.iter().copied().enumerate().skip(1).collect();
+    Some((tag_type, vec![payload; tags]))
+}
+
 fn runtime_variants(program: &Program, ty: Ty) -> Option<&[Vec<(usize, Ty)>]> {
     let Ty::Aggregate { id, words: 2..=8 } = ty else {
         return None;
@@ -470,7 +566,7 @@ impl Checker<'_, '_> {
             }
             let variants = runtime_variants(program, value.ty).ok_or(OUTSIDE)?;
             for (mut path, tag, fields) in
-                self.runtime_tagged_paths(scope, proofs, *id, args, value.ty, variants)?
+                self.runtime_tagged_paths(scope, proofs, *id, args, value.ty, variants, None)?
             {
                 let arm = arms.iter().find(|arm| arm.tag == tag).ok_or(OUTSIDE)?;
                 for &(local, offset) in &arm.bindings {
@@ -521,9 +617,15 @@ impl Checker<'_, '_> {
                 if expression.borrowed_argument.is_some() || expression.erased_call.is_some() {
                     return Err(OUTSIDE.into());
                 }
-                for (mut path, tag, fields) in
-                    self.runtime_tagged_paths(scope, proofs, *id, args, expression.ty, variants)?
-                {
+                for (mut path, tag, fields) in self.runtime_tagged_paths(
+                    scope,
+                    proofs,
+                    *id,
+                    args,
+                    expression.ty,
+                    variants,
+                    None,
+                )? {
                     path.returned = Some(RuntimeOutcome { slot, tag, fields });
                     let goal = self.source.formula(guarantee, &path)?;
                     self.require_forward(&path, &goal)?;
@@ -556,6 +658,27 @@ impl Checker<'_, '_> {
                 tag: *tag,
                 fields: cells,
             });
+        } else if let Some(shape) = runtime_plain_fields(program, expression.ty) {
+            let ExprKind::Pack { tag: None, fields } = &expression.kind else {
+                return Err(OUTSIDE.into());
+            };
+            let mut cells = ResultFields::new();
+            for (offset, value) in fields {
+                self.runtime_result_cells(&scope, value, *offset, &mut cells)?;
+            }
+            if cells.len() != shape.len()
+                || shape
+                    .iter()
+                    .enumerate()
+                    .any(|(offset, ty)| cells.get(&offset).is_none_or(|(cell, _)| cell != ty))
+            {
+                return Err(OUTSIDE.into());
+            }
+            scope.returned = Some(RuntimeOutcome {
+                slot,
+                tag: 0,
+                fields: cells,
+            });
         } else if expression.ty != Ty::Unit {
             let result = self.executable_value(&scope, expression)?;
             scope.locals.insert(slot, result);
@@ -577,6 +700,7 @@ impl Checker<'_, '_> {
         args: &[Expr],
         result_type: Ty,
         variants: &[Vec<(usize, Ty)>],
+        record_tag: Option<Ty>,
     ) -> Check<Vec<(Scope, u64, ResultFields)>> {
         let Records::Runtime(program) = self.source.records else {
             return Err(OUTSIDE.into());
@@ -607,6 +731,10 @@ impl Checker<'_, '_> {
         for (tag, layout) in variants.iter().enumerate() {
             let mut result = scope.clone();
             let mut fields = ResultFields::new();
+            self.runtime_count(&mut result, id);
+            if let Some(ty) = record_tag {
+                fields.insert(0, (ty, Value::Integer(tag as i128)));
+            }
             for &(offset, ty) in layout {
                 let width = unsigned(ty)?;
                 let value = Value::Arbitrary(CALL_RESULT + result.next_call + offset - 1);
@@ -626,9 +754,15 @@ impl Checker<'_, '_> {
             actuals.runtime_widths = result.runtime_widths.clone();
             let contract_post = contract.formula(post, &actuals)?;
             if contract_post != super::Formula::Truth(false) {
-                result.remember(contract_post);
                 result.next_call += result_type.words();
-                cases.push((result, tag as u64, fields));
+                if record_tag.is_some() {
+                    for path in self.when(&result, &contract_post, true)? {
+                        cases.push((path, tag as u64, fields.clone()));
+                    }
+                } else {
+                    result.remember(contract_post);
+                    cases.push((result, tag as u64, fields));
+                }
             }
         }
         Ok(cases)
@@ -651,17 +785,16 @@ impl Checker<'_, '_> {
                     cells,
                 )?;
             }
-        } else if let (ExprKind::Local(slot), Ty::Aggregate { id, .. }) =
-            (&expression.kind, expression.ty)
-        {
+        } else if let Ty::Aggregate { id, .. } = expression.ty {
             let Records::Runtime(program) = self.source.records else {
                 return Err(OUTSIDE.into());
             };
+            let (slot, projection) = runtime_local_projection(expression).ok_or(OUTSIDE)?;
             let types = program.flat_scalar_records.get(&id).ok_or(OUTSIDE)?;
             for (member, ty) in types.iter().enumerate() {
                 let value = scope
                     .tagged_fields
-                    .get(&(*slot, member))
+                    .get(&(slot, projection.checked_add(member).ok_or(OUTSIDE)?))
                     .filter(|(field, _)| field == ty)
                     .ok_or(OUTSIDE)?;
                 if cells.insert(offset + member, value.clone()).is_some() {
@@ -669,7 +802,9 @@ impl Checker<'_, '_> {
                 }
             }
         } else {
-            unsigned(expression.ty)?;
+            if expression.ty != Ty::Bool {
+                unsigned(expression.ty)?;
+            }
             let value = self.executable_value(scope, expression)?;
             if cells.insert(offset, (expression.ty, value)).is_some() {
                 return Err(OUTSIDE.into());
@@ -792,6 +927,7 @@ impl Checker<'_, '_> {
             self.require_forward(scope, &premise)?;
         }
 
+        self.runtime_count(scope, *id);
         let result = Value::Arbitrary(CALL_RESULT + scope.next_call);
         scope.next_call += 1;
         scope.runtime_widths.insert(result.clone(), width);
@@ -803,6 +939,19 @@ impl Checker<'_, '_> {
         receiver.locals.insert(*output, result.clone());
         scope.remember(contract.formula(guarantee, &receiver)?);
         Ok(result)
+    }
+
+    fn runtime_count(&self, scope: &mut Scope, id: usize) {
+        if self
+            .source
+            .lemma
+            .proof
+            .counted_callee
+            .is_some_and(|count| count.target == id)
+            && let Some(prior) = scope.call_count.take()
+        {
+            scope.call_count = Some(Value::Add(Box::new(prior), Box::new(Value::Integer(1))));
+        }
     }
 
     fn runtime_call_inputs(
@@ -831,6 +980,22 @@ impl Checker<'_, '_> {
                     return Err(OUTSIDE.into());
                 };
                 views[formal] = Some(origin);
+            } else if let Records::Runtime(program) = self.source.records
+                && let Some(shape) = runtime_plain_fields(program, argument.ty)
+            {
+                let mut fields = ResultFields::new();
+                self.runtime_result_cells(scope, argument, 0, &mut fields)?;
+                if fields.len() != shape.len()
+                    || shape
+                        .iter()
+                        .enumerate()
+                        .any(|(offset, ty)| fields.get(&offset).is_none_or(|(cell, _)| ty != cell))
+                {
+                    return Err(OUTSIDE.into());
+                }
+                for (offset, field) in fields {
+                    receiver.tagged_fields.insert((formal, offset), field);
+                }
             } else {
                 unsigned(argument.ty)?;
                 receiver
@@ -940,6 +1105,39 @@ impl Checker<'_, '_> {
                         path.word_write = Some((index, value));
                         next.push(path);
                     }
+                    Stmt::Set(slot, expression)
+                        if *slot >= self.source.lemma.parameters
+                            && let ExprKind::Call {
+                                callee: Callee::Function(target),
+                                args,
+                                ..
+                            } = &expression.kind
+                            && let Records::Runtime(program) = self.source.records
+                            && let Some((tag, variants)) =
+                                runtime_tagged_record(program, expression.ty) =>
+                    {
+                        if expression.borrowed_argument.is_some()
+                            || expression.erased_call.is_some()
+                            || self.source.lemma.mutable_locals.contains(slot)
+                            || path.tagged_fields.contains_key(&(*slot, 0))
+                        {
+                            return Err(OUTSIDE.into());
+                        }
+                        for (mut outcome, _, fields) in self.runtime_tagged_paths(
+                            path,
+                            proofs,
+                            *target,
+                            args,
+                            expression.ty,
+                            &variants,
+                            Some(tag),
+                        )? {
+                            for (offset, field) in fields {
+                                outcome.tagged_fields.insert((*slot, offset), field);
+                            }
+                            next.push(outcome);
+                        }
+                    }
                     Stmt::Set(slot, expression) if *slot >= self.source.lemma.parameters => {
                         let exposed = self.expose(&path)?;
                         if matches!(expression.ty, Ty::Aggregate { .. }) {
@@ -972,6 +1170,7 @@ impl Checker<'_, '_> {
                     Stmt::Return(expression) => {
                         let (slot, guarantee) =
                             self.source.lemma.proof.ensures.as_ref().ok_or(OUTSIDE)?;
+                        let guarantee = proofs.ranked_fragment.unwrap_or(guarantee);
                         self.runtime_return(expression, path, proofs, *slot, guarantee)?;
                     }
                     Stmt::Assert(Predicate::Quantified(claim))
@@ -981,7 +1180,7 @@ impl Checker<'_, '_> {
                             .source
                             .quantified(&claim.formula, &path, 0)
                             .map_err(|err| format!("capture unfold: {err}"))?;
-                        next.push(
+                        next.extend(
                             self.unfold_ranked(&path, formula)
                                 .map_err(|err| format!("unfold: {err}"))?,
                         );
@@ -1037,6 +1236,23 @@ impl Checker<'_, '_> {
         scope: Scope,
         proofs: &RuntimeProofs<'_>,
     ) -> Check<Vec<Scope>> {
+        if let ExprKind::MatchTag { value, arms } = &expression.kind
+            && let ExprKind::Project { base, offset: 0 } = &value.kind
+            && let ExprKind::Local(slot) = base.kind
+            && let Some((ty, Value::Integer(tag))) = scope.tagged_fields.get(&(slot, 0))
+        {
+            if *ty != value.ty || expression.ty != Ty::Unit {
+                return Err(OUTSIDE.into());
+            }
+            let arm = arms
+                .iter()
+                .find(|arm| i128::from(arm.tag) == *tag)
+                .ok_or(OUTSIDE)?;
+            if !arm.bindings.is_empty() {
+                return Err(OUTSIDE.into());
+            }
+            return self.runtime_unit_block(&arm.body, scope, proofs);
+        }
         let ExprKind::If {
             condition,
             then_body,
@@ -1106,7 +1322,16 @@ impl Checker<'_, '_> {
         let mut assigned = BTreeSet::new();
         runtime_assignments(body, &mut assigned);
         assigned.retain(|slot| head.locals.contains_key(slot));
-        self.runtime_invariants(&head, &proof.invariants)
+        let invariants = proof
+            .invariants
+            .iter()
+            .filter(|predicate| {
+                proofs.ranked_fragment.is_none()
+                    || predicate.contains_ranked_call()
+                    || !matches!(predicate, Predicate::Conditional { .. })
+            })
+            .collect::<Vec<_>>();
+        self.runtime_invariants(&head, &invariants)
             .map_err(|e| format!("loop invariant at entry: {e}"))?;
         for slot in assigned {
             if !self.source.lemma.mutable_locals.contains(&slot) {
@@ -1130,7 +1355,17 @@ impl Checker<'_, '_> {
                 Value::Integer((1_i128 << width) - 1),
             ));
         }
-        for invariant in &proof.invariants {
+        if head.call_count.is_some() {
+            let count = Value::Arbitrary(*id);
+            *id += 1;
+            head.remember(compare(
+                Comparison::LessEqual,
+                Value::Integer(0),
+                count.clone(),
+            ));
+            head.call_count = Some(count);
+        }
+        for invariant in &invariants {
             head.remember(self.source.formula(invariant, &head)?);
         }
         for entered in self.executable_paths(&head, condition, true)? {
@@ -1140,7 +1375,7 @@ impl Checker<'_, '_> {
                 &compare(Comparison::LessEqual, Value::Integer(0), before.clone()),
             )?;
             for edge in self.runtime_unit_block(body, entered, proofs)? {
-                self.runtime_invariants(&edge, &proof.invariants)
+                self.runtime_invariants(&edge, &invariants)
                     .map_err(|e| format!("loop invariant on back edge: {e}"))?;
                 let after = self.source.value(rank, &edge)?;
                 self.require_forward(&edge, &compare(Comparison::Less, after, before.clone()))?;
@@ -1149,7 +1384,7 @@ impl Checker<'_, '_> {
         self.executable_paths(&head, condition, false)
     }
 
-    fn runtime_invariants(&mut self, scope: &Scope, invariants: &[Predicate]) -> Check<()> {
+    fn runtime_invariants(&mut self, scope: &Scope, invariants: &[&Predicate]) -> Check<()> {
         for invariant in invariants {
             let available = self.source.formula(invariant, scope)?;
             self.require_forward(scope, &available)?;
@@ -1160,16 +1395,23 @@ impl Checker<'_, '_> {
 
 fn runtime_assignments(block: &Block, assigned: &mut BTreeSet<usize>) {
     fn branch(expression: &Expr, assigned: &mut BTreeSet<usize>) {
-        if let ExprKind::If {
-            then_body,
-            else_body,
-            ..
-        } = &expression.kind
-        {
-            runtime_assignments(then_body, assigned);
-            if let Some(block) = else_body {
-                runtime_assignments(block, assigned);
+        match &expression.kind {
+            ExprKind::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                runtime_assignments(then_body, assigned);
+                if let Some(block) = else_body {
+                    runtime_assignments(block, assigned);
+                }
             }
+            ExprKind::MatchTag { arms, .. } => {
+                for arm in arms {
+                    runtime_assignments(&arm.body, assigned);
+                }
+            }
+            _ => {}
         }
     }
     for statement in &block.statements {

@@ -43,7 +43,7 @@ pub(super) fn needs_guarded_proof(formula: &Formula) -> bool {
     }
 }
 
-fn negate(formula: &Formula) -> Formula {
+pub(super) fn negate(formula: &Formula) -> Formula {
     match formula {
         Formula::Truth(truth) => Formula::Truth(!truth),
         Formula::Compare(op, a, b) => opposite(*op, a.clone(), b.clone()),

@@ -13,18 +13,26 @@ function scoped_runtime_tagged_call(state: &Slice<UnsignedWord>, words: &Slice<U
     let signature = function_record(id)
     let obligation = proof_function_row(state, id)
     let ty = state[signature + 2]
-    if scoped_forward_tagged_readonly(state, id) == false
-        or call.width != value_words(ty)
+    let record_tags = if work[SCOPED_RUNTIME_RANKED] != 0 { scoped_runtime_record_tags(state, ty) } else { 0 }
+    let readonly = if record_tags == 0 { scoped_forward_tagged_readonly(state, id) } else {
+        state[signature + 5] == 0 and package_affine_signature(state, id)
+            and package_affine_writes(state, id) == false
+            and state[obligation + 1] != 0 and state[obligation + 2] != 0
+    }
+    if readonly == false or call.width != value_words(ty)
         or package_proof_provider_edge(state, caller_scope, call.target) == false { return false }
     let first = incoming.len - call.inputs
     if first > SCOPED_FORWARD_STACK or call.width > SCOPED_FORWARD_STACK - first { return false }
     let mutable arguments: [UnsignedWord; SCOPED_RUNTIME_TAGGED_CALL_LOCALS] = [0; SCOPED_RUNTIME_TAGGED_CALL_LOCALS]
     if scoped_runtime_call_arguments(state, signature, &work[0..SCOPED_LEMMA_SCOPE],
-        &incoming[first..incoming.len], &mutable arguments) == false { return false }
+        &incoming[first..incoming.len], &mutable arguments, record_tags != 0) == false { return false }
     if state[obligation] != 0 {
         let required = scoped_forward_capture(state, signature, work, state[obligation], &arguments)
         if scoped_forward_require(work, required, leaves, 0) == false { return false }
     };
+    let mutable counted: [UnsignedWord; SCOPED_FORWARD_LOCALS] = [0; SCOPED_FORWARD_LOCALS]
+    proof_copy_flow(&mutable counted, locals)
+    if scoped_runtime_count_call(state, work, frame.signature, call.target, &mutable counted) == false { return false }
     let mutable original: [UnsignedWord; SCOPED_LEMMA_FACTS] = [0; SCOPED_LEMMA_FACTS]
     proof_copy_flow(&mutable original, &work[SCOPED_LEMMA_SCOPE..SCOPED_LEMMA_ROWS])
     let mutable stack: [UnsignedWord; SCOPED_FORWARD_STACK] = [0; SCOPED_FORWARD_STACK]
@@ -32,12 +40,13 @@ function scoped_runtime_tagged_call(state: &Slice<UnsignedWord>, words: &Slice<U
     let shape = aggregate_layout(state, aggregate_id(ty))
     let ordinal = work[SCOPED_RUNTIME_CALL_INDEX]
     let zero = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, 0, 0, 0)
+    let tags = if record_tags == 0 { state[shape + 5] } else { record_tags }
     let mutable tag: UnsignedWord = 0
-    while tag < state[shape + 5] {
+    while tag < tags {
         scoped_forward_restore(work, &original)
         work[SCOPED_RUNTIME_CALL_INDEX] = ordinal + call.width
-        let variant = variant_layout(shape, tag)
-        let fields = package_affine_variant_extent(state, variant)
+        let variant = if record_tags == 0 { variant_layout(shape, tag) } else { 0 }
+        let fields = if record_tags == 0 { package_affine_variant_extent(state, variant) } else { call.width - 1 }
         if fields >= call.width { return false }
         let tag_value = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_LITERAL, tag, 0, 0)
         stack[first] = tag_value
@@ -45,7 +54,8 @@ function scoped_runtime_tagged_call(state: &Slice<UnsignedWord>, words: &Slice<U
         let mutable index: UnsignedWord = 0
         while index + 1 < call.width {
             let value = if index >= fields { zero } else {
-                let width = package_affine_variant_cell(state, variant, index)
+                let width = if record_tags == 0 { package_affine_variant_cell(state, variant, index) }
+                    else { package_affine_record_field_type(state, ty, index + 1, 0) }
                 if scoped_lemma_word(width) == false { return false }
                 let field = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_ARBITRARY,
                     ordinal + index, width, 0)
@@ -60,13 +70,35 @@ function scoped_runtime_tagged_call(state: &Slice<UnsignedWord>, words: &Slice<U
         }
         let guarantee = scoped_forward_capture(state, signature, work, state[obligation + 1], &arguments)
         let fact = scoped_lemma_get(&work[0..SCOPED_LEMMA_SCOPE], guarantee)
-        if (fact.kind != SCOPED_LEMMA_TRUTH or fact.a != 0)
+        if record_tags != 0 {
+            if scoped_runtime_record_call_body(state, words, work, frame, leaves, &stack[0..first + call.width],
+                &counted, guarantee) == false { return false }
+        } else if (fact.kind != SCOPED_LEMMA_TRUTH or fact.a != 0)
             and (scoped_lemma_assume_in(work, guarantee) == false
-                    or scoped_forward_body(state, words, work, frame, leaves, &stack[0..first + call.width], locals) == false) {
+                    or scoped_forward_body(state, words, work, frame, leaves, &stack[0..first + call.width], &counted) == false) {
             return false
-        }
+        };
         tag = tag + 1
     }
     scoped_forward_restore(work, &original)
+    true
+}
+
+function scoped_runtime_record_call_body(state: &Slice<UnsignedWord>, words: &Slice<UnsignedWord>,
+    work: &mutable Slice<UnsignedWord>, frame: &ScopedForwardFrame, leaves: &mutable Slice<UInt8>,
+    stack: &Slice<UnsignedWord>, locals: &Slice<UnsignedWord>, guarantee: UnsignedWord)
+    -> Bool effects { host_io, read(state), read(words), read(work), write(work), read(frame), read(leaves),
+        write(leaves), read(stack), read(locals) } {
+    let mutable paths = match workspace_words(SCOPED_FORWARD_PATH_WORDS) {
+        Success(values) => values, Error(_) => { return false },
+    }
+    defer release_storage(paths)
+    if scoped_forward_select(work, guarantee, true, leaves, &mutable paths) == false { return false }
+    let mutable path: UnsignedWord = 0
+    while path < paths[0] {
+        scoped_forward_result(work, &paths, path)
+        if scoped_forward_body(state, words, work, frame, leaves, stack, locals) == false { return false }
+        path = path + 1
+    }
     true
 }

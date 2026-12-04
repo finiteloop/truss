@@ -179,9 +179,10 @@ function package_affine_restore_byte_frame(rows: &mutable Slice<UnsignedWord>, s
         if package_affine_has_fold_prefix(&world, frame, &fact) == false {
             let stride = package_affine_literal(rows, symbols, fact.stride)
             let extent = package_affine_product(rows, symbols, fact.count, stride)
-            if stride == 0 or extent == 0 { return false }
+            let values_extent = package_affine_fold_values_extent(rows, symbols, fact.count, fact.radix)
+            if stride == 0 or extent == 0 or values_extent == 0 { return false }
             let bytes = PackagePatternSpan { origin: fact.bytes, start: fact.bytes_start, count: extent }
-            let values = PackagePatternSpan { origin: fact.values, start: fact.values_start, count: fact.count }
+            let values = PackagePatternSpan { origin: fact.values, start: fact.values_start, count: values_extent }
             if package_affine_call_preserves_range(rows, symbols, &world, frame, &bytes)
                 and package_affine_byte_preserved(rows, symbols, &world, frame, &values)
                 and package_affine_remember_fold_prefix(world, frame, &fact) == false { return false }

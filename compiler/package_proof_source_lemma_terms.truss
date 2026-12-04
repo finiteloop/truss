@@ -69,6 +69,23 @@ function scoped_lemma_pair(nodes: &mutable Slice<UnsignedWord>, kind: UnsignedWo
         if right.kind == SCOPED_LEMMA_LITERAL { return scoped_lemma_intern(nodes, SCOPED_LEMMA_SCALE, a, right.a, 0) }
         return 0
     }
+    if kind == 30 or kind == 31 {
+        let left = scoped_lemma_get(&nodes, a)
+        let right = scoped_lemma_get(&nodes, b)
+        if left.kind == SCOPED_LEMMA_TRUTH and right.kind == SCOPED_LEMMA_TRUTH {
+            return scoped_lemma_intern(nodes, SCOPED_LEMMA_TRUTH, if (left.a == right.a) == (kind == 30) { 1 } else { 0 }, 0, 0)
+        }
+        if right.kind == SCOPED_LEMMA_TRUTH and (left.kind >= 30 and left.kind <= 33
+                or left.kind == 40 or left.kind == 41 or left.kind == SCOPED_LEMMA_IF) {
+            if (right.a == 1) == (kind == 30) { return a }
+            return scoped_guard_negate(nodes, a, 0)
+        }
+        if left.kind == SCOPED_LEMMA_TRUTH and (right.kind >= 30 and right.kind <= 33
+                or right.kind == 40 or right.kind == 41 or right.kind == SCOPED_LEMMA_IF) {
+            if (left.a == 1) == (kind == 30) { return b }
+            return scoped_guard_negate(nodes, b, 0)
+        }
+    }
     if kind == 34 or kind == 35 { return scoped_lemma_intern(nodes, kind - 2, b, a, 0) }
     scoped_lemma_intern(nodes, kind, a, b, 0)
 }
@@ -92,6 +109,10 @@ function scoped_lemma_parameter(state: &Slice<UnsignedWord>, signature: Unsigned
             }
         } else if view == false and (scoped_lemma_word(ty) or ty == 2) and offset == slot {
             return scoped_lemma_intern(nodes, SCOPED_LEMMA_ARGUMENT, index, if ty == 2 { 1 } else { ty }, 0)
+        } else if view == false and slot >= offset and slot - offset < scoped_runtime_plain_scalars(state, ty) {
+            let field = package_affine_record_field_type(state, ty, slot - offset, 0)
+            return scoped_lemma_intern(nodes, SCOPED_LEMMA_ARBITRARY, 4 * SCOPED_RUNTIME_FIRST_INDEX + 8 * index + (slot - offset),
+                if field == 2 { 1 } else { field }, 0)
         };
         offset = offset + value_words(ty)
         index = index + 1
@@ -261,16 +282,25 @@ function scoped_lemma_capture(state: &Slice<UnsignedWord>, signature: UnsignedWo
         nodes[SCOPED_WORD_STORE_VIEW] = current
         return entry
     }
+    if kind == PROOF_CALL_ACCOUNTING {
+        if a != PROOF_CALL_COUNT_FLAG or (locals.len != SCOPED_FORWARD_LOCALS and locals.len != SCOPED_RUNTIME_RETURN_LOCALS)
+            or package_affine_count_target(state, (signature - PARSER_FUNCTION_BASE) / FUNCTION_ROW_WORDS) == 0 { return 0 }
+        return locals[SCOPED_RUNTIME_RESULT]
+    }
     if kind == PROOF_RESULT {
-        if locals.len == SCOPED_RUNTIME_RETURN_LOCALS {
-            return if a < MAX_AGGREGATE_WORDS { locals[SCOPED_FORWARD_LOCALS + a] } else { 0 }
+        let actual = if locals.len == SCOPED_RUNTIME_RETURN_LOCALS {
+            if a < MAX_AGGREGATE_WORDS { locals[SCOPED_FORWARD_LOCALS + a] } else { 0 }
+        } else if locals.len == SCOPED_RUNTIME_TAGGED_CALL_LOCALS {
+            if a < MAX_AGGREGATE_WORDS { locals[SCOPED_RUNTIME_CALL_RESULT + a] } else { 0 }
+        } else if a == 0 and locals.len == SCOPED_RUNTIME_CALL_LOCALS { locals[SCOPED_RUNTIME_CALL_RESULT] }
+        else if a == 0 and locals.len == SCOPED_FORWARD_LOCALS { locals[SCOPED_RUNTIME_RESULT] } else { 0 }
+        if actual == 0 or b != 2 { return actual }
+        let value = scoped_lemma_get(&nodes, actual)
+        if value.kind == SCOPED_LEMMA_LITERAL and value.a <= 1 {
+            return scoped_lemma_intern(nodes, SCOPED_LEMMA_TRUTH, value.a, 0, 0)
         }
-        if locals.len == SCOPED_RUNTIME_TAGGED_CALL_LOCALS {
-            return if a < MAX_AGGREGATE_WORDS { locals[SCOPED_RUNTIME_CALL_RESULT + a] } else { 0 }
-        }
-        if a != 0 { return 0 }
-        if locals.len == SCOPED_RUNTIME_CALL_LOCALS { return locals[SCOPED_RUNTIME_CALL_RESULT] }
-        return if locals.len == SCOPED_FORWARD_LOCALS { locals[SCOPED_RUNTIME_RESULT] } else { 0 }
+        let one = scoped_lemma_intern(nodes, SCOPED_LEMMA_LITERAL, 1, 0, 0)
+        return scoped_lemma_pair(nodes, 30, actual, one)
     }
     if kind == PROOF_BORROWED_FIELD and c == 64 and b != 0 {
         let view = scoped_lemma_projected_view(state, signature, nodes, a modulo PROOF_ENTRY_SLOT, b - 1)
@@ -355,6 +385,10 @@ function scoped_lemma_capture(state: &Slice<UnsignedWord>, signature: UnsignedWo
     if (locals.len == SCOPED_RUNTIME_RETURN_LOCALS or locals.len == SCOPED_RUNTIME_TAGGED_CALL_LOCALS)
         and (kind == PROOF_IF or kind == PROOF_IF_INTEGER or kind == PROOF_BYTES_IF) {
         let condition = scoped_lemma_get(&nodes, first)
+        if condition.kind == SCOPED_LEMMA_TRUTH {
+            let selected = if condition.a == 1 { b } else { c }
+            return scoped_lemma_capture(state, signature, nodes, selected, opened, locals, binders, depth + 1)
+        }
         if condition.kind == 30 {
             let left = scoped_lemma_get(&nodes, condition.a)
             let right = scoped_lemma_get(&nodes, condition.b)

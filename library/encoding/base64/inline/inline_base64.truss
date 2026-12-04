@@ -8,7 +8,21 @@ implementation InlineBase64 of Base64 {
     }
 
     private function digit(byte: UInt8) -> UnsignedWord
-        ensures result <= 64
+        ensures result <= 64 and (if byte >= 'A' and byte <= 'Z' {
+            result == to_natural(byte) - 65
+        } else {
+            if byte >= 'a' and byte <= 'z' {
+                result == to_natural(byte) - 71
+            } else {
+                if byte >= '0' and byte <= '9' {
+                    result == to_natural(byte) + 4
+                } else {
+                    if byte == '+' { result == to_natural(byte) + 19 } else {
+                        if byte == '/' { result == to_natural(byte) + 16 } else { result == 64 }
+                    }
+                }
+            }
+        })
         terminates
     {
         let value = UnsignedWord(byte)
@@ -55,44 +69,42 @@ implementation InlineBase64 of Base64 {
         Written(count)
     }
 
-    // Return the decoded byte count in this block, or zero if its spelling is invalid.
-    private function block_length(input: &Slice<UInt8>, start: UnsignedWord, final_block: Bool) -> UnsignedWord
+    private record FullDigit { value: UnsignedWord, digit: UnsignedWord, valid: Bool }
+
+    private function read_full_digit(input: &Slice<UInt8>, index: UnsignedWord,
+        before: UnsignedWord, valid: Bool) -> FullDigit
         effects { read(input) }
-        requires to_natural(start) + 4 <= input.len
-        ensures result <= 3 and (if final_block == false { result == 0 or result == 3 } else { true })
-            and (if result == 0 { true } else {
-                if input[start + 3] == '=' {
-                    if input[start + 2] == '=' { result == 1 } else { result == 2 }
-                } else { result == 3 }
-            })
+        requires index < input.len and before < 262144
+        requires if valid { radix_fold(input, 0, index, 0, 64, ascii_base64, before) } else { true }
+        ensures result.digit < 64 and result.value == 64 * to_natural(before) + result.digit
+            and (if result.valid { radix_fold(input, 0, index + 1, 0, 64, ascii_base64, result.value) } else { true })
         terminates
     {
-        let first = digit(input[start])
-        let second = digit(input[start + 1])
-        let third = digit(input[start + 2])
-        let fourth = digit(input[start + 3])
-        if first == 64 or second == 64 { return 0 }
-        if input[start + 3] != '=' {
-            return if third < 64 and fourth < 64 { 3 } else { 0 }
-        }
-        if final_block == false { return 0 }
-        if input[start + 2] == '=' {
-            return if second modulo 16 == 0 { 1 } else { 0 }
-        }
-        if third < 64 and third modulo 4 == 0 { return 2 }
-        0
+        let part = digit(input[index])
+        if part == 64 { return FullDigit { value: 64 * before, digit: 0, valid: false } }
+        let value = 64 * before + part
+        if valid { proof { assert radix_fold(input, 0, index + 1, 0, 64, ascii_base64, value) } }
+        FullDigit { value: value, digit: part, valid: valid }
     }
 
-    private function decode_block(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> ()
+    private function write_full_quartet(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Bool
         effects { read(input), write(output) }
-        requires input.len == 4 and output.len > 0 and output.len <= 3
+        requires input.len == 4 and output.len == 3
+        ensures if result {
+            radix_fold(input, 0, 4, 0, 64, ascii_base64,
+                65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2]))
+        } else { true }
         terminates
     {
-        let first = digit(input[0]) modulo 64
-        let second = digit(input[1]) modulo 64
-        let third = digit(input[2]) modulo 64
-        let fourth = digit(input[3]) modulo 64
-        decode_sextets(output, first, second, third, fourth)
+        let first = read_full_digit(input, 0, 0, true)
+        let second = read_full_digit(input, 1, first.value, first.valid)
+        let third = read_full_digit(input, 2, second.value, second.valid)
+        let fourth = read_full_digit(input, 3, third.value, third.valid)
+        decode_sextets(output, first.digit, second.digit, third.digit, fourth.digit)
+        proof {
+            assert fourth.value == 65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2])
+        }
+        fourth.valid
     }
 
     // The returned byte prefix is the high part of the four packed sextets.
@@ -125,25 +137,219 @@ implementation InlineBase64 of Base64 {
         if output.len > 2 { output[2] = UInt8(64 * third_low + fourth) }
     }
 
-    private function check_blocks(input: &Slice<UInt8>, full: UnsignedWord) -> UnsignedWord
+    private function extend_valid_prefix(input: &Slice<UInt8>, at: UInt64) -> ()
         effects { read(input) }
-        requires 4 * full + 4 == input.len
-        ensures result <= 3 and (if result == 0 { true } else {
-            if input[input.len - 1] == '=' {
-                if input[input.len - 2] == '=' { result == 1 } else { result == 2 }
-            } else { result == 3 }
-        })
+        requires at < input.len
+        requires alphabet_byte(snapshot(input), at)
+        requires forall(i, at, alphabet_byte(snapshot(input), i))
+        ensures forall(i, at + 1, alphabet_byte(snapshot(input), i))
         terminates
     {
-        let mutable checked: UnsignedWord = 0
-        while checked < full
-            invariant checked <= full and 4 * full + 4 == input.len
-            decreases full - checked
+        proof { apply extend_alphabet(snapshot(input), at) }
+    }
+
+    private function valid_prefix(input: &Slice<UInt8>, end: UInt64) -> UInt64
+        effects { read(input) } requires end <= input.len
+        ensures result <= end and forall(i, result, alphabet_byte(snapshot(input), i))
+        terminates
+    {
+        let mutable at: UInt64 = 0
+        while at < end
+            invariant at <= end
+            invariant forall(i, at, alphabet_byte(snapshot(input), i))
+            decreases end - at
         {
-            if block_length(input, 4 * checked, false) == 0 { return 0 }
-            checked = checked + 1
+            let byte = input[at]
+            if (('A' <= byte and byte <= 'Z') or ('a' <= byte and byte <= 'z')
+                    or ('0' <= byte and byte <= '9') or byte == '+' or byte == '/') == false { return at }
+            extend_valid_prefix(input, at)
+            at = at + 1
         }
-        block_length(input, input.len - 4, true)
+        at
+    }
+
+    private function finish_double_padding(input: &Slice<UInt8>, output: &mutable Slice<UInt8>,
+        packed: UnsignedWord) -> Bool effects { read(input), write(output) }
+        requires input.len == 4 and output.len == 3 and packed < 4096
+        requires radix_fold(input, 0, 2, 0, 64, ascii_base64, packed)
+        ensures if result {
+            input[2] == 61 and input[3] == 61
+                and radix_fold(input, 0, 2, 0, 64, ascii_base64, 16 * to_natural(output[0]))
+        } else { unchanged(output) }
+        terminates
+    {
+        if input[2] != '=' or input[3] != '=' { return false }
+        let decoded = packed / 16
+        if packed != 16 * decoded { return false }
+        output[0] = UInt8(decoded)
+        true
+    }
+
+    private function finish_single_padding(input: &Slice<UInt8>, output: &mutable Slice<UInt8>,
+        packed: UnsignedWord) -> Bool effects { read(input), write(output) }
+        requires input.len == 4 and output.len == 3 and packed < 262144
+        requires radix_fold(input, 0, 3, 0, 64, ascii_base64, packed)
+        ensures if result {
+            input[3] == 61
+                and radix_fold(input, 0, 3, 0, 64, ascii_base64,
+                    4 * (256 * to_natural(output[0]) + to_natural(output[1])))
+        } else { unchanged(output) }
+        terminates
+    {
+        if input[3] != '=' { return false }
+        let decoded = packed / 4
+        if packed != 4 * decoded { return false }
+        let high = decoded / 256
+        output[0] = UInt8(high)
+        output[1] = UInt8(decoded - 256 * high)
+        true
+    }
+
+    private function scan_two(input: &Slice<UInt8>) -> UnsignedWord
+        effects { read(input) } requires input.len == 4
+        ensures result <= 4096 and (if result < 4096 {
+            radix_fold(input, 0, 2, 0, 64, ascii_base64, result)
+        } else { true })
+        terminates
+    {
+        let first = read_full_digit(input, 0, 0, true)
+        if first.valid == false { return 4096 }
+        let second = read_full_digit(input, 1, first.value, true)
+        if second.valid == false { return 4096 }
+        second.value
+    }
+
+    private function scan_three(input: &Slice<UInt8>) -> UnsignedWord
+        effects { read(input) } requires input.len == 4
+        ensures result <= 262144 and (if result < 262144 {
+            radix_fold(input, 0, 3, 0, 64, ascii_base64, result)
+        } else { true })
+        terminates
+    {
+        let pair = scan_two(input)
+        if pair == 4096 { return 262144 }
+        let third = read_full_digit(input, 2, pair, true)
+        if third.valid == false { return 262144 }
+        third.value
+    }
+
+    private function double_padding(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result
+        effects { read(input), write(output) } requires input.len == 4 and output.len == 3
+        ensures match result {
+            Written(count) => count == 1 and input[2] == 61 and input[3] == 61
+                and radix_fold(input, 0, 2, 0, 64, ascii_base64, 16 * to_natural(output[0])),
+            InvalidInput => unchanged(output),
+            InsufficientSpace => false,
+        }
+        terminates
+    {
+        let packed = scan_two(input)
+        if packed == 4096 { return InvalidInput }
+        if finish_double_padding(input, output, packed) { Written(1) } else { InvalidInput }
+    }
+
+    private function single_padding(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result
+        effects { read(input), write(output) } requires input.len == 4 and output.len == 3
+        ensures match result {
+            Written(count) => count == 2 and input[3] == 61 and radix_fold(input, 0, 3, 0, 64, ascii_base64,
+                4 * (256 * to_natural(output[0]) + to_natural(output[1]))),
+            InvalidInput => unchanged(output),
+            InsufficientSpace => false,
+        }
+        terminates
+    {
+        let packed = scan_three(input)
+        if packed == 262144 { return InvalidInput }
+        if finish_single_padding(input, output, packed) { Written(2) } else { InvalidInput }
+    }
+
+    private function decode_terminal_quartet(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result
+        effects { read(input), write(output) }
+        requires input.len == 4 and output.len == 3
+        ensures match result {
+            Written(count) => 1 <= count and count <= 3
+                and (if input[3] == 61 {
+                    if input[2] == 61 { count == 1 } else { count == 2 }
+                } else { count == 3 })
+                and (if count == 1 {
+                    input[2] == 61 and input[3] == 61
+                        and radix_fold(input, 0, 2, 0, 64, ascii_base64, 16 * to_natural(output[0]))
+                } else {
+                    if count == 2 {
+                        input[3] == 61
+                            and radix_fold(input, 0, 3, 0, 64, ascii_base64,
+                                4 * (256 * to_natural(output[0]) + to_natural(output[1])))
+                    } else {
+                        radix_fold(input, 0, 4, 0, 64, ascii_base64,
+                            65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2]))
+                    }
+                }),
+            InvalidInput => true,
+            InsufficientSpace => false,
+        }
+        terminates
+    {
+        if input[2] == '=' { return double_padding(input, output) }
+        if input[3] == '=' { return single_padding(input, output) }
+        if write_full_quartet(input, output) { Written(3) } else { InvalidInput }
+    }
+
+    private function read_admitted_digit(input: &Slice<UInt8>, prefix_end: UnsignedWord,
+        start: UnsignedWord, index: UnsignedWord, before: UnsignedWord) -> FullDigit
+        effects { read(input) }
+        requires prefix_end <= input.len and start <= index and index < prefix_end and before < 262144
+        requires forall(i, prefix_end, alphabet_byte(snapshot(input), i))
+        requires radix_fold(input, start, index, 0, 64, ascii_base64, before)
+        ensures result.digit < 64 and result.value == 64 * to_natural(before) + result.digit
+            and radix_fold(input, start, index + 1, 0, 64, ascii_base64, result.value)
+        terminates
+    {
+        proof { assert instantiate(i, prefix_end, alphabet_byte(snapshot(input), i), index) }
+        let part = digit(input[index])
+        proof { assert part < 64 }
+        let value = 64 * before + part
+        FullDigit { value: value, digit: part, valid: true }
+    }
+
+    private function write_admitted_quartet(input: &Slice<UInt8>, prefix_end: UnsignedWord,
+        start: UnsignedWord, output: &mutable Slice<UInt8>) -> ()
+        effects { read(input), write(output) }
+        requires to_natural(start) + 4 <= prefix_end and prefix_end <= input.len and output.len == 3
+        requires forall(i, prefix_end, alphabet_byte(snapshot(input), i))
+        ensures radix_fold(input, start, start + 4, 0, 64, ascii_base64,
+            65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2]))
+        terminates
+    {
+        let first = read_admitted_digit(input, prefix_end, start, start, 0)
+        let second = read_admitted_digit(input, prefix_end, start, start + 1, first.value)
+        let third = read_admitted_digit(input, prefix_end, start, start + 2, second.value)
+        let fourth = read_admitted_digit(input, prefix_end, start, start + 3, third.value)
+        decode_sextets(output, first.digit, second.digit, third.digit, fourth.digit)
+        proof {
+            assert fourth.value == 65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + to_natural(output[2])
+        }
+    }
+
+    private function write_admitted_prefix(input: &Slice<UInt8>, output: &mutable Slice<UInt8>,
+        full: UnsignedWord, prefix_end: UnsignedWord) -> ()
+        effects { read(input), write(output) }
+        requires prefix_end == 4 * to_natural(full) and prefix_end <= input.len and 3 * to_natural(full) <= output.len
+        requires forall(i, prefix_end, alphabet_byte(snapshot(input), i))
+        ensures forall(group, full, radix_fold(input, 4 * group, 4 * group + 4, 0, 64, ascii_base64,
+            65536 * to_natural(output[3 * group]) + 256 * to_natural(output[3 * group + 1]) + to_natural(output[3 * group + 2])))
+        terminates
+    {
+        let mutable at: UnsignedWord = 0
+        while at < full
+            invariant at <= full and prefix_end == 4 * to_natural(full) and prefix_end <= input.len and 3 * to_natural(full) <= output.len
+            invariant forall(i, prefix_end, alphabet_byte(snapshot(input), i))
+            invariant forall(group, at, radix_fold(input, 4 * group, 4 * group + 4, 0, 64, ascii_base64,
+                65536 * to_natural(output[3 * group]) + 256 * to_natural(output[3 * group + 1]) + to_natural(output[3 * group + 2])))
+            decreases full - at
+        {
+            write_admitted_quartet(input, prefix_end, 4 * at, &mutable output[3 * at..3 * at + 3]);
+            at = at + 1
+        }
     }
 
     function decode(input: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> Base64Result {
@@ -151,23 +357,34 @@ implementation InlineBase64 of Base64 {
         let blocks = input.len / 4
         if blocks == 0 or 4 * blocks != input.len { return InvalidInput }
         let full = blocks - 1
-        let tail = check_blocks(input, full)
-        if tail == 0 { return InvalidInput }
+        let prefix_end = input.len - 4
+        let admitted = valid_prefix(input, prefix_end)
+        if admitted != prefix_end { return InvalidInput }
+        let mutable terminal: [UInt8; 3] = [0; 3]
+        let tail = match decode_terminal_quartet(&input[input.len - 4..input.len], &mutable terminal) {
+            Written(written) => written,
+            InvalidInput => { return InvalidInput },
+            InsufficientSpace => { return InvalidInput },
+        }
+        let last_first = terminal[0]
+        let last_second = terminal[1]
+        let last_third = terminal[2]
         let count = 3 * full + tail
         if count > output.len { return InsufficientSpace }
-        let mutable at: UnsignedWord = 0
-        while at < full
-            invariant at <= full and 4 * blocks == input.len and count <= output.len
-            invariant 1 <= tail and tail <= 3 and count == 3 * full + tail
-            invariant if input[input.len - 1] == '=' {
-                if input[input.len - 2] == '=' { tail == 1 } else { tail == 2 }
-            } else { tail == 3 }
-            decreases full - at
-        {
-            decode_block(&input[4 * at..4 * at + 4], &mutable output[3 * at..3 * at + 3]);
-            at = at + 1
+        write_admitted_prefix(input, output, full, prefix_end)
+        // The encoded and decoded prefix lengths differ by one per full group.
+        output[3 * full] = last_first
+        if tail == 1 {
+            proof { assert input.len - 4 - (count - 1) == full }
+            return Written(count)
         }
-        decode_block(&input[4 * full..input.len], &mutable output[3 * full..count]);
+        output[3 * full + 1] = last_second
+        if tail == 2 {
+            proof { assert input.len - 4 - (count - 2) == full }
+            return Written(count)
+        }
+        output[3 * full + 2] = last_third
+        proof { assert input.len - 4 - (count - 3) == full }
         Written(count)
     }
 }

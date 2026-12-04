@@ -4,9 +4,10 @@
 // It must never be shortened by byte-range transformations.
 const PROOF_RANGE_FOLD: UnsignedWord = 3
 const PROOF_INLINE_FOLD_BOUNDS: UnsignedWord = 116
-// Zero cannot be a literal radix. It marks the fixed radix-sixteen ASCII
-// alphabet in parsed nodes and retained fold evidence.
+// Zero cannot be a literal radix. It marks a mapped ASCII alphabet in parsed
+// nodes and retained fold evidence. Bias zero selects hex; one selects Base64.
 const PROOF_FOLD_ASCII_HEX: UnsignedWord = 0
+const PROOF_FOLD_BASE64_BIAS: UnsignedWord = 1
 const PROOF_FOLD_FNV1A64: UnsignedWord = 1
 const PROOF_FNV1A64_SEED: UInt64 = 14695981039346656037
 const PROOF_FNV1A64_PRIME: UInt64 = 1099511628211
@@ -59,12 +60,13 @@ function parse_proof_fold(
         if accept(tokens, state, 2) == false or accept(tokens, state, ',') == false { return proof_invalid(state) }
         let bias = state[0]
         let hex = token_is(input, tokens, bias, &"ascii_hex")
-        let alphabet = if hex { 1 } else { 2 }
+        let base64 = token_is(input, tokens, bias, &"ascii_base64")
+        let alphabet = if hex or base64 { 1 } else { 2 }
         if accept(tokens, state, alphabet) == false or accept(tokens, state, ',') == false { return proof_invalid(state) }
         let radix = decimal_value(input, tokens, times)
-        if radix < 2 or (hex and radix != 16) { return proof_invalid(state) }
-        mode = if hex { PROOF_FOLD_ASCII_HEX } else { radix }
-        offset = if hex { 0 } else { decimal_value(input, tokens, bias) }
+        if radix < 2 or (hex and radix != 16) or (base64 and radix != 64) { return proof_invalid(state) }
+        mode = if hex or base64 { PROOF_FOLD_ASCII_HEX } else { radix }
+        offset = if base64 { PROOF_FOLD_BASE64_BIAS } else if hex { 0 } else { decimal_value(input, tokens, bias) }
     }
     let expected = parse_proof_expression(input, tokens, state, 0)
     if expected.sort != 1 or accept(tokens, state, ')') == false { return proof_invalid(state) }
@@ -138,14 +140,14 @@ function proof_fold_holds(
     false
 }
 
-function proof_hex_digit_case(
-    byte: UnsignedWord, digit: UnsignedWord, low: UnsignedWord, high: UnsignedWord, bias: UnsignedWord,
+function proof_mapped_digit_case(
+    byte: UnsignedWord, digit: UnsignedWord, low: UnsignedWord, high: UnsignedWord, bias: UnsignedWord, negative: Bool,
     engine: &mutable Slice<UnsignedWord>,
 ) -> UnsignedWord effects { read(engine), write(engine) } {
     let lower = proof_compare(35, byte, proof_term_constant(low, engine), engine)
     let upper = proof_compare(33, byte, proof_term_constant(high, engine), engine)
     let offset = proof_term_constant(bias, engine)
-    let expected = proof_term_arithmetic(21, byte, offset, engine)
+    let expected = proof_term_arithmetic(if negative { 20 } else { 21 }, byte, offset, engine)
     let equal = proof_compare(30, digit, expected, engine)
     proof_predicate_combine(40, proof_predicate_combine(40, lower, upper, engine), equal, engine)
 }
@@ -159,9 +161,9 @@ function proof_hex_digit_holds(
     expanded: Bool,
 ) -> Bool effects { read(flow), read(engine), write(engine) } {
     if byte == 0 or digit == 0 { return false }
-    let decimal = proof_hex_digit_case(byte, digit, 48, 57, 48, engine)
-    let upper = proof_hex_digit_case(byte, digit, 65, 70, 55, engine)
-    let lower = proof_hex_digit_case(byte, digit, 97, 102, 87, engine)
+    let decimal = proof_mapped_digit_case(byte, digit, 48, 57, 48, false, engine)
+    let upper = proof_mapped_digit_case(byte, digit, 65, 70, 55, false, engine)
+    let lower = proof_mapped_digit_case(byte, digit, 97, 102, 87, false, engine)
     let letters = proof_predicate_combine(41, upper, lower, engine)
     let goal = proof_predicate_combine(41, decimal, letters, engine)
     if expanded {
@@ -170,6 +172,32 @@ function proof_hex_digit_holds(
             false, PROOF_HEX_VALUE_PATH_LIMIT)
     }
     proof_establish(flow, goal, true, engine)
+}
+
+function proof_base64_digit_holds(byte: UnsignedWord, digit: UnsignedWord, flow: &Slice<UnsignedWord>,
+    engine: &mutable Slice<UnsignedWord>, expanded: Bool) -> Bool effects { read(flow), read(engine), write(engine) } {
+    if byte == 0 or digit == 0 { return false }
+    let upper = proof_mapped_digit_case(byte, digit, 65, 90, 65, false, engine)
+    let lower = proof_mapped_digit_case(byte, digit, 97, 122, 71, false, engine)
+    let number = proof_mapped_digit_case(byte, digit, 48, 57, 4, true, engine)
+    let plus = proof_mapped_digit_case(byte, digit, 43, 43, 19, true, engine)
+    let slash = proof_mapped_digit_case(byte, digit, 47, 47, 16, true, engine)
+    let letters = proof_predicate_combine(41, upper, lower, engine)
+    let signs = proof_predicate_combine(41, plus, slash, engine)
+    let goal = proof_predicate_combine(41, proof_predicate_combine(41, number, letters, engine), signs, engine)
+    if expanded {
+        let base = proof_fact_base(flow)
+        return proof_prove_with_path_limit(goal, true, &flow[base..base + flow[3]], flow, engine,
+            false, PROOF_HEX_VALUE_PATH_LIMIT)
+    }
+    proof_establish(flow, goal, true, engine)
+}
+
+function proof_explicit_alphabet_digit(bias: UnsignedWord, byte: UnsignedWord, digit: UnsignedWord,
+    flow: &Slice<UnsignedWord>, engine: &mutable Slice<UnsignedWord>, expanded: Bool) -> Bool
+    effects { read(flow), read(engine), write(engine) } {
+    if bias == PROOF_FOLD_BASE64_BIAS { return proof_base64_digit_holds(byte, digit, flow, engine, expanded) }
+    proof_hex_digit_holds(byte, digit, flow, engine, expanded)
 }
 
 function proof_fold_fact(
@@ -226,13 +254,13 @@ function proof_fold_append(
     if index == 0 or count == 0 { return false }
     let last = proof_bytes_read(pointer, index, 8, flow, engine, false)
     let hex = values.radix == PROOF_FOLD_ASCII_HEX
-    let scale = proof_term_constant(if hex { 16 } else { values.radix }, engine)
+    let scale = proof_term_constant(if hex { if values.bias == PROOF_FOLD_BASE64_BIAS { 64 } else { 16 } } else { values.radix }, engine)
     let mutable digit: UnsignedWord = 0
     if hex {
         let zero = proof_term_constant(0, engine)
         if proof_bytes_compare(30, count, zero, flow, engine) {
             let product = proof_term_arithmetic(22, values.initial, scale, engine)
-            return proof_hex_digit_holds(last, proof_term_arithmetic(21, values.expected, product, engine), flow, engine, expanded_hex)
+            return proof_explicit_alphabet_digit(values.bias, last, proof_term_arithmetic(21, values.expected, product, engine), flow, engine, expanded_hex)
         }
     } else {
         let bias = proof_term_constant(values.bias, engine)
@@ -260,7 +288,7 @@ function proof_fold_append(
                 let product = proof_term_arithmetic(22, engine[row + 1], scale, engine)
                 if hex {
                     let recovered = proof_term_arithmetic(21, values.expected, product, engine)
-                    if proof_hex_digit_holds(last, recovered, flow, engine, expanded_hex) { return true }
+                    if proof_explicit_alphabet_digit(values.bias, last, recovered, flow, engine, expanded_hex) { return true }
                 } else {
                     let expected = proof_term_arithmetic(20, product, digit, engine)
                     if proof_bytes_compare(30, expected, values.expected, flow, engine) { return true }

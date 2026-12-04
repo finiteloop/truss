@@ -317,14 +317,14 @@ record PackageAffineGhost { id: UnsignedWord, slots: UnsignedWord, current: Bool
 function package_affine_readonly_byte_scope(state: &Slice<UnsignedWord>, id: UnsignedWord)
     -> Bool effects { read(state) } {
     let signature = function_record(id)
-    if state[signature + 5] >= 8 or package_affine_writes(state, id) { return false }
+    if state[signature + 5] >= 8 { return false }
     let mutable seen = false
     let mutable parameter: UnsignedWord = 0
     while parameter < state[signature + 1] {
         let ty = state[signature + 8 + parameter]
         if slice_type(ty) {
-            if mutable_borrow(ty) or package_affine_slice_element(state, ty) != 8 { return false }
-            seen = true
+            if package_affine_slice_element(state, ty) != 8 { return false }
+            if mutable_borrow(ty) == false { seen = true }
         } else if package_affine_scalar(ty) == false { return false };
         parameter = parameter + 1
     }
@@ -509,7 +509,8 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
         }
     }
     if op == PROOF_LOGIC_INSTANTIATE {
-        if package_affine_scoped_owner_product(state, function_record(scope.id)) {
+        if package_affine_scoped_owner_product(state, function_record(scope.id))
+            or package_affine_readonly_byte_scope(state, scope.id) {
             let choice = PackageAffineScopeAction { formula: a, argument: b, first: first, depth: depth, witness: false }
             return package_affine_scoped_witness_plan(state, plan, scope, &choice)
         }
@@ -568,6 +569,10 @@ function package_affine_ghost(state: &Slice<UnsignedWord>, plan: &mutable Slice<
         if scope.bound and a != 0 and a <= PROOF_LOGIC_BINDER_LIMIT
             and package_affine_scoped_owner_product(state, function_record(scope.id)) {
             return package_affine_instruction(plan, first, PACKAGE_AFFINE_RECORD_BINDING, a)
+        }
+        // A projected immutable-byte instance uses the checked local witness.
+        if scope.bound and scope.projected and a == 1 and package_affine_readonly_byte_scope(state, scope.id) {
+            return package_affine_instruction(plan, first, PACKAGE_AFFINE_RECORD_BINDING, 1)
         }
         if scope.bound == false or a != 1 { return 0 }
         return package_affine_instruction(plan, first, PACKAGE_AFFINE_RECORD_BINDING, 0)

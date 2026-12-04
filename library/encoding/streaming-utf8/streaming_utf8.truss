@@ -61,28 +61,276 @@ contract StreamingUtf8 {
         }
 
     // Examined includes the rejected byte when the first malformed byte stops a chunk.
+    // Give the count through the first malformed byte. Zero means the suffix was accepted.
+    model function first_failure(input: Seq<UInt8>, at: UInt64, end: UInt64, byte: UInt8,
+        remaining: UInt8, lower: UInt8, upper: UInt8) -> UInt64
+        requires at < end and end <= input.len and remaining <= 3
+        decreases end - at
+    {
+        if remaining > 0 {
+            if byte < lower {
+                at + 1
+            } else {
+                if byte > upper {
+                    at + 1
+                } else {
+                    if at + 1 == end {
+                        0
+                    } else {
+                        first_failure(input, at + 1, end, input[at + 1], remaining - 1, 128, 191)
+                    }
+                }
+            }
+        } else {
+            if byte < 128 {
+                if at + 1 == end {
+                    0
+                } else {
+                    first_failure(input, at + 1, end, input[at + 1], 0, 128, 191)
+                }
+            } else {
+                if byte < 194 {
+                    at + 1
+                } else {
+                    if byte <= 223 {
+                        if at + 1 == end {
+                            0
+                        } else {
+                            first_failure(input, at + 1, end, input[at + 1], 1, 128, 191)
+                        }
+                    } else {
+                        if byte == 224 {
+                            if at + 1 == end {
+                                0
+                            } else {
+                                first_failure(input, at + 1, end, input[at + 1], 2, 160, 191)
+                            }
+                        } else {
+                            if byte == 237 {
+                                if at + 1 == end {
+                                    0
+                                } else {
+                                    first_failure(input, at + 1, end, input[at + 1], 2, 128, 159)
+                                }
+                            } else {
+                                if byte <= 239 {
+                                    if at + 1 == end {
+                                        0
+                                    } else {
+                                        first_failure(input, at + 1, end, input[at + 1], 2, 128, 191)
+                                    }
+                                } else {
+                                    if byte == 240 {
+                                        if at + 1 == end {
+                                            0
+                                        } else {
+                                            first_failure(input, at + 1, end, input[at + 1], 3, 144, 191)
+                                        }
+                                    } else {
+                                        if byte <= 243 {
+                                            if at + 1 == end {
+                                                0
+                                            } else {
+                                                first_failure(input, at + 1, end, input[at + 1], 3, 128, 191)
+                                            }
+                                        } else {
+                                            if byte == 244 {
+                                                if at + 1 == end {
+                                                    0
+                                                } else {
+                                                    first_failure(input, at + 1, end, input[at + 1], 3, 128, 143)
+                                                }
+                                            } else {
+                                                at + 1
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Encode the final cursor of an accepted suffix as one of the finite cursor states.
+    model function final_state(input: Seq<UInt8>, at: UInt64, end: UInt64, byte: UInt8,
+        remaining: UInt8, lower: UInt8, upper: UInt8) -> UInt8
+        requires at < end and end <= input.len and remaining <= 3
+        decreases end - at
+    {
+        if remaining > 0 {
+            if byte < lower {
+                0
+            } else {
+                if byte > upper {
+                    0
+                } else {
+                    if at + 1 == end {
+                        remaining - 1
+                    } else {
+                        final_state(input, at + 1, end, input[at + 1], remaining - 1, 128, 191)
+                    }
+                }
+            }
+        } else {
+            if byte < 128 {
+                if at + 1 == end {
+                    0
+                } else {
+                    final_state(input, at + 1, end, input[at + 1], 0, 128, 191)
+                }
+            } else {
+                if byte < 194 {
+                    0
+                } else {
+                    if byte <= 223 {
+                        if at + 1 == end {
+                            1
+                        } else {
+                            final_state(input, at + 1, end, input[at + 1], 1, 128, 191)
+                        }
+                    } else {
+                        if byte == 224 {
+                            if at + 1 == end {
+                                4
+                            } else {
+                                final_state(input, at + 1, end, input[at + 1], 2, 160, 191)
+                            }
+                        } else {
+                            if byte == 237 {
+                                if at + 1 == end {
+                                    5
+                                } else {
+                                    final_state(input, at + 1, end, input[at + 1], 2, 128, 159)
+                                }
+                            } else {
+                                if byte <= 239 {
+                                    if at + 1 == end {
+                                        2
+                                    } else {
+                                        final_state(input, at + 1, end, input[at + 1], 2, 128, 191)
+                                    }
+                                } else {
+                                    if byte == 240 {
+                                        if at + 1 == end {
+                                            6
+                                        } else {
+                                            final_state(input, at + 1, end, input[at + 1], 3, 144, 191)
+                                        }
+                                    } else {
+                                        if byte <= 243 {
+                                            if at + 1 == end {
+                                                3
+                                            } else {
+                                                final_state(input, at + 1, end, input[at + 1], 3, 128, 191)
+                                            }
+                                        } else {
+                                            if byte == 244 {
+                                                if at + 1 == end {
+                                                    7
+                                                } else {
+                                                    final_state(input, at + 1, end, input[at + 1], 3, 128, 143)
+                                                }
+                                            } else {
+                                                0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Relate the model state to the three fields of the public cursor.
+    model predicate cursor_fields(state: UInt8, remaining: UInt8, lower: UInt8, upper: UInt8) {
+        if state <= 3 { remaining == state and lower == 128 and upper == 191 }
+        else {
+            if state == 4 { remaining == 2 and lower == 160 and upper == 191 }
+            else {
+                if state == 5 { remaining == 2 and lower == 128 and upper == 159 }
+                else {
+                    if state == 6 { remaining == 3 and lower == 144 and upper == 191 }
+                    else { state == 7 and remaining == 3 and lower == 128 and upper == 143 }
+                }
+            }
+        }
+    }
+
     function accept_chunk(cursor: Utf8Cursor, input: &Slice<UInt8>) -> Utf8ChunkStep
-        effects { read(input) }
-        requires cursor.remaining <= 3
-        ensures result.cursor.remaining <= 3 and result.examined <= input.len
-            and (if result.malformed {
-                result.examined > 0 and result.cursor.remaining == 0 and result.cursor.lower == 128 and result.cursor.upper == 191
-            } else { result.examined == input.len })
-        and calls(accept) == to_natural(result.examined)
-        and calls(accept) + 1 <= to_natural(input.len) + 1
-        and (if input.len == 0 { result.cursor.remaining == cursor.remaining
-                and result.cursor.lower == cursor.lower and result.cursor.upper == cursor.upper } else { true })
-        and (if result.examined > 0 {
-            (result.cursor.lower == 128 and result.cursor.upper == 191)
-                or (result.cursor.lower == 144 and result.cursor.upper == 191
-                        and input[result.examined - 1] == 240 and result.cursor.remaining == 3)
-                or (result.cursor.lower == 160 and result.cursor.upper == 191
-                        and input[result.examined - 1] == 224 and result.cursor.remaining == 2)
-                or (result.cursor.lower == 128 and result.cursor.upper == 143
-                        and input[result.examined - 1] == 244 and result.cursor.remaining == 3)
-                or (result.cursor.lower == 128 and result.cursor.upper == 159
-                        and input[result.examined - 1] == 237 and result.cursor.remaining == 2)
-        } else { true })
+        effects { read(input) } requires cursor.remaining <= 3
+        ensures (result.cursor.remaining <= 3 and result.examined <= input.len
+                and (if result.malformed {
+                    result.examined > 0 and result.cursor.remaining == 0 and result.cursor.lower == 128 and result.cursor.upper == 191
+                } else { result.examined == input.len })
+                and (if input.len > 0 {
+                    if (if cursor.remaining == 0 {
+                        input[0] >= 128 and (input[0] < 194 or input[0] > 244)
+                    } else { input[0] < cursor.lower or input[0] > cursor.upper }) {
+                        result.malformed and result.examined == 1
+                    } else { if result.malformed { result.examined > 1 } else { true } }
+                } else { true })
+                and (if input.len == 1 and result.malformed == false {
+                    if cursor.remaining == 0 {
+                        if input[0] < 128 {
+                            result.cursor.remaining == 0 and result.cursor.lower == 128 and result.cursor.upper == 191
+                        } else {
+                            input[0] >= 194 and input[0] <= 244
+                                and (if input[0] <= 223 { result.cursor.remaining == 1 }
+                                    else { if input[0] <= 239 { result.cursor.remaining == 2 } else { result.cursor.remaining == 3 } })
+                                and (if input[0] == 224 { result.cursor.lower == 160 }
+                                    else { if input[0] == 240 { result.cursor.lower == 144 } else { result.cursor.lower == 128 } })
+                                and (if input[0] == 237 { result.cursor.upper == 159 }
+                                    else { if input[0] == 244 { result.cursor.upper == 143 } else { result.cursor.upper == 191 } })
+                        }
+                    } else {
+                        input[0] >= cursor.lower and input[0] <= cursor.upper
+                            and result.cursor.remaining + 1 == cursor.remaining
+                            and result.cursor.lower == 128 and result.cursor.upper == 191
+                    }
+                } else { true })
+                and calls(accept) == to_natural(result.examined)
+                and calls(accept) + 1 <= to_natural(input.len) + 1
+                and (if input.len == 0 { result.cursor.remaining == cursor.remaining
+                        and result.cursor.lower == cursor.lower and result.cursor.upper == cursor.upper } else { true })
+                and (if result.examined > 0 {
+                    (result.cursor.lower == 128 and result.cursor.upper == 191)
+                        or (result.cursor.lower == 144 and result.cursor.upper == 191
+                                and input[result.examined - 1] == 240 and result.cursor.remaining == 3)
+                        or (result.cursor.lower == 160 and result.cursor.upper == 191
+                                and input[result.examined - 1] == 224 and result.cursor.remaining == 2)
+                        or (result.cursor.lower == 128 and result.cursor.upper == 143
+                                and input[result.examined - 1] == 244 and result.cursor.remaining == 3)
+                        or (result.cursor.lower == 128 and result.cursor.upper == 159
+                                and input[result.examined - 1] == 237 and result.cursor.remaining == 2)
+                } else { true }))
+        and (result.cursor.remaining <= 3 and result.examined <= input.len
+                and calls(accept) == to_natural(result.examined)
+                and (if result.malformed {
+                    input.len > 0 and result.examined > 0 and first_failure(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == result.examined
+                        and result.cursor.remaining == 0 and result.cursor.lower == 128 and result.cursor.upper == 191
+                } else {
+                    result.examined == input.len
+                        and (if input.len == 0 { result.cursor.remaining == cursor.remaining and result.cursor.lower == cursor.lower
+                                and result.cursor.upper == cursor.upper }
+                            else { first_failure(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 0
+                                    and (if result.cursor.lower == 160 {
+                                        result.cursor.remaining == 2 and result.cursor.upper == 191 and final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 4
+                                    } else { if result.cursor.upper == 159 {
+                                        result.cursor.remaining == 2 and result.cursor.lower == 128 and final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 5
+                                    } else { if result.cursor.lower == 144 {
+                                        result.cursor.remaining == 3 and result.cursor.upper == 191 and final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 6
+                                    } else { if result.cursor.upper == 143 {
+                                        result.cursor.remaining == 3 and result.cursor.lower == 128 and final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == 7
+                                    } else {
+                                        result.cursor.lower == 128 and result.cursor.upper == 191 and final_state(snapshot(input), 0, input.len, input[0], cursor.remaining, cursor.lower, cursor.upper) == result.cursor.remaining
+                        } } } }) })
+        }))
         terminates
 
     // At a scalar boundary, accept an ASCII byte or a strict UTF-8 lead.

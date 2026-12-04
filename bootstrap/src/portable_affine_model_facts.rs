@@ -746,7 +746,8 @@ pub(super) fn readonly_lemma(
 }
 
 pub(super) fn readonly_byte_scope(path: &Path, entry: &[Value]) -> bool {
-    // Use only bytes whose entry view stays immutable for the whole proof.
+    // A disjoint output can be present without contributing a view to the claim.
+    // Resolving a snapshot still requires an immutable entry backing.
     let mut seen = false;
     entry.iter().all(|value| match value {
         Value::Scalar(_) => true,
@@ -754,6 +755,7 @@ pub(super) fn readonly_byte_scope(path: &Path, entry: &[Value]) -> bool {
             seen = true;
             true
         }
+        Value::Slice(view) if view.mutable && view.element == Ty::Unsigned(8) => true,
         _ => false,
     }) && seen
 }

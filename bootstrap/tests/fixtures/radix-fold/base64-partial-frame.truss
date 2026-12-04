@@ -1,0 +1,17 @@
+function change_last_byte(before: &Slice<UInt8>, after: &Slice<UInt8>, output: &mutable Slice<UInt8>) -> ()
+    effects { read(before), read(after), write(output) }
+    requires before.len == 4 and after.len == 4 and output.len == 3
+    requires forall(group, 1, radix_fold(before, 4 * group, 4 * group + 4, 0, 64, ascii_base64,
+        65536 * to_natural(output[3 * group]) + 256 * to_natural(output[3 * group + 1]) + to_natural(output[3 * group + 2])))
+    requires radix_fold(after, 0, 4, 0, 64, ascii_base64,
+        65536 * to_natural(output[0]) + 256 * to_natural(output[1]) + 7)
+    terminates
+{
+    output[2] = 7
+    proof {
+        assert forall(group, 1, radix_fold(after, 4 * group, 4 * group + 4, 0, 64, ascii_base64,
+            65536 * to_natural(output[3 * group]) + 256 * to_natural(output[3 * group + 1]) + to_natural(output[3 * group + 2])))
+    }
+}
+
+function main() -> UInt8 { 0 }

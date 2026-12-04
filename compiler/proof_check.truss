@@ -2146,7 +2146,9 @@ function proof_apply_call(
     if erased_result != 0 and proof_assume_erased_capture(erased_result, parser, &mutable callee, engine, false) == false {
         return false
     }
-    if proof_call_guarantee(ensures_node, parser, flow, &mutable callee, engine, 0) == false { return false }
+    let clauses = package_composed_split(parser, ensures_node)
+    let scalar = if clauses.ordinary != 0 { clauses.ordinary } else { ensures_node }
+    if proof_call_guarantee(scalar, parser, flow, &mutable callee, engine, 0) == false { return false }
     if flow[PROOF_TRACK_BYTES] == 0 and erased_result == 0 { return true }
     let before_bounds = callee[3]
     let previous_import = engine[PROOF_IMPORT_VERIFIED_LOGIC]
@@ -2155,7 +2157,13 @@ function proof_apply_call(
     engine[PROOF_IMPORT_VERIFIED_LOGIC] =
     if engine[PROOF_PRUNE_LOGICAL_BRANCHES] >= PROOF_SEARCH_ADMITTED_ROWS
         and proof_needs_check(words, parser, id) { 1 } else { 0 }
-    let imported = proof_assume_contents(ensures_node, parser, &mutable callee, engine)
+    let imported = if clauses.ordinary == 0 {
+        proof_assume_contents(ensures_node, parser, &mutable callee, engine)
+    } else {
+        proof_assume_contents(clauses.ordinary, parser, &mutable callee, engine)
+            and (proof_uses_ranked_content(words, parser, flow[7]) == false
+                    or proof_logic_import_ranked(clauses.ranked, parser, &mutable callee, engine, 0, 0))
+    }
     engine[PROOF_IMPORT_VERIFIED_LOGIC] = previous_import
     if imported == false { return false }
     i = before_bounds
@@ -2871,6 +2879,34 @@ function proof_track_byte_contents(words: &Slice<UnsignedWord>, parser: &Slice<U
                     or parser[callee + PROOF_ERASED_RESULT] != 0 { return true }
             }
         }
+        at = at + 4
+    }
+    false
+}
+
+// Ordinary callees and callers can use the scalar group directly. A
+// caller that mentions ranked logic still receives the full contract.
+function proof_uses_ranked_content(words: &Slice<UnsignedWord>, parser: &Slice<UnsignedWord>, id: UnsignedWord)
+    -> Bool effects { read(words), read(parser) } {
+    let row = proof_function_row(parser, id)
+    if package_composed_has_ranked(parser, parser[row], 0)
+        or package_composed_has_ranked(parser, parser[row + 1], 0) { return true }
+    let end = parser[row + 7]
+    let mutable at = parser[row + 4] + 4
+    while at < end {
+        if words[at] == PROOF_ASSERT_INSTRUCTION and package_composed_has_ranked(parser, words[at + 1], 0) { return true }
+        if words[at] == PROOF_LOOP_INSTRUCTION {
+            let metadata = words[at + 3]
+            let mutable clause = parser[metadata]
+            let mutable count: UnsignedWord = 0
+            while clause != 0 {
+                if clause > parser[PARSER_PROOF_NODE_COUNT] or count == SCOPED_LEMMA_DEPTH { return true }
+                let invariant_row = proof_node_row(parser, clause)
+                if package_composed_has_ranked(parser, parser[invariant_row + 1], 0) { return true }
+                clause = parser[invariant_row]
+                count = count + 1
+            }
+        };
         at = at + 4
     }
     false

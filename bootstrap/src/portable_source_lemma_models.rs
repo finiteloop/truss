@@ -225,7 +225,7 @@ impl Checker<'_, '_> {
         Ok(Value::Model(call))
     }
 
-    pub(super) fn unfold_ranked(&mut self, scope: &Scope, formula: Formula) -> Check<Scope> {
+    pub(super) fn unfold_ranked(&mut self, scope: &Scope, formula: Formula) -> Check<Vec<Scope>> {
         self.source.ranked_imports.ok_or(OUTSIDE)?;
         let Formula::Compare(Comparison::Equal, Value::Model(application), _) = formula else {
             return Err(OUTSIDE.into());
@@ -254,7 +254,8 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        self.unfold_ranked_branch(&source, &arguments, scope, &call, &definition.body)
+        let split = scope.next_call != 0;
+        self.unfold_ranked_branch(&source, &arguments, scope, &call, &definition.body, split)
     }
 
     fn unfold_ranked_branch(
@@ -264,7 +265,8 @@ impl Checker<'_, '_> {
         mut scope: Scope,
         call: &Value,
         expression: &RankedExpression,
-    ) -> Check<Scope> {
+        split: bool,
+    ) -> Check<Vec<Scope>> {
         self.step()?;
         match expression {
             RankedExpression::Term(term) => {
@@ -274,13 +276,29 @@ impl Checker<'_, '_> {
                 let result = source.quantified_value(term, arguments, 0)?;
                 let value = self.model_word(&scope, result, application.width)?;
                 scope.remember(compare(Comparison::Equal, call.clone(), value));
-                Ok(scope)
+                Ok(vec![scope])
             }
             RankedExpression::If(guard, yes, no) => {
                 let guard = source.quantified(guard, arguments, 0)?;
-                let truth = self.decide(&scope, &guard).ok_or(OUTSIDE)?;
-                let branch = if truth { yes } else { no };
-                self.unfold_ranked_branch(source, arguments, scope, call, branch)
+                if let Some(truth) = self.decide(&scope, &guard) {
+                    let branch = if truth { yes } else { no };
+                    return self
+                        .unfold_ranked_branch(source, arguments, scope, call, branch, split);
+                }
+                if !split {
+                    return Err(OUTSIDE.into());
+                }
+                let mut paths = Vec::new();
+                for (truth, branch) in [(true, yes), (false, no)] {
+                    for path in self.when(&scope, &guard, truth)? {
+                        paths.extend(
+                            self.unfold_ranked_branch(
+                                source, arguments, path, call, branch, split,
+                            )?,
+                        );
+                    }
+                }
+                Ok(paths)
             }
         }
     }

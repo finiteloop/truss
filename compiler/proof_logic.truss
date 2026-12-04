@@ -847,6 +847,40 @@ function proof_logic_publish(
     proof_logic_fact(flow, condition, true)
 }
 
+// Publish only the model-bearing leaves of a verified return group.
+// The guards are ordinary call-frame expressions, so evaluating them does
+// not require unfolding the exported model on either branch.
+function proof_logic_import_ranked(node: UnsignedWord, parser: &Slice<UnsignedWord>, flow: &mutable Slice<UnsignedWord>,
+    engine: &mutable Slice<UnsignedWord>, guard: UnsignedWord, depth: UnsignedWord)
+    -> Bool effects { host_io, read(parser), read(flow), write(flow), read(engine), write(engine) } {
+    if depth >= SCOPED_LEMMA_DEPTH { return false }
+    if package_composed_has_ranked(parser, node, 0) == false { return true }
+    let row = proof_node_row(parser, node)
+    let kind = parser[row]
+    if kind == PROOF_LOGIC_TERM_CLAIM {
+        return proof_logic_import_ranked(parser[row + 1], parser, flow, engine, guard, depth + 1)
+    }
+    if kind == 40 or kind == PROOF_BYTES_AND {
+        return proof_logic_import_ranked(parser[row + 1], parser, flow, engine, guard, depth + 1)
+            and proof_logic_import_ranked(parser[row + 2], parser, flow, engine, guard, depth + 1)
+    }
+    if (kind == PROOF_IF or kind == PROOF_BYTES_IF) and package_composed_has_ranked(parser, parser[row + 1], 0) == false {
+        let condition = proof_as_predicate(proof_expression(parser[row + 1], parser, &flow, engine, false), engine)
+        if condition != 0 {
+            let opposite = proof_predicate_negate(condition, engine)
+            let when_true = if guard == 0 { condition } else { proof_predicate_combine(40, guard, condition, engine) }
+            let when_false = if guard == 0 { opposite } else { proof_predicate_combine(40, guard, opposite, engine) }
+            return when_true != 0 and when_false != 0
+                and proof_logic_import_ranked(parser[row + 2], parser, flow, engine, when_true, depth + 1)
+                and proof_logic_import_ranked(parser[row + 3], parser, flow, engine, when_false, depth + 1)
+        }
+    }
+    let empty: [UnsignedWord; 1] = [0]
+    let claim = proof_logic_close(node, &empty[0..0], parser, &flow, engine)
+    if claim == 0 { return engine[PROOF_FAILURE_KIND] == 0 }
+    proof_logic_record(claim, flow, engine, guard)
+}
+
 function proof_logic_check_closed(
     node: UnsignedWord, flow: &mutable Slice<UnsignedWord>,
     engine: &mutable Slice<UnsignedWord>, prove: Bool,

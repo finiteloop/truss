@@ -434,7 +434,8 @@ function package_model_entails(rows: &mutable Slice<UnsignedWord>, symbols: Unsi
     -> Bool effects { read(rows), write(rows), read(world) } {
     if depth >= SCOPED_LEMMA_DEPTH { return false }
     if premise == goal { return true }
-    if package_affine_has_word_frame(world, frame) or world[PACKAGE_AFFINE_SCOPED_OWNER] != 0 {
+    if package_affine_has_word_frame(world, frame) or world[PACKAGE_AFFINE_SCOPED_OWNER] != 0
+        or world[PACKAGE_AFFINE_READONLY_MODEL] != 0 and package_model_get(world, frame, goal).kind == PROOF_LOGIC_FORALL {
         let checkpoint = rows[PACKAGE_AFFINE_COUNT]
         let same = package_model_congruent(rows, symbols, world, frame, premise, goal, depth)
         rows[PACKAGE_AFFINE_COUNT] = checkpoint

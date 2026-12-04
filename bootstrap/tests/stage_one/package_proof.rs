@@ -7276,7 +7276,10 @@ contract Endpoint {
 fn both_compilers_replay_two_distinct_foreign_owners() {
     let fixture = Fixture::new();
     let self_hosted = fixture.stage_one();
-    let compilers = [Path::new(env!("CARGO_BIN_EXE_truss")), self_hosted.as_path()];
+    let compilers = [
+        Path::new(env!("CARGO_BIN_EXE_truss")),
+        self_hosted.as_path(),
+    ];
     let library_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let author = fixture.0.join("foreign-pair");
     let contract = author.join("packages/example/foreign-pair/1.0.0");
@@ -12984,6 +12987,65 @@ fn both_compilers_replay_whole_private_byte_frames() {
 }
 
 #[test]
+fn both_compilers_frame_readonly_rows_at_a_byte_writer_call() {
+    const CONTRACT: &str = include_str!("../fixtures/mixed-byte-writer/contract.truss");
+    const PROVIDER: &str = include_str!("../fixtures/mixed-byte-writer/provider.truss");
+    let fixture = Fixture::new();
+    let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));
+    let self_hosted = fixture.stage_one();
+    let compilers = [bootstrap, self_hosted.as_path()];
+    let package = fixture.0.join("mixed-byte-writer");
+    let contract = package.join("packages/example/row-byte/1.0.0");
+    fs::create_dir_all(&contract).unwrap();
+    fs::write(
+        contract.join("package.truss"),
+        "package \"example/row-byte\" {}\n",
+    )
+    .unwrap();
+    fs::write(contract.join("contract.truss"), CONTRACT).unwrap();
+    fs::write(
+        package.join("package.truss"),
+        r#"package "example/inline-row-byte" {
+    requires RowsToBytes from "example/row-byte" version "1.0.0"
+}
+"#,
+    )
+    .unwrap();
+    let source = package.join("provider.truss");
+    fs::write(&source, PROVIDER).unwrap();
+    let command = |tool: &Path, directory: &Path, args: &[&str]| {
+        bounded_output(
+            Command::new(tool)
+                .env("PATH", "/nonexistent")
+                .current_dir(directory)
+                .args(args),
+        )
+    };
+    succeed(command(bootstrap, &contract, &["lock", "--offline"]));
+    succeed(command(bootstrap, &contract, &["proof", "update"]));
+    succeed(command(bootstrap, &package, &["lock", "--offline"]));
+    for compiler in compilers {
+        succeed(command(compiler, &package, &["proof", "update"]));
+        for reader in compilers {
+            succeed(command(reader, &package, &["proof", "check"]));
+        }
+        fs::remove_file(package.join("package.proof")).unwrap();
+    }
+
+    let stale_output = PROVIDER.replace(
+        "            assert count <= 1\n",
+        "            assert count <= 1\n            assert scratch[0] == 19\n",
+    );
+    fs::write(&source, stale_output).unwrap();
+    for compiler in compilers {
+        assert_rejected(
+            &command(compiler, &package, &["proof", "update"]),
+            &["package.proof", "encode"],
+        );
+    }
+}
+
+#[test]
 fn both_compilers_replay_first_match_from_a_checked_locator() {
     let fixture = Fixture::new();
     let self_hosted = fixture.stage_one();
@@ -17197,6 +17259,57 @@ fn both_compilers_replay_checked_ranked_word_loops() {
             );
             assert_eq!(fs::read(&proof).unwrap(), accepted);
         }
+    }
+}
+
+#[test]
+fn both_compilers_check_loop_assignments_in_ranked_match_arms() {
+    const CONTRACT: &str = include_str!("../fixtures/ranked-match-assignments/contract.truss");
+    const PROVIDER: &str = include_str!("../fixtures/ranked-match-assignments/provider.truss");
+    let fixture = Fixture::new();
+    let bootstrap = Path::new(env!("CARGO_BIN_EXE_truss"));
+    let host = fixture.stage_one();
+    let compilers = [bootstrap, host.as_path()];
+    let owner = fixture.0.join("ranked-match");
+    let contract = owner.join("packages/example/ranked-match/1.0.0");
+    fs::create_dir_all(&contract).unwrap();
+    fs::write(
+        contract.join("package.truss"),
+        "package \"example/ranked-match\" {}\n",
+    )
+    .unwrap();
+    fs::write(contract.join("contract.truss"), CONTRACT).unwrap();
+    fs::write(
+        owner.join("package.truss"),
+        "package \"example/inline-ranked-match\" { requires RankedMatch from \"example/ranked-match\" version \"1.0.0\" }\n",
+    )
+    .unwrap();
+    let source = owner.join("provider.truss");
+    fs::write(&source, PROVIDER).unwrap();
+    let command = |tool: &Path, directory: &Path, args: &[&str]| {
+        bounded_output(Command::new(tool).current_dir(directory).args(args))
+    };
+    succeed(command(bootstrap, &contract, &["lock", "--offline"]));
+    succeed(command(bootstrap, &contract, &["proof", "update"]));
+    succeed(command(bootstrap, &owner, &["lock", "--offline"]));
+    for writer in compilers {
+        succeed(command(writer, &owner, &["proof", "update"]));
+        for reader in compilers {
+            succeed(command(reader, &owner, &["proof", "check"]));
+        }
+        fs::remove_file(owner.join("package.proof")).unwrap();
+    }
+
+    // The selected arm now increments a loop-carried local past the bound.
+    let assignment = "value = step.byte";
+    assert_eq!(PROVIDER.matches(assignment).count(), 1);
+    fs::write(
+        &source,
+        PROVIDER.replace(assignment, "value = value + step.byte"),
+    )
+    .unwrap();
+    for writer in compilers {
+        assert_rejected(&command(writer, &owner, &["proof", "update"]), &["sample"]);
     }
 }
 

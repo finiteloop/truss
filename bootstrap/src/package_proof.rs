@@ -23,7 +23,9 @@ use crate::{
     native,
     package::{Coordinate, Inputs, Loaded, LoadedBinding, PublishedContract},
     package_lowering::{self, Lowering},
-    portable_affine, portable_control, portable_logic, portable_storage, syntax,
+    portable_affine, portable_control, portable_logic, portable_storage,
+    proof::Predicate,
+    syntax,
     target::Target,
 };
 
@@ -1277,10 +1279,43 @@ fn concrete_provider_claim(
     if let Some(subject) = imported_owner::subject(definition, program, function, source, callees) {
         return Ok((subject, Family::Checked));
     }
-    if let Ok(roots) = crate::elaborate::loop_obligations(
-        program, function, admitted, callees, false,
-    )
-    .or_else(|_| crate::elaborate::loop_obligations(program, function, admitted, callees, true))
+    if let Some((_, Predicate::And(ordinary, ranked))) = &function.proof.ensures
+        && function.proof.writes.is_empty()
+        && !function.host_io
+        && !function.proof.stream_io
+        && !ordinary.contains_ranked_call()
+        && ranked.contains_ranked_call()
+        && function
+            .proof
+            .requires
+            .iter()
+            .all(|predicate| !predicate.contains_ranked_call())
+        && let Ok(ordinary_roots) = portable_affine::ordinary_fragment(
+            program,
+            function,
+            callees,
+            transfer_instances,
+            admitted,
+            ordinary,
+        )
+        && ordinary_roots.is_empty()
+        && let Ok(roots) = crate::elaborate::loop_obligations(
+            program,
+            function,
+            admitted,
+            callees,
+            false,
+            Some(ranked),
+        )
+    {
+        let subject = portable_affine::subject_for_judgments(definition, &function.name, &roots)?;
+        return Ok((subject, Family::Affine(roots)));
+    }
+    if let Ok(roots) =
+        crate::elaborate::loop_obligations(program, function, admitted, callees, false, None)
+            .or_else(|_| {
+                crate::elaborate::loop_obligations(program, function, admitted, callees, true, None)
+            })
     {
         let subject = portable_affine::subject_for_judgments(definition, &function.name, &roots)?;
         return Ok((subject, Family::Affine(roots)));

@@ -224,7 +224,7 @@ function scoped_forward_body(state: &Slice<UnsignedWord>, words: &Slice<Unsigned
                     &stack[0..top], &locals, &call)
             }
             let next = scoped_runtime_call(state, work, leaves, &mutable stack, &call, state[frame.signature + 7])
-            if next == 0 { return false }
+            if next == 0 or scoped_runtime_count_call(state, work, frame.signature, call.target, &mutable locals) == false { return false }
             top = next
             at = at + 4
         } else if operation == 3 or operation == 4 {
@@ -248,14 +248,20 @@ function scoped_forward_body(state: &Slice<UnsignedWord>, words: &Slice<Unsigned
             if operation == 5 {
                 if operand < parameters or operand >= locals.len
                     or (frame.mode == 0 or frame.mode == SCOPED_RUNTIME_WORD_STORE) and locals[operand] != 0
-                    or frame.mode != 0 and (operand >= SCOPED_RUNTIME_RESULT or scoped_lemma_word(words[at + 2]) == false)
+                    or frame.mode != 0 and (operand >= SCOPED_RUNTIME_RESULT
+                            or words[at + 2] != 0 and words[at + 2] != 1 and scoped_lemma_word(words[at + 2]) == false)
                 { return false }
                 let stored = stack[top - 1]
+                let width = words[at + 2]
+                if frame.mode != 0 and width == 0 {
+                    let tag = scoped_lemma_get(&work[0..SCOPED_LEMMA_SCOPE], stored)
+                    if work[SCOPED_RUNTIME_RANKED] == 0 or tag.kind != SCOPED_LEMMA_LITERAL or tag.a >= 8 { return false }
+                };
                 let scalar = if scoped_forward_total(&work[0..SCOPED_LEMMA_SCOPE], stored, 0) { stored }
                     else if frame.mode != 0 { scoped_lemma_defined_in(work, stored, leaves) } else { 0 }
                 if scalar == 0 { return false }
-                if frame.mode != 0 {
-                    if scoped_runtime_discharge_width(work, scalar, words[at + 2]) == false { return false }
+                if frame.mode != 0 and width != 0 {
+                    if scoped_runtime_discharge_width(work, scalar, width) == false { return false }
                 };
                 locals[operand] = scalar
             };
@@ -304,6 +310,18 @@ function scoped_forward_body(state: &Slice<UnsignedWord>, words: &Slice<Unsigned
                 proof_copy_flow(&mutable work[SCOPED_WORD_STORE_LOCALS..SCOPED_WORD_STORE_END], &locals)
                 let empty: [UnsignedWord; 1] = [0]
                 if scoped_lemma_assertion(state, frame.signature, work, operand, &empty[0..0], leaves, 0) == false { return false }
+            } else if frame.mode != 0 and state[row] == PROOF_RANKED_UNFOLD
+                and work[SCOPED_RUNTIME_CALL_INDEX] > 2 * SCOPED_RUNTIME_FIRST_INDEX {
+                if scoped_runtime_ranked_hint(state, row) == false or scoped_forward_expose(work, leaves) == false { return false }
+                let call = scoped_forward_capture(state, frame.signature, work, state[row + 1], &locals)
+                let checked = scoped_lemma_defined_in(work, call, leaves)
+                if call == 0 or checked == 0
+                    or scoped_model_word_width(&work[0..SCOPED_LEMMA_SCOPE], checked) != state[row + 3] { return false }
+                let following = ScopedForwardFrame { signature: frame.signature, next: at + 4,
+                    end: frame.end, guarantee: frame.guarantee, measure: frame.measure,
+                    depth: frame.depth + 1, mode: frame.mode, loop_marker: frame.loop_marker }
+                let branch = ScopedRuntimeUnfoldPath { call: checked, node: state[row + 2], width: state[row + 3], depth: 0 }
+                return scoped_runtime_unfold_continuation(state, words, work, &following, leaves, &stack[0..top], &locals, &branch)
             } else if state[row] == PROOF_LEMMA_APPLICATION {
                 let accepted = if frame.mode == 0 {
                     scoped_forward_induction(state, frame, work, row, &locals, leaves)

@@ -354,16 +354,19 @@ implementation NativeRootedZip of RootedZip {
         PreflightOutcome { complete: false, bytes: 0, status: status }
     }
 
-    const MEMBER_WORDS: UnsignedWord = 7
+    const MEMBER_WORDS: UnsignedWord = 8
     const PLAN_WORDS: UnsignedWord = MEMBER_WORDS * MEMBER_LIMIT
+    const SPAN_WORDS: UnsignedWord = 3 * MEMBER_LIMIT
 
-    private function remember_entry(fields: &mutable Slice<UnsignedWord>, entry: Z.Zip64Entry) -> ()
+    private function remember_entry(fields: &mutable Slice<UnsignedWord>, entry: Z.Zip64Entry,
+        central_at: UnsignedWord) -> ()
         imports Z = Zip64 effects { write(fields) }
         requires fields.len == MEMBER_WORDS
         requires entry.method == 0 or entry.method == 8
         ensures fields[0] == entry.name_start and fields[1] == entry.name_end
             and fields[2] == entry.data_start and fields[3] == entry.data_end
             and fields[4] == entry.size and fields[5] == entry.crc32 and fields[6] == entry.method
+            and fields[7] == central_at
         terminates
     {
         fields[0] = entry.name_start
@@ -373,6 +376,7 @@ implementation NativeRootedZip of RootedZip {
         fields[4] = entry.size
         fields[5] = UnsignedWord(entry.crc32)
         fields[6] = UnsignedWord(entry.method)
+        fields[7] = central_at
     }
 
     private function planned_entry(fields: &Slice<UnsignedWord>) -> Z.Zip64Entry
@@ -432,7 +436,7 @@ implementation NativeRootedZip of RootedZip {
             let progression = preflight_entry(archive, initial, cursor.at, item.entry, members, limits.components, scratch)
             if progression != RootedZipComplete { return preflight_failure(progression) }
             let at = members * MEMBER_WORDS
-            remember_entry(&mutable plan[at..at + MEMBER_WORDS], item.entry)
+            remember_entry(&mutable plan[at..at + MEMBER_WORDS], item.entry, cursor.at)
             total = total + item.entry.size
             members = members + 1
             cursor = item.rest
@@ -440,7 +444,76 @@ implementation NativeRootedZip of RootedZip {
         preflight_finish(archive, cursor, total)
     }
 
+    // Freeze the interval endpoints before checking any two records together.
+    private function resolve_plan_spans(archive: &Slice<UInt8>, directory: Z.Zip64Cursor, plan: &Slice<UnsignedWord>,
+        spans: &mutable Slice<UnsignedWord>, count: UnsignedWord) -> UnsignedWord
+        imports Z = Zip64 effects { read(archive), read(plan), write(spans) }
+        requires count <= MEMBER_LIMIT and plan.len == MEMBER_WORDS * count and spans.len == 3 * count
+        terminates
+    {
+        let mutable member: UnsignedWord = 0
+        while member < count invariant member <= count decreases count - member {
+            let at = member * MEMBER_WORDS
+            let local = Z.local_record_start(archive, plan[at + 7], directory)
+            if local.found == false { return 0 }
+            spans[member] = local.offset
+            spans[count + member] = plan[at + 2]
+            spans[2 * count + member] = plan[at + 3]
+            member = member + 1
+        }
+        1
+    }
+
+    private function check_earlier(starts: &Slice<UnsignedWord>, ends: &Slice<UnsignedWord>, later: UnsignedWord) -> UnsignedWord
+        effects { read(starts), read(ends) }
+        requires later < starts.len and later < ends.len
+        ensures if result == 1 { earlier_records(starts, ends, later, later) } else { true }
+        terminates
+    {
+        let candidate_start = starts[later]
+        let candidate_end = ends[later]
+        let mutable scanned: UnsignedWord = 0
+        while scanned < later
+            invariant scanned <= later
+            invariant earlier_records(starts, ends, scanned, later)
+            decreases later - scanned
+        {
+            if ends[scanned] > candidate_start {
+                if candidate_end > starts[scanned] { return 0 }
+            }
+            proof { apply extend_earlier_records(starts, ends, scanned, later) }
+            scanned = scanned + 1
+        }
+        proof { assert scanned == later }
+        1
+    }
+
+    private function accept_plan(starts: &Slice<UnsignedWord>, payloads: &Slice<UnsignedWord>,
+        ends: &Slice<UnsignedWord>, count: UnsignedWord, bound: UnsignedWord) -> UnsignedWord
+        effects { read(starts), read(payloads), read(ends) }
+        requires count <= starts.len and count <= payloads.len and count <= ends.len and count <= MEMBER_LIMIT
+        ensures result <= 1 and (if result == 1 { disjoint_plan(starts, payloads, ends, count, bound) } else { true })
+        terminates
+    {
+        let mutable row: UnsignedWord = 0
+        while row < count
+            invariant row <= count
+            invariant disjoint_plan(starts, payloads, ends, row, bound)
+            decreases count - row
+        {
+            if starts[row] >= payloads[row] { return 0 }
+            if payloads[row] > ends[row] { return 0 }
+            if ends[row] > bound { return 0 }
+            let admitted = check_earlier(starts, ends, row)
+            if admitted != 1 { return 0 }
+            proof { apply extend_disjoint_plan(starts, payloads, ends, row, bound) }
+            row = row + 1
+        }
+        proof { assert row == count }
+        1
+    }
     private function publish_entry(root: &Slice<UInt8>, archive: &Slice<UInt8>, entry: Z.Zip64Entry,
+        central_at: UnsignedWord, local_start: UnsignedWord, directory: Z.Zip64Cursor,
         scratch: &mutable Slice<UInt8>, components: UInt16) -> EntryPublication
         imports Z = Zip64 effects { host_io, read(root), read(archive), read(scratch), write(scratch) }
         requires components <= COMPONENT_LIMIT
@@ -448,6 +521,16 @@ implementation NativeRootedZip of RootedZip {
     {
         if entry.name_start >= entry.name_end or entry.name_end > archive.len {
             return publication_failed(RootedZipInvalidArchive, 0)
+        }
+        // Use the central offset retained with this entry to recover its local header.
+        let local = Z.local_record_start(archive, central_at, directory)
+        if local.found == false or local.offset != local_start or local_start >= entry.data_start or entry.data_start > entry.data_end
+            or entry.data_end > directory.start {
+            return publication_failed(RootedZipInvalidArchive, 0)
+        }
+        proof {
+            assert local.offset == local_start and local_start < entry.data_start and entry.data_start <= entry.data_end
+                and entry.data_end <= directory.start and directory.start <= archive.len
         }
         match Z.decode(archive, entry, scratch) {
             Zip64Decoded(count) => regular_file(root, &archive[entry.name_start..entry.name_end], &scratch[0..count], components),
@@ -458,16 +541,37 @@ implementation NativeRootedZip of RootedZip {
         }
     }
 
-    private function publish_all(root: &Slice<UInt8>, archive: &Slice<UInt8>, plan: &Slice<UnsignedWord>,
-        scratch: &mutable Slice<UInt8>, count: UnsignedWord, bytes: UnsignedWord, components: UInt16) -> RootedZipReport
-        imports Z = Zip64 effects { host_io, read(root), read(archive), read(plan), read(scratch), write(scratch) }
-        requires count <= MEMBER_LIMIT and plan.len == MEMBER_WORDS * count and components <= COMPONENT_LIMIT
-        requires if count == 0 { bytes == 0 } else { true }
-        ensures result.members <= count and result.bytes <= bytes
-            and (if result.members == 0 { result.bytes == 0 } else { true })
-            and (if result.members == count { result.bytes == bytes } else { true })
-            and result.validated and result.planned_members == count and result.planned_bytes == bytes
+    private function publish_plan_row(root: &Slice<UInt8>, archive: &Slice<UInt8>, row: &Slice<UnsignedWord>,
+        scratch: &mutable Slice<UInt8>, directory: Z.Zip64Cursor, spans: &Slice<UnsignedWord>,
+        member: UnsignedWord, components: UInt16) -> EntryPublication
+        imports Z = Zip64 effects { host_io, read(root), read(archive), read(row), read(scratch), write(scratch), read(spans) }
+        requires row.len == MEMBER_WORDS and spans.len == 3 * directory.remaining
+        requires member < directory.remaining and directory.remaining <= MEMBER_LIMIT and components <= COMPONENT_LIMIT
+        ensures if result.complete { result.bytes == row[4] and result.error == 0 } else { result.bytes == 0 }
     {
+        let entry = planned_entry(row)
+        let count = directory.remaining
+        if entry.data_start != spans[count + member] or entry.data_end != spans[2 * count + member] {
+            return publication_failed(RootedZipInvalidArchive, 0)
+        }
+        proof {
+            assert entry.data_start == spans[count + member] and entry.data_end == spans[2 * count + member]
+        }
+        publish_entry(root, archive, entry, row[7], spans[member], directory, scratch, components)
+    }
+
+    private function publish_all(root: &Slice<UInt8>, archive: &Slice<UInt8>, plan: &Slice<UnsignedWord>,
+        scratch: &mutable Slice<UInt8>, bytes: UnsignedWord, components: UInt16,
+        directory: Z.Zip64Cursor, spans: &Slice<UnsignedWord>) -> RootedZipReport
+        imports Z = Zip64 effects { host_io, read(root), read(archive), read(plan), read(spans), read(scratch), write(scratch) }
+        requires directory.remaining <= MEMBER_LIMIT and plan.len == MEMBER_WORDS * directory.remaining and spans.len == 3 * directory.remaining and components <= COMPONENT_LIMIT
+        requires if directory.remaining == 0 { bytes == 0 } else { true }
+        ensures result.members <= directory.remaining and result.bytes <= bytes
+            and (if result.members == 0 { result.bytes == 0 } else { true })
+            and (if result.members == directory.remaining { result.bytes == bytes } else { true })
+            and result.validated and result.planned_members == directory.remaining and result.planned_bytes == bytes
+    {
+        let count = directory.remaining
         let mutable members: UnsignedWord = 0
         let mutable total: UnsignedWord = 0
         while members < count
@@ -476,17 +580,52 @@ implementation NativeRootedZip of RootedZip {
             invariant if members == count { total == bytes } else { true }
         {
             let at = members * MEMBER_WORDS
-            let entry = planned_entry(&plan[at..at + MEMBER_WORDS])
+            let size = plan[at + 4]
             let available = bytes - total
-            if entry.size > available or (members + 1 == count and entry.size != available) {
+            if size > available or (members + 1 == count and size != available) {
                 return report(RootedZipBudget, members, total, 0, true, count, bytes)
             }
-            let installed = publish_entry(root, archive, entry, scratch, components)
+            let installed = publish_plan_row(root, archive, &plan[at..at + MEMBER_WORDS], scratch, directory, spans, members, components)
             if installed.complete == false { return report(installed.status, members, total, installed.error, true, count, bytes) }
             total = total + installed.bytes
             members = members + 1
         }
         report(RootedZipComplete, members, total, 0, true, count, bytes)
+    }
+
+    // Validate the same immutable span buffer that the publication walk reads.
+    private function checked_spans(spans: &Slice<UnsignedWord>, count: UnsignedWord, bound: UnsignedWord) -> UnsignedWord
+        effects { read(spans) }
+        requires count <= MEMBER_LIMIT and spans.len == 3 * count
+        ensures result <= 1
+        terminates
+    {
+        accept_plan(&spans[0..count], &spans[count..2 * count], &spans[2 * count..3 * count], count, bound)
+    }
+
+    private function validate_and_publish(root: &Slice<UInt8>, archive: &Slice<UInt8>, plan: &Slice<UnsignedWord>,
+        scratch: &mutable Slice<UInt8>, directory: Z.Zip64Cursor, bytes: UnsignedWord, components: UInt16)
+        -> RootedZipReport imports Z = Zip64 effects { host_io, read(root), read(archive), read(plan), read(scratch), write(scratch) }
+        requires directory.remaining <= MEMBER_LIMIT and plan.len == MEMBER_WORDS * directory.remaining and components <= COMPONENT_LIMIT
+        requires if directory.remaining == 0 { bytes == 0 } else { true }
+        ensures result.members <= result.planned_members and result.planned_members <= directory.remaining
+            and result.bytes <= result.planned_bytes and result.planned_bytes <= bytes
+            and (if result.members == 0 { result.bytes == 0 } else { true })
+            and (if result.members == result.planned_members { result.bytes == result.planned_bytes } else { true })
+            and (if result.validated == false {
+                result.members == 0 and result.bytes == 0 and result.planned_members == 0
+                    and result.planned_bytes == 0 and result.host_error == 0
+            } else { true })
+    {
+        let count = directory.remaining
+        let mutable spans: [UnsignedWord; SPAN_WORDS] = [0; SPAN_WORDS]
+        if resolve_plan_spans(archive, directory, plan, &mutable spans[0..3 * count], count) != 1 {
+            return report(RootedZipInvalidArchive, 0, 0, 0, false, 0, 0)
+        }
+        if checked_spans(&spans[0..3 * count], count, directory.start) != 1 {
+            return report(RootedZipDataOverlap, 0, 0, 0, false, 0, 0)
+        }
+        publish_all(root, archive, plan, scratch, bytes, components, directory, &spans[0..3 * count])
     }
 
     function extract(root: &Slice<UInt8>, archive: &Slice<UInt8>, scratch: &mutable Slice<UInt8>,
@@ -507,6 +646,6 @@ implementation NativeRootedZip of RootedZip {
         let mutable plan: [UnsignedWord; PLAN_WORDS] = [0; PLAN_WORDS]
         let checked = preflight(archive, initial, limits, scratch, &mutable plan[0..end])
         if checked.complete == false { return report(checked.status, 0, 0, 0, false, 0, 0) }
-        publish_all(root, archive, &plan[0..end], scratch, count, checked.bytes, limits.components)
+        validate_and_publish(root, archive, &plan[0..end], scratch, initial, checked.bytes, limits.components)
     }
 }

@@ -1,0 +1,21 @@
+enum MatchBranch { Hit, Miss }
+record MatchStep { branch: MatchBranch, byte: UInt8 }
+
+contract RankedMatch {
+    model function zero(length: UInt64) -> UInt64
+        decreases length
+    {
+        if length == 0 { 0 } else { zero(length - 1) }
+    }
+
+    function step() -> MatchStep
+        ensures match result.branch {
+            Hit => result.byte == 1,
+            Miss => false,
+        }
+        terminates
+
+    function sample() -> UInt8
+        ensures zero(0) == 0 and result <= 1
+        terminates
+}

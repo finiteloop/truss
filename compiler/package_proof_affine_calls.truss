@@ -52,6 +52,38 @@ function package_affine_byte_view_write_call(state: &Slice<UnsignedWord>, id: Un
     writes == 1
 }
 
+// A scalar helper may serialize immutable rows into one byte view when the
+// call checks that all observed views have a different backing from the output.
+function package_affine_row_byte_write_slot(state: &Slice<UnsignedWord>, id: UnsignedWord) -> UnsignedWord
+    effects { read(state) } {
+    let signature = function_record(id)
+    let obligation = proof_function_row(state, id)
+    if state[signature + 5] != 0 or package_affine_scalar(state[signature + 2]) == false
+        or state[obligation + PROOF_STORAGE_EFFECTS] != 0 { return 0 }
+    let mutable output: UnsignedWord = 0
+    let mutable rows = false
+    let mutable slot: UnsignedWord = 0
+    let mutable parameter: UnsignedWord = 0
+    while parameter < state[signature + 1] {
+        let ty = state[signature + 8 + parameter]
+        let writes = state[signature + 24 + parameter] / 2 modulo 2 != 0
+        let element = package_affine_slice_element(state, ty)
+        if writes {
+            if output != 0 or element != 8 or mutable_borrow(ty) == false { return 0 }
+            output = slot + 1
+        } else if mutable_borrow(ty) {
+            return 0
+        } else if package_affine_record_slice(state, ty) != 0 {
+            rows = true
+        } else if element != 8 and package_affine_scalar(ty) == false {
+            return 0
+        };
+        slot = slot + value_words(ty)
+        parameter = parameter + 1
+    }
+    if rows { output } else { 0 }
+}
+
 // The callee has its own checked body and cannot receive a caller owner or a
 // writable view. Preserve the owner's allocation and memory facts at the call.
 function package_affine_scoped_host_read_call(state: &Slice<UnsignedWord>, id: UnsignedWord,
@@ -377,7 +409,8 @@ function package_affine_call_contract_with_erased(state: &Slice<UnsignedWord>, p
     let word_writer = (result == 1 or single_cell or tagged) and word_frame != 0
     let projected = owner_call == 0 and native_write == 0 and word_writer == false
         and package_affine_has_readonly_rows(state, signature)
-    if projected and (package_affine_readonly_scalar_call(state, id) == false
+    let row_byte_write = if projected { package_affine_row_byte_write_slot(state, id) } else { 0 }
+    if projected and (package_affine_readonly_scalar_call(state, id) == false and row_byte_write == 0
             or state[obligation + PROOF_ERASED_ARGUMENT] != 0 or state[obligation + PROOF_ERASED_RESULT] != 0) { return 0 }
     let scope = PackageAffineGhost { id: id, slots: slots, current: false, snapshot: false, bound: false, projected: projected }
     let mutable used = first
@@ -420,7 +453,8 @@ function package_affine_call_contract_with_erased(state: &Slice<UnsignedWord>, p
             plan[view + 2] = element + (if mutable_borrow(ty) { PACKAGE_AFFINE_MUTABLE_SLICE } else { 0 })
             plan[view + 3] = access + (if context.word_loan == slot + 1 { PACKAGE_AFFINE_CALL_WORD_LOAN }
                 else if context.local_bytes == slot + 1 { PACKAGE_AFFINE_CALL_LOCAL_BYTES } else { 0 })
-            let disjoint = if context.local_bytes != 0 and context.local_bytes != slot + 1 { context.local_bytes }
+            let disjoint = if row_byte_write != 0 and row_byte_write != slot + 1 { row_byte_write }
+                else if context.local_bytes != 0 and context.local_bytes != slot + 1 { context.local_bytes }
                 else if context.word_loan != 0 and context.word_loan != slot + 1 { context.word_loan }
                 else if native_write != 0 and mutable_borrow(ty) == false
                 and (refresh or element == PACKAGE_AFFINE_RECORD_SEQUENCE) { native_write }

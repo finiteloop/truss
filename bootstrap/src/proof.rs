@@ -364,6 +364,35 @@ pub enum Predicate {
     },
 }
 
+impl Predicate {
+    pub(crate) fn contains_ranked_call(&self) -> bool {
+        match self {
+            Self::Quantified(claim) => claim.contains_ranked_call(),
+            Self::Old(inner) => inner.contains_ranked_call(),
+            Self::And(left, right) | Self::Or(left, right) | Self::EqualBool(left, right, _) => {
+                left.contains_ranked_call() || right.contains_ranked_call()
+            }
+            Self::Conditional {
+                condition,
+                then_predicate,
+                else_predicate,
+            } => {
+                condition.contains_ranked_call()
+                    || then_predicate.contains_ranked_call()
+                    || else_predicate.contains_ranked_call()
+            }
+            Self::ResultMatch { arms, .. } => {
+                arms.iter().any(|(_, body)| body.contains_ranked_call())
+            }
+            Self::OpaqueModel(model) => model
+                .concrete
+                .as_ref()
+                .is_some_and(|body| body.contains_ranked_call()),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct OpaqueModelSpec {
     pub(crate) binding: usize,
@@ -4497,8 +4526,8 @@ impl Checker<'_> {
                 match callee {
                     Callee::External(
                         crate::host::Import::FileReadAt
-                            | crate::host::Import::LinuxStableReadAt
-                            | crate::host::Import::RegularFileLength,
+                        | crate::host::Import::LinuxStableReadAt
+                        | crate::host::Import::RegularFileLength,
                     ) => {
                         let mut results = Vec::new();
                         for (state, actuals) in paths {

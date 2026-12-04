@@ -109,6 +109,40 @@ function package_affine_forget_fold_prefix(world: &mutable Slice<UnsignedWord>, 
     world[frame + PACKAGE_AFFINE_FOLD_PREFIX_COUNT] = next
 }
 
+function package_affine_fold_values_extent(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    count: UnsignedWord, radix: UnsignedWord) -> UnsignedWord effects { read(rows), write(rows) } {
+    if radix != PROOF_FOLD_ASCII_HEX { return count }
+    package_affine_product(rows, symbols, count, package_affine_literal(rows, symbols, 3))
+}
+
+function package_affine_fold_prefix_value(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
+    world: &Slice<UnsignedWord>, frame: UnsignedWord, prefix: &PackageAffineFoldPrefix, rank: UnsignedWord)
+    -> UnsignedWord effects { read(rows), write(rows), read(world), read(prefix) } {
+    let displacement = package_affine_fold_values_extent(rows, symbols, rank, prefix.radix)
+    let location = package_affine_absolute_index(rows, symbols, prefix.values_start, displacement)
+    if displacement == 0 or location == 0 { return 0 }
+    if prefix.radix != PROOF_FOLD_ASCII_HEX {
+        return package_affine_prefix_observation(rows, symbols, world, frame, prefix.values, location)
+    }
+    let one = package_affine_literal(rows, symbols, 1)
+    let scale = package_affine_literal(rows, symbols, 256)
+    if one == 0 or scale == 0 { return 0 }
+    let second = package_affine_absolute_index(rows, symbols, location, one)
+    let third = package_affine_absolute_index(rows, symbols, second, one)
+    if second == 0 or third == 0 { return 0 }
+    let a = package_affine_prefix_observation(rows, symbols, world, frame, prefix.values, location)
+    let b = package_affine_prefix_observation(rows, symbols, world, frame, prefix.values, second)
+    let c = package_affine_prefix_observation(rows, symbols, world, frame, prefix.values, third)
+    if a == 0 or b == 0 or c == 0 { return 0 }
+    let first_scaled = package_affine_product(rows, symbols, a, scale)
+    if first_scaled == 0 { return 0 }
+    let high = package_affine_absolute_index(rows, symbols, first_scaled, b)
+    if high == 0 { return 0 }
+    let high_scaled = package_affine_product(rows, symbols, high, scale)
+    if high_scaled == 0 { return 0 }
+    package_affine_absolute_index(rows, symbols, high_scaled, c)
+}
+
 function package_affine_write_fold_prefixes(rows: &mutable Slice<UnsignedWord>, symbols: UnsignedWord,
     world: &mutable Slice<UnsignedWord>, frame: UnsignedWord, write: &PackageAffineWriteRange)
     -> Bool effects { read(rows), write(rows), read(world), write(world), read(write) } {
@@ -117,8 +151,9 @@ function package_affine_write_fold_prefixes(rows: &mutable Slice<UnsignedWord>, 
     let mutable next: UnsignedWord = 0
     while i < count {
         let fact = package_affine_fold_prefix_at(&world, frame, i)
+        let values_count = package_affine_fold_values_extent(rows, symbols, fact.count, fact.radix)
         let values_preserved = fact.values != write.origin
-            or package_affine_disjoint_range(rows, symbols, &world, frame, write, fact.values_start, fact.count)
+            or values_count != 0 and package_affine_disjoint_range(rows, symbols, &world, frame, write, fact.values_start, values_count)
         if values_preserved {
             let mutable bytes_preserved = fact.bytes != write.origin
             if bytes_preserved == false {
@@ -159,11 +194,10 @@ function package_affine_fold_prefix_known(rows: &mutable Slice<UnsignedWord>, sy
         i = i + 1
     }
     if preceding == false { return false }
-    let location = package_affine_absolute_index(rows, symbols, wanted.values_start, rank)
     let displacement = package_affine_product(rows, symbols, stride, rank)
     let start = package_affine_absolute_index(rows, symbols, wanted.bytes_start, displacement)
-    if location == 0 or displacement == 0 or start == 0 { return false }
-    let value = package_affine_prefix_observation(rows, symbols, world, frame, wanted.values, location)
+    if displacement == 0 or start == 0 { return false }
+    let value = package_affine_fold_prefix_value(rows, symbols, world, frame, wanted, rank)
     if value == 0 { return false }
     i = 0
     while i < world[frame + PACKAGE_AFFINE_FOLD_COUNT] {
@@ -205,8 +239,9 @@ function package_affine_evaluate_fold_prefix(rows: &mutable Slice<UnsignedWord>,
     let footprint = package_affine_product(rows, symbols, count, stride)
     let available = package_affine_new_row(rows, symbols, bytes_length, shift, true, proof_integer(0), false)
     let output_fits = package_affine_new_row(rows, symbols, available, footprint, true, proof_integer(0), true)
-    let input_fits = package_affine_new_row(rows, symbols, values_length, count, true, proof_integer(0), true)
-    if stride == 0 or footprint == 0 or available == 0
+    let values_count = package_affine_fold_values_extent(rows, symbols, count, encoding.radix)
+    let input_fits = package_affine_new_row(rows, symbols, values_length, values_count, true, proof_integer(0), true)
+    if stride == 0 or footprint == 0 or available == 0 or values_count == 0
         or package_affine_goal(&rows, &world, frame, shift, leaves, roots) == false
         or package_affine_goal(&rows, &world, frame, output_fits, leaves, roots) == false
         or package_affine_goal(&rows, &world, frame, input_fits, leaves, roots) == false { return invalid }
@@ -258,7 +293,9 @@ function package_affine_run_fold_instance(rows: &mutable Slice<UnsignedWord>, sy
     if stride == 0 or zero == 0 or one == 0 or displacement == 0 or start == 0 or end == 0 or index == 0 { return false }
     let selected = PackageAffineHistorySpan { origin: prefix.values, start: index, length: one }
     let initial = package_affine_history_cell(&rows, symbols, &world, frame, &selected, 0)
-    let expected = if initial != 0 { initial } else { package_affine_known_read(&world, frame, prefix.values, index) }
+    let expected = if prefix.radix == PROOF_FOLD_ASCII_HEX {
+        package_affine_fold_prefix_value(rows, symbols, &world, frame, &prefix, witness)
+    } else if initial != 0 { initial } else { package_affine_known_read(&world, frame, prefix.values, index) }
     if expected == 0 { return false }
     let folded = PackageAffineFold { origin: prefix.bytes, start: start, end: end, count: stride,
         initial: zero, expected: expected, radix: prefix.radix, bias: prefix.bias }

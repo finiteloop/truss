@@ -39,6 +39,60 @@ function scoped_runtime_unfold(state: &Slice<UnsignedWord>, signature: UnsignedW
     false
 }
 
+record ScopedRuntimeUnfoldPath {
+    call: UnsignedWord, node: UnsignedWord, width: UnsignedWord, depth: UnsignedWord,
+}
+
+function scoped_runtime_unfold_continuation(state: &Slice<UnsignedWord>, words: &Slice<UnsignedWord>,
+    work: &mutable Slice<UnsignedWord>, frame: &ScopedForwardFrame, leaves: &mutable Slice<UInt8>,
+    stack: &Slice<UnsignedWord>, locals: &Slice<UnsignedWord>, unfold_path: &ScopedRuntimeUnfoldPath)
+    -> Bool effects { host_io, read(state), read(words), read(work), write(work), read(frame), read(leaves),
+        write(leaves), read(stack), read(locals), read(unfold_path) } {
+    if unfold_path.node == 0 or unfold_path.node > state[PARSER_PROOF_NODE_COUNT]
+        or unfold_path.depth >= SCOPED_LEMMA_DEPTH { return false }
+    let branch = proof_node_row(state, unfold_path.node)
+    if state[branch] != PROOF_IF_INTEGER and state[branch] != PROOF_IF {
+        let term = scoped_forward_capture(state, frame.signature, work, unfold_path.node, locals)
+        if term == 0 { return false }
+        let narrowed = scoped_lemma_intern(&mutable work[0..SCOPED_LEMMA_SCOPE], SCOPED_LEMMA_NARROW, term, unfold_path.width, 0)
+        let value = scoped_lemma_defined_in(work, narrowed, leaves)
+        let equality = scoped_lemma_pair(&mutable work[0..SCOPED_LEMMA_SCOPE], 30, unfold_path.call, value)
+        return value != 0 and scoped_lemma_assume_in(work, equality)
+            and scoped_forward_body(state, words, work, frame, leaves, stack, locals)
+    }
+    let condition = scoped_forward_capture(state, frame.signature, work, state[branch + 1], locals)
+    if condition == 0 { return false }
+    let chosen = scoped_forward_decide_in(work, condition, leaves)
+    if chosen == SCOPED_FORWARD_TRUE or chosen == SCOPED_FORWARD_FALSE {
+        let next = ScopedRuntimeUnfoldPath { call: unfold_path.call,
+            node: state[branch + (if chosen == SCOPED_FORWARD_TRUE { 2 } else { 3 })],
+            width: unfold_path.width, depth: unfold_path.depth + 1 }
+        return scoped_runtime_unfold_continuation(state, words, work, frame, leaves, stack, locals, &next)
+    }
+    let mutable original: [UnsignedWord; SCOPED_LEMMA_FACTS] = [0; SCOPED_LEMMA_FACTS]
+    proof_copy_flow(&mutable original, &work[SCOPED_LEMMA_SCOPE..SCOPED_LEMMA_ROWS])
+    let mutable paths = match workspace_words(SCOPED_FORWARD_PATH_WORDS) {
+        Success(values) => values, Error(_) => { return false },
+    }
+    defer release_storage(paths)
+    let mutable choice: UnsignedWord = 0
+    while choice < 2 {
+        scoped_forward_restore(work, &original)
+        if scoped_forward_select(work, condition, choice == 0, leaves, &mutable paths) == false { return false }
+        let mut_path = ScopedRuntimeUnfoldPath { call: unfold_path.call, node: state[branch + 2 + choice],
+            width: unfold_path.width, depth: unfold_path.depth + 1 }
+        let mutable at: UnsignedWord = 0
+        while at < paths[0] {
+            scoped_forward_result(work, &paths, at)
+            if scoped_runtime_unfold_continuation(state, words, work, frame, leaves, stack, locals, &mut_path) == false { return false }
+            at = at + 1
+        }
+        choice = choice + 1
+    }
+    scoped_forward_restore(work, &original)
+    true
+}
+
 // Normalize the accumulator using an equality already checked at the
 // current proof point. A nonaffine operand otherwise retains its own identity.
 function scoped_runtime_word_source(work: &Slice<UnsignedWord>, source: UnsignedWord) -> UnsignedWord

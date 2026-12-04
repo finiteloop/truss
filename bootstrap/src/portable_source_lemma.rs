@@ -472,6 +472,9 @@ impl Source<'_, '_> {
         let narrow = |value: &Term| self.value(value, scope).map(Box::new);
         Ok(match term {
             Term::Constant(value) => Value::Integer(*value),
+            Term::CallCount if matches!(self.records, Records::Runtime(_)) => {
+                scope.call_count.clone().ok_or(OUTSIDE)?
+            }
             Term::Local(slot) => {
                 if let Some(value) = scope.locals.get(slot) {
                     return Ok(value.clone());
@@ -841,6 +844,40 @@ impl Source<'_, '_> {
         let translate = |formula| self.formula(formula, scope).map(Box::new);
         Ok(match formula {
             Predicate::Truth(truth) => Formula::Truth(*truth),
+            Predicate::BooleanField { local, offset }
+                if matches!(self.records, Records::Runtime(_)) =>
+            {
+                compare(
+                    Comparison::Equal,
+                    self.value(
+                        &Term::Field {
+                            local: *local,
+                            offset: *offset,
+                            ty: Ty::Bool,
+                        },
+                        scope,
+                    )?,
+                    Value::Integer(1),
+                )
+            }
+            Predicate::BooleanTerm(term) if matches!(self.records, Records::Runtime(_)) => compare(
+                Comparison::Equal,
+                self.value(term, scope)?,
+                Value::Integer(1),
+            ),
+            Predicate::EqualBool(left, right, equal)
+                if matches!(self.records, Records::Runtime(_)) =>
+            {
+                let left = self.formula(left, scope)?;
+                let right = self.formula(right, scope)?;
+                let opposite = guards::negate(&right);
+                let (when_true, when_false) = if *equal {
+                    (right, opposite)
+                } else {
+                    (opposite, right)
+                };
+                Formula::If(Box::new(left), Box::new(when_true), Box::new(when_false))
+            }
             Predicate::OpaqueModel(model) if matches!(self.records, Records::Provider(_)) => {
                 self.formula(model.concrete.as_deref().ok_or(OUTSIDE)?, scope)?
             }
@@ -940,6 +977,7 @@ struct Scope {
     locals: BTreeMap<usize, Value>,
     observations: BTreeMap<usize, runtime::RecordObservation>,
     next_call: usize,
+    call_count: Option<Value>,
     model_views: BTreeMap<usize, View>,
     tagged_fields: BTreeMap<(usize, usize), (Ty, Value)>,
     runtime_widths: BTreeMap<Value, u8>,
@@ -1089,6 +1127,17 @@ impl Scope {
             return wanted;
         }
         for fact in &self.formulas {
+            // Entry aliases in a readonly scope can only replace a value
+            // with an argument or its length. They cannot introduce a read.
+            if self.word_write.is_none()
+                && !matches!(
+                    fact,
+                    Formula::Compare(Comparison::Equal, Value::Read(..), _)
+                        | Formula::Compare(Comparison::Equal, _, Value::Read(..))
+                )
+            {
+                continue;
+            }
             let (read, value) = match self.with_equal_entry_index(fact) {
                 Formula::Compare(Comparison::Equal, read @ Value::Read(..), value)
                     if scalar(&value) =>

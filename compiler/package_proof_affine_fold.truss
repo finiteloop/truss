@@ -24,7 +24,7 @@ record PackageAffineFoldDecision { mode: UnsignedWord, fold: PackageAffineFold }
 function package_affine_fold_plan(state: &Slice<UnsignedWord>, plan: &mutable Slice<UnsignedWord>,
     scope: &PackageAffineGhost, parts: UnsignedWord, radix: UnsignedWord, bias: UnsignedWord,
     first: UnsignedWord, depth: UnsignedWord) -> UnsignedWord effects { read(state), read(plan), write(plan), read(scope) } {
-    if scope.snapshot or radix == 1 or radix == 0 and bias != 0 or parts == 0 or parts > state[PARSER_PROOF_NODE_COUNT] { return 0 }
+    if scope.snapshot or radix == 1 or radix == 0 and bias > PROOF_FOLD_BASE64_BIAS or parts == 0 or parts > state[PARSER_PROOF_NODE_COUNT] { return 0 }
     let arguments = proof_node_row(state, parts)
     let window = state[arguments + 1]
     if state[arguments] != PROOF_BYTES_WINDOW or window == 0 or window > state[PARSER_PROOF_NODE_COUNT] { return 0 }
@@ -176,9 +176,14 @@ function package_affine_fold_step(rows: &mutable Slice<UnsignedWord>, symbols: U
     let mutable index: UnsignedWord = 0
     while index < used {
         let prior = package_affine_fold_at(world, frame, index)
-        if prior.origin == wanted.origin and prior.start == wanted.start and prior.end == wanted.end
+        let same_exact = prior.start == wanted.start and prior.end == wanted.end
             and prior.count == wanted.count and prior.initial == wanted.initial and prior.expected == wanted.expected
-            and prior.radix == wanted.radix and prior.bias == wanted.bias {
+        if prior.origin == wanted.origin and prior.radix == wanted.radix and prior.bias == wanted.bias
+            and (same_exact or wanted.radix == PROOF_FOLD_ASCII_HEX and wanted.bias == PROOF_FOLD_BASE64_BIAS
+                    and package_affine_exact_equality(rows, symbols, world, frame, prior.start, wanted.start)
+                    and package_affine_exact_equality(rows, symbols, world, frame, prior.end, wanted.end)
+                    and package_affine_exact_equality(rows, symbols, world, frame, prior.initial, wanted.initial)
+                    and package_affine_exact_equality(rows, symbols, world, frame, prior.expected, wanted.expected)) {
             return PackageAffineFoldStep { byte: 0, before_value: 0, after_value: 0, mode: PACKAGE_FOLD_KNOWN }
         };
         index = index + 1
@@ -253,7 +258,21 @@ function package_affine_fold_digit_domain(rows: &mutable Slice<UnsignedWord>, sy
     let zero = proof_integer(0)
     let digit = package_affine_new_row(rows, symbols, step.after_value, product, true, zero, false)
     let inferred = if digit == 0 { 0 } else { package_affine_new_row(rows, symbols, step.byte, digit, true, zero, false) }
-    if inferred != 0 {
+    if inferred != 0 and wanted.bias == PROOF_FOLD_BASE64_BIAS {
+        let domains: [UnsignedWord; 15] = [65, 90, 65, 97, 122, 71, 48, 57, 4, 43, 43, 19, 47, 47, 16]
+        let mutable index: UnsignedWord = 0
+        while index < 5 {
+            let at = 3 * index
+            let magnitude = proof_integer(domains[at + 2])
+            let bias = if index < 2 { magnitude } else { proof_integer_negate(magnitude) }
+            let expected = package_affine_new_row(rows, symbols, 0, 0, false, bias, false)
+            if package_affine_exact_equality(rows, symbols, world, frame, inferred, expected) {
+                return PackageAffineFoldDigitDomain { low: proof_integer(domains[at]),
+                    high: proof_integer(domains[at + 1]), bias: bias }
+            }
+            index = index + 1
+        }
+    } else if inferred != 0 {
         let decimal = package_affine_literal(rows, symbols, 48)
         if package_affine_exact_equality(rows, symbols, world, frame, inferred, decimal) {
             return PackageAffineFoldDigitDomain { low: proof_integer(48), high: proof_integer(57), bias: proof_integer(48) }
@@ -276,7 +295,7 @@ function package_affine_validate_fold_step(rows: &mutable Slice<UnsignedWord>, s
     leaves: &mutable Slice<UInt8>, roots: &mutable Slice<UnsignedWord>) -> Bool
     effects { read(rows), write(rows), read(world), read(wanted), read(step), read(leaves), write(leaves), read(roots), write(roots) } {
     let zero = proof_integer(0)
-    let radix = if wanted.radix == PROOF_FOLD_ASCII_HEX { 16 } else { wanted.radix }
+    let radix = if wanted.radix == PROOF_FOLD_ASCII_HEX { if wanted.bias == PROOF_FOLD_BASE64_BIAS { 64 } else { 16 } } else { wanted.radix }
     let scale = package_affine_literal(rows, symbols, radix)
     if scale == 0 { return false }
     let product = package_affine_product(rows, symbols, step.before_value, scale)
