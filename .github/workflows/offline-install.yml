@@ -1,0 +1,38 @@
+name: Offline source install
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install both compiler stages offline
+        env:
+          # The installer must select the runner's host even with this Cargo default.
+          CARGO_BUILD_TARGET: aarch64-unknown-linux-gnu
+        run: sh tools/install-truss.sh "$RUNNER_TEMP/truss"
+      - name: Smoke-test the installed toolchain
+        run: |
+          install="$RUNNER_TEMP/truss"
+          test "$(cat "$install/share/truss/TARGET")" = x86_64-unknown-linux-gnu
+          version=$(cat "$install/share/truss/VERSION")
+          mkdir "$RUNNER_TEMP/truss-bin"
+          truss="$RUNNER_TEMP/truss-bin/truss"
+          ln -s "$install/bin/truss" "$truss"
+          for executable in "$install/bin/truss-bootstrap" "$truss"; do
+            actual=$("$executable" --version)
+            test "$actual" = "truss $version"
+          done
+          help=$("$truss" proof --help)
+          printf '%s\n' "$help" | grep -F 'truss proof update|check|inspect'
