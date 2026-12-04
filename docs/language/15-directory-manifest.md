@@ -4,11 +4,12 @@ A directory manifest records the relative path and SHA-256 digest of every regul
 
 ## Scan a tree and compare two manifests
 
-Build the checked-in package, then create a tree with a nested directory and an awkward file name. Keep the manifest output outside the tree being scanned.
+From the repository root on Apple Silicon macOS, build the checked-in package with the installed toolchain. The build saves the executable and proof receipt under the package’s `build/aarch64-apple-darwin/workspace/` directory. Create a tree with a nested directory and an awkward file name, and keep the manifest output outside the tree being scanned.
 
 ```sh
-truss build programs/directory-manifest
-manifest=programs/directory-manifest/build/aarch64-apple-darwin/directory-manifest
+package=programs/directory-manifest
+truss build --offline "$package"
+manifest="$package/build/aarch64-apple-darwin/workspace/directory-manifest"
 
 work=$(mktemp -d)
 tree="$work/tree"

@@ -10,7 +10,13 @@ A range `start..end` includes `start` and stops before `end`. It must satisfy `s
 
 Local arrays can hold copyable records, such as an array of the `Position` records in [chapter 4](04-records-and-enums.md). Indexing copies one record. An indexed assignment replaces the whole record at that position.
 
-Copy the following program into `main.truss` in a dependency-free package.
+In a new directory, save this dependency-free manifest as `package.truss`.
+
+```truss
+package "manual-borrowed-halves" {}
+```
+
+Save the program as `main.truss` in the same directory.
 
 ```truss
 function mark_halves(left: &mutable Slice<UInt16>, right: &mutable Slice<UInt16>) -> ()
@@ -29,7 +35,14 @@ function main() -> UInt8 {
 
 The `write` effects declare which borrowed arguments the function may change. [Effects and host interfaces](08-effects-and-host-interfaces.md)
 
-From the package directory, `truss run .` exits with status zero. Change the first range to `0..3` and run `truss check .`. The views now share element `2`, so the call fails the borrow check. An earlier argument's borrow stays live while the remaining arguments are evaluated.
+From the package directory, write the lock offline before running the example.
+
+```sh
+truss lock --offline .
+truss run .
+```
+
+The program exits with status zero. Change the first range to `0..3` and run `truss check .`. The views now share element `2`, so the call fails the borrow check. An earlier argument's borrow stays live while the remaining arguments are evaluated.
 
 Borrowed views are temporary. An application function with `-> &Slice<UInt8> borrows input` can return its shared `input` slice or a view derived from it. The caller can pass that result to another function while the originating storage stays live. To use a view later, keep its owner and construct a new view at the next call. A function can also return an index or range descriptor as a value and let the caller borrow from its own storage.
 

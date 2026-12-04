@@ -15,7 +15,7 @@ Use `truss` for day-to-day builds and `truss-bootstrap` for independent executab
 | `truss build [package]` | Check the package and emit a native executable under `build/<target>/`. |
 | `truss batch check\|build [--target <triple>] <package>...` | Check or build several locked packages offline for one target. |
 | `truss run [package] [-- <args>...]` | Build and run the package, forwarding arguments after `--` and returning its exit status. |
-| `truss test [package] [--list [--paths]] [--affected \| --case <name> ...]` | List or execute cases in `package.tests`. Use `--affected` to compare with the last complete passing run. |
+| `truss test [package] [--list] [--affected \| --case <name> ...]` | List or execute cases in `package.tests`. Use `--affected` to compare with the last complete passing run. Use `--list --paths` with the full manifest or exact `--case` selections to print case package directories. |
 | `truss format [--check \| --stdout] [--] <file.truss>...` | Apply the standard layout to explicit Truss source files. |
 | `truss proof update [package] [--target <triple>]` | Check the supported package and write its text `package.proof`. |
 | `truss proof check [package] [--target <triple>]` | Replay the existing `package.proof` against the package's sources. |
@@ -25,7 +25,7 @@ For single-package commands, the package argument defaults to the current direct
 
 Workspace builds resolve matching package coordinates from the working tree. They use local files and prepared releases for the rest of the graph. Development builds keep outputs and receipts under `build/<target>/workspace/`. `build --offline` disables remote acquisition for standalone packages while allowing bundled and other local dependencies. See [Packages, imports, and providers](07-packages-and-providers.md) for Git source declarations and workspace overrides.
 
-A plain `truss build <package>` retains affine proof certificates at `build/<target>/.proof-cache`. Use `--replay-only` with `check` or `build` to require successful replay against the current obligations. An ordinary check can try fresh proof search. For a missing or stale proof cache, use the plain build command without `-o` to regenerate it. For a stale package lock after an intentional dependency change, use `lock` to pin the new dependency state.
+A plain `truss build <package>` retains affine proof certificates in `.proof-cache` beside the executable. Use `--replay-only` with `check` or `build` to require successful replay against the current obligations. An ordinary check can try fresh proof search. For a missing or stale proof cache, use the plain build command without `-o` to regenerate it. For a stale package lock after an intentional dependency change, use `lock` to pin the new dependency state.
 
 Both compilers read the same `package.proof` format. The portable publication profiles include concrete contract declarations, literal `UInt8` entry points, trap-free provider control flow with checked private helpers, straight-line mutable byte or word slice operations, and direct generic storage allocation with a checked success and failure contract. A pure, no-argument `UInt8` entry point can also publish its obligations when it declares `terminates`, makes no calls to other functions, and its body and proof clauses fit the portable affine rules. Use `truss proof update` to author the proof, then run `proof check` with both `truss` and `truss-bootstrap` on the same file. [Runnable package proof example](13-reusing-proofs.md#publish-and-check-a-package-proof)
 
@@ -54,14 +54,21 @@ truss-bootstrap build-native ./package ./bundle tls-app
 truss-bootstrap verify-native --bound --package ./package ./bundle tls-app
 ```
 
-On ARM64 and amd64 Linux, use `--linux-tls-engine` and the approved directory for the target. The directory contains the engine, GCC runtime, libc, loader, and native lock. The `--compiler` option selects the self-hosted compiler for both a build and its subsequent verification.
+On Linux, use `--linux-tls-engine` with the approved engine, GCC runtime, libc, loader, and native lock for the selected target and package. Copy those files from `./approved` into a fresh bundle directory before building. The native lock binds the target, the package lock, and the four native artifacts. For amd64, set `target=x86_64-unknown-linux-gnu`, `loader=ld-linux-x86-64.so.2`, and `native_lock=package.x86_64-unknown-linux-gnu.native.lock`.
 
 ```sh
 target=aarch64-unknown-linux-gnu
+loader=ld-linux-aarch64.so.1
+native_lock=package.linux-native.lock
 truss fetch --offline --locked --target "$target" ./package
+mkdir ./bundle
+cp ./approved/libtruss_tls_engine.so.1 ./approved/libgcc_s.so.1 ./approved/libc.so.6 \
+    "./approved/$loader" "./approved/$native_lock" ./bundle/
 truss-bootstrap build-native --linux-tls-engine --target "$target" ./package ./bundle tls-app
 truss-bootstrap verify-native --linux-tls-engine --target "$target" ./package ./bundle tls-app
 ```
+
+Pass `--compiler COMPILER` before `--linux-tls-engine` in both commands to build and verify a self-hosted image. Keep the approved bundle stable between verification and loading. [Linux native verification scope](../compiler/native-verification.md#linux-elf-verification)
 
 SQLite uses separate scoped flags. The managed profiles can build and verify both bootstrap and self-hosted images on both Linux architectures. This example selects the SQLite tool profile and uses an approved bundle for `$target`. Set `$target` to `aarch64-unknown-linux-gnu` or `x86_64-unknown-linux-gnu` and use the matching package and native locks. [Linux SQLite bundle and fixtures](../../programs/sqlite-tool/linux/README.md)
 
@@ -255,12 +262,13 @@ truss-bootstrap build --target "$target" --offline --locked "$package" -o "$imag
 truss-bootstrap verify --target "$target" "$package" --image "$image"
 ```
 
-To check reproducibility of a self-hosted static image, pass that compiler with `--compiler`. The bootstrap rebuilds using the saved target lock, checks that the inputs still agree, and compares the complete ELF bytes. This check relies on the supplied compiler's checking and lowering. Use `--replay-only` when the build retained a compatible proof receipt.
+To check reproducibility of a self-hosted static image, pass that compiler with `--compiler`. The bootstrap rebuilds using the saved target lock, checks that the inputs still agree, and compares the complete ELF bytes. This check relies on the supplied compiler's checking and lowering. For a standalone package, set `package_name` to the name declared in `package.truss`. The default build retains the proof receipt required by `--replay-only`.
 
 ```sh
 truss build --target "$target" --offline --locked "$package"
+self_hosted_image="$package/build/$target/$package_name"
 truss-bootstrap verify --compiler "$(command -v truss)" --target "$target" \
-    --replay-only "$package" --image "$image"
+    --replay-only "$package" --image "$self_hosted_image"
 ```
 
 Use the managed native commands for the separately supported [Rustls and SQLite profiles](#build-with-pinned-native-libraries). The managed self-hosted check seals a regenerated candidate against the approved bundle and compares the resulting image. The Darwin scope options apply to Mach-O.

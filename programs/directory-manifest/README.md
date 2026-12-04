@@ -2,15 +2,20 @@
 
 Scan a directory to record each regular file’s relative path and SHA-256 digest. Compare two saved manifests to list added, removed, and changed files in path order.
 
+From the repository root on Apple Silicon macOS, build with the installed Truss toolchain. Save both manifests outside the scanned tree.
+
 ```sh
-truss=./compiler/build/aarch64-apple-darwin/truss-compiler
-package=./programs/directory-manifest
-TRUSS_LIBRARY_ROOT="$PWD" ./bootstrap/target/release/truss fetch --offline --locked --target aarch64-apple-darwin "$package"
-"$truss" build "$package"
-manifest="$package/build/aarch64-apple-darwin/directory-manifest"
-"$manifest" scan ./tree > before.manifest
-"$manifest" scan ./tree > after.manifest
-"$manifest" diff before.manifest after.manifest
+package=programs/directory-manifest
+truss build --offline "$package"
+manifest="$package/build/aarch64-apple-darwin/workspace/directory-manifest"
+
+work=$(mktemp -d)
+mkdir "$work/tree"
+printf 'before\n' > "$work/tree/notes.txt"
+"$manifest" scan "$work/tree" > "$work/before.manifest"
+printf 'after\n' > "$work/tree/notes.txt"
+"$manifest" scan "$work/tree" > "$work/after.manifest"
+"$manifest" diff "$work/before.manifest" "$work/after.manifest"
 ```
 
 A manifest begins with `truss-directory-manifest-v1` and a newline. Every row contains lowercase hex path bytes, a tab, and 64 lowercase hex digest digits followed by a newline. Paths are relative to the scanned root and sorted by raw bytes. Hex retains spaces, tabs, newlines, and any other path bytes the filesystem admits. Diff prints `added`, `removed`, or `changed`, followed by a tab and the same encoded path. An empty diff exits successfully.

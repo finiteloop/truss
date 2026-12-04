@@ -4,6 +4,8 @@ Use the [language manual](docs/language/README.md) for writing and testing packa
 
 ## Build the toolchain
 
+Use a current stable Rust toolchain with Cargo and a C linker for your host. On macOS, install the Apple command line tools. [Source-install prerequisites](docs/language/01-getting-started.md#install-from-source)
+
 From the checkout root, build the optimized Rust bootstrap or install both compiler stages offline.
 
 ```sh
