@@ -1902,15 +1902,30 @@ function a64_emit_plain_record(code: &mutable Slice<UnsignedWord>, relocations: 
     };
 }
 
+// A library without `main` has no entry function: its entry offset is
+// NATIVE_WORD_MAX, which only link_macho's library outputs accept. The parser
+// requires an entry point for everything else.
+function native_entry_missing(words: &Slice<UnsignedWord>, length: UnsignedWord, entry: UnsignedWord) -> Bool
+    effects { read(words) } {
+    let mutable cursor: UnsignedWord = 0
+    let mutable found = false
+    while found == false and cursor + 1 < length and cursor + 1 < words.len {
+        found = words[cursor] == 1 and words[cursor + 1] == entry
+        cursor = cursor + 4
+    }
+    found == false
+}
+
 function native_program_size(
     words: &Slice<UnsignedWord>, length: UnsignedWord, entry: UnsignedWord, uses: &Slice<UnsignedWord>, debug_traps: Bool,
     linux: Bool,
 ) -> NativeProgramSize effects { read(words), read(uses) } {
     let invalid = NativeProgramSize { code: 0, relocations: 0, functions: 0, labels: 0 }
-    if valid_native_program(words, length, entry) == false { return invalid }
+    let library = native_entry_missing(words, length, entry)
+    if valid_native_functions(words, length, entry, library == false) == false { return invalid }
     let labels = native_label_slots(words, length)
     let functions = native_function_slots(words, length)
-    if labels == NATIVE_WORD_MAX or functions == 0 or entry >= functions { return invalid }
+    if labels == NATIVE_WORD_MAX or functions == 0 or library == false and entry >= functions { return invalid }
     let mutable empty_code: [UnsignedWord; 1] = [0]
     let mutable empty_relocations: [UnsignedWord; 1] = [0]
     let mutable rotates: [UnsignedWord; A64_INLINE_CATALOG_WORDS] = [0; A64_INLINE_CATALOG_WORDS]
@@ -1958,10 +1973,11 @@ function encode_program(
     words: &Slice<UnsignedWord>, length: UnsignedWord, entry: UnsignedWord, uses: &Slice<UnsignedWord>,
     code: &mutable Slice<UnsignedWord>, relocations: &mutable Slice<UnsignedWord>, debug_traps: Bool, linux: Bool,
 ) -> UnsignedWord effects { host_io, read(words), read(uses), read(code), write(code), write(relocations) } {
-    if relocations.len < NATIVE_LAYOUT_HEADER_WORDS or valid_native_program(words, length, entry) == false { return 0 }
+    let library = native_entry_missing(words, length, entry)
+    if relocations.len < NATIVE_LAYOUT_HEADER_WORDS or valid_native_functions(words, length, entry, library == false) == false { return 0 }
     let label_slots = native_label_slots(words, length)
     let function_slots = native_function_slots(words, length)
-    if label_slots == NATIVE_WORD_MAX or function_slots == 0 or entry >= function_slots { return 0 }
+    if label_slots == NATIVE_WORD_MAX or function_slots == 0 or library == false and entry >= function_slots { return 0 }
     let mutable labels = match workspace_words(label_slots) {
         Success(storage) => storage,
         Error(_) => { return 0 },
@@ -2011,8 +2027,8 @@ function encode_program(
     let first_range = NATIVE_LAYOUT_HEADER_WORDS + 2 * state.external_count
     if first_range > relocations.len { return 0 }
     let count = a64_function_ranges(words, length, &functions, trap, &mutable relocations[first_range..relocations.len])
-    if count == 0 or functions[entry] == 0 { return 0 }
-    let entry_offset = (functions[entry] - 1) * 4
+    if count == 0 or library == false and functions[entry] == 0 { return 0 }
+    let entry_offset = if library { NATIVE_WORD_MAX } else { (functions[entry] - 1) * 4 }
     relocations[0] = state.external_count
     relocations[1] = entry_offset
     relocations[2] = count

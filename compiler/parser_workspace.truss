@@ -4,7 +4,7 @@
 // all program-sized slabs are fallible heap storage. Numeric IDs never contain
 // an address, so allocating a larger attempt cannot invalidate an identity.
 const WORKSPACE_MAX_WORDS: UnsignedWord = 1152921504606846975
-const PARSER_FUNCTION_BASE: UnsignedWord = 159
+const PARSER_FUNCTION_BASE: UnsignedWord = 160
 const FUNCTION_ROW_WORDS: UnsignedWord = 33
 const FUNCTION_BORROW_PARAMETER: UnsignedWord = 32
 const PARSER_PLAN_WORDS: UnsignedWord = 13

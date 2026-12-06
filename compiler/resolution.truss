@@ -33,6 +33,10 @@ const RESOLUTION_LINUX_SQLITE_TOOL: UnsignedWord = 8
 // Native option 9 is reserved.
 const RESOLUTION_AMD64_TARGET: UnsignedWord = 10
 const RESOLUTION_LINUX_TLS_ENGINE: UnsignedWord = 11
+const RESOLUTION_DARWIN_OBJECT: UnsignedWord = 12
+const RESOLUTION_DARWIN_STATICLIB: UnsignedWord = 13
+const RESOLUTION_DARWIN_DYLIB: UnsignedWord = 14
+const RESOLUTION_DARWIN_HEADER: UnsignedWord = 15
 // Scoped profiles share their low option across Linux architectures.
 const RESOLUTION_AMD64_PROFILE_BASE: UnsignedWord = 16
 const RESOLUTION_ROOT_PROOF_LENGTH: UnsignedWord = 26
@@ -43,6 +47,10 @@ const RESOLUTION_HEADER_WORDS: UnsignedWord = 29
 function package_resolution_option(mode: PackageTargetMode, target: PackageTargetTriple, debug: Bool) -> UnsignedWord {
     if target == Arm64DarwinTarget {
         if mode == DarwinNativeCandidate { return RESOLUTION_DARWIN_CANDIDATE }
+        if mode == DarwinObject or mode == DarwinObjectLocked { return RESOLUTION_DARWIN_OBJECT }
+        if mode == DarwinStaticlib or mode == DarwinStaticlibLocked { return RESOLUTION_DARWIN_STATICLIB }
+        if mode == DarwinDylib or mode == DarwinDylibLocked { return RESOLUTION_DARWIN_DYLIB }
+        if mode == DarwinHeader or mode == DarwinHeaderLocked { return RESOLUTION_DARWIN_HEADER }
         return if debug { RESOLUTION_DARWIN_DEBUG } else { 0 }
     }
     let sqlite = elf_sqlite_profile(mode)

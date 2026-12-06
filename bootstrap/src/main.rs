@@ -162,6 +162,8 @@ struct Options {
     proof_work_stats: bool,
     diagnostic_json: bool,
     debug_traps: bool,
+    /// `truss build --emit object|staticlib|dylib|header`; parsed here so `prepare-build` accepts it.
+    emit_object: bool,
     native_build: Option<NativeBuild>,
     linux_compiler: Option<PathBuf>,
     offline: bool,
@@ -266,6 +268,9 @@ fn execute(mut args: impl Iterator<Item = OsString>) -> Result<ExitCode, String>
         _ => return Err(format!("unknown command {:?}\n{USAGE}", command)),
     };
     let options = Options::parse(action, args.into_iter())?;
+    if options.emit_object {
+        return Err("--emit is written by the self-hosted compiler: use the installed truss".into());
+    }
     compile_package(options, None, None, None).map_err(String::from)
 }
 
@@ -1144,6 +1149,7 @@ impl Options {
         let mut proof_work_stats = false;
         let mut diagnostic_json = false;
         let mut debug_traps = false;
+        let mut emit_object = false;
         let mut offline = false;
         let mut locked = false;
         let mut overrides = Vec::new();
@@ -1239,6 +1245,13 @@ impl Options {
                 }
                 Some("--debug-traps") if action == Action::Build && !debug_traps => {
                     debug_traps = true;
+                }
+                Some("--emit") if action == Action::Build && !emit_object => {
+                    let kind = args.next();
+                    if !matches!(kind.as_ref().and_then(|k| k.to_str()), Some("object" | "staticlib" | "dylib" | "header")) {
+                        return Err("--emit takes object, staticlib, dylib or header".into());
+                    }
+                    emit_object = true;
                 }
                 Some("--offline")
                     if matches!(
@@ -1395,6 +1408,7 @@ impl Options {
             proof_work_stats,
             diagnostic_json,
             debug_traps,
+            emit_object,
             native_build: None,
             linux_compiler,
             offline,

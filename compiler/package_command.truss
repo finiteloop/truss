@@ -111,6 +111,8 @@ function compiler_command(argc: UnsignedWord) -> UInt8 imports Storage = Memory 
     let mutable replay_only = false
     let mutable diagnostic_json = false
     let mutable debug_traps = false
+    // 0 for an executable; else the library --emit asks for.
+    let mutable emit: UnsignedWord = 0
     root[0] = '.'
     let mutable index: UnsignedWord = 2
     while index < argc {
@@ -166,6 +168,16 @@ function compiler_command(argc: UnsignedWord) -> UInt8 imports Storage = Memory 
         } else if source_path_matches(&argument, 0, length, &"--debug-traps") {
             if action != PACKAGE_BUILD or debug_traps { return compiler_usage() }
             debug_traps = true
+        } else if source_path_matches(&argument, 0, length, &"--emit") {
+            if action != PACKAGE_BUILD or emit != 0 { return compiler_usage() }
+            index = index + 1
+            let value = copy_argument(index, &mutable argument)
+            if value <= 1 or value > argument.len { return compiler_usage() }
+            emit = if source_path_matches(&argument, 0, value - 1, &"object") { 1 }
+            else if source_path_matches(&argument, 0, value - 1, &"staticlib") { 2 }
+            else if source_path_matches(&argument, 0, value - 1, &"dylib") { 3 }
+            else if source_path_matches(&argument, 0, value - 1, &"header") { 4 } else { 0 }
+            if emit == 0 { return compiler_usage() }
         } else if source_path_matches(&argument, 0, length, &"--diagnostic-format=json") {
             if action != PACKAGE_CHECK and action != PACKAGE_BUILD or diagnostic_json { return compiler_usage() }
             diagnostic_json = true
@@ -177,11 +189,19 @@ function compiler_command(argc: UnsignedWord) -> UInt8 imports Storage = Memory 
         index = index + 1
     }
     if action == PACKAGE_CALLER_OBJECT and destination[0] == 0 { return compiler_usage() }
+    if emit != 0 and (triple != Arm64DarwinTarget or debug_traps or destination[0] == 0) {
+        compiler_error_text(&"truss: --emit needs -o <path> and the aarch64-apple-darwin target, without --debug-traps\n")
+        return 1
+    }
     if triple != Arm64DarwinTarget and debug_traps {
         compiler_error_text(&"truss: Linux packages do not support --debug-traps\n")
         return 1
     }
-    let target = package_target_mode(triple, locked)
+    let target = if emit == 1 { if locked { DarwinObjectLocked } else { DarwinObject } }
+        else if emit == 2 { if locked { DarwinStaticlibLocked } else { DarwinStaticlib } }
+        else if emit == 3 { if locked { DarwinDylibLocked } else { DarwinDylib } }
+        else if emit == 4 { if locked { DarwinHeaderLocked } else { DarwinHeader } }
+        else { package_target_mode(triple, locked) }
     let invocation = PackageInvocation { first_forwarded: first_forwarded, replay_only: replay_only,
         diagnostic_json: diagnostic_json, debug_traps: debug_traps, target: target }
     if stub_providers[0] == 0 {
@@ -226,7 +246,7 @@ function package_help_option(argument: &Slice<UInt8>, length: UnsignedWord) -> B
 }
 
 function compiler_help() -> UInt8 effects { host_io } {
-    let usage = "Usage: truss --version\n       truss lock [package] [--offline] [--target <target>]\n       truss fetch [--locked] [--offline] [--target <target>] [package ...]\n       truss outdated [--package <path>]\n       truss update [<id>[@<version>] ...] [--patch] [--dry-run] [--package <path>]\n       truss check [package] [--target <target>] [--locked] [--replay-only] [--diagnostic-format=json]\n       truss build [package] [--target <target>] [--offline] [--locked] [--replay-only] [--debug-traps] [--diagnostic-format=json] [-o <path>]\n       truss lock|check|build|run [package] [--override <id>@<version>=<path>]\n       truss batch check|build [--target <target>] [--replay-only] [--package-work-stats] [--diagnostic-format=json] <package>...\n       truss caller-object [package] [--stub-providers <path>] -o <path>\n       truss build-native [--self-hosted] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss build-native LINUX_PROFILE --target <target> [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss build-native --self-hosted LINUX_PROFILE [--target <target>] [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss verify-native [--compiler COMPILER] LINUX_PROFILE [--target <target>] [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss stage-native PACKAGE PREBUILT_DIRECTORY BUNDLE_DIRECTORY\n       truss verify-native [--package PACKAGE] BUNDLE_DIRECTORY [IMAGE_NAME]\n       truss portable-program <package> <function>\n       truss proof update|check|inspect [package] [--target <target>]\n       truss verify-core [package] --function <name> --no-probe-rules [--replay-only]\n       truss run [package] [--target <target>] [--offline] [-- <args>...]\n       truss test [package] [--target <target>] [--list [--paths]] [--affected | --case <name>...]\n       truss format [--check | --stdout] [--] <file.truss>...\n\nThe package defaults to the current directory.\nThe supported targets are aarch64-apple-darwin, aarch64-unknown-linux-gnu, and x86_64-unknown-linux-gnu.\n"
+    let usage = "Usage: truss --version\n       truss lock [package] [--offline] [--target <target>]\n       truss fetch [--locked] [--offline] [--target <target>] [package ...]\n       truss outdated [--package <path>]\n       truss update [<id>[@<version>] ...] [--patch] [--dry-run] [--package <path>]\n       truss check [package] [--target <target>] [--locked] [--replay-only] [--diagnostic-format=json]\n       truss build [package] [--target <target>] [--offline] [--locked] [--replay-only] [--debug-traps] [--emit object|staticlib|dylib|header] [--diagnostic-format=json] [-o <path>]\n       truss lock|check|build|run [package] [--override <id>@<version>=<path>]\n       truss batch check|build [--target <target>] [--replay-only] [--package-work-stats] [--diagnostic-format=json] <package>...\n       truss caller-object [package] [--stub-providers <path>] -o <path>\n       truss build-native [--self-hosted] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss build-native LINUX_PROFILE --target <target> [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss build-native --self-hosted LINUX_PROFILE [--target <target>] [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss verify-native [--compiler COMPILER] LINUX_PROFILE [--target <target>] [--replay-only] PACKAGE BUNDLE_DIRECTORY IMAGE_NAME\n       truss stage-native PACKAGE PREBUILT_DIRECTORY BUNDLE_DIRECTORY\n       truss verify-native [--package PACKAGE] BUNDLE_DIRECTORY [IMAGE_NAME]\n       truss portable-program <package> <function>\n       truss proof update|check|inspect [package] [--target <target>]\n       truss verify-core [package] --function <name> --no-probe-rules [--replay-only]\n       truss run [package] [--target <target>] [--offline] [-- <args>...]\n       truss test [package] [--target <target>] [--list [--paths]] [--affected | --case <name>...]\n       truss format [--check | --stdout] [--] <file.truss>...\n\nThe package defaults to the current directory.\nThe supported targets are aarch64-apple-darwin, aarch64-unknown-linux-gnu, and x86_64-unknown-linux-gnu.\n"
     if filesystem_write_descriptor(1, &usage, usage.len) { 0 } else { 1 }
 }
 
@@ -254,10 +274,12 @@ enum PackageTargetMode {
     LinuxAmd64SqliteVersionCandidate, LinuxAmd64SqliteLifecycleCandidate, LinuxAmd64SqliteQueryCandidate,
     LinuxAmd64SqliteSharedCandidate, LinuxAmd64SqliteToolCandidate,
     LinuxAmd64TlsEngineCandidate, LinuxTlsEngineCandidate,
+    DarwinObject, DarwinObjectLocked, DarwinStaticlib, DarwinStaticlibLocked, DarwinDylib, DarwinDylibLocked, DarwinHeader, DarwinHeaderLocked,
 }
 
 function package_target_locked(target: PackageTargetMode) -> Bool {
-    target == DarwinArm64Locked or target == LinuxArm64Locked or target == LinuxAmd64Locked
+    target == DarwinArm64Locked or target == LinuxArm64Locked or target == LinuxAmd64Locked or target == DarwinObjectLocked
+        or target == DarwinStaticlibLocked or target == DarwinDylibLocked or target == DarwinHeaderLocked
         or amd64_native_candidate_mode(target)
         or target == DarwinNativeCandidate or target == LinuxSqliteCandidate
         or target == LinuxSqliteLifecycleCandidate or target == LinuxSqliteQueryCandidate
@@ -940,7 +962,10 @@ function compile_resolved_source(
         metadata[caller_mode] = CALLER_STUB_SELECTED
     } else if state[6] == PACKAGE_CALLER_OBJECT { metadata[caller_mode] = CALLER_STUB_ALL };
     let native = state[RESOLUTION_NATIVE_OPTIONS]
-    let symbols = if native == RESOLUTION_DARWIN_DEBUG { 2 }
+    // 3 is a library: no entry point required, the C header after the symbols.
+    let library = native == RESOLUTION_DARWIN_OBJECT or native == RESOLUTION_DARWIN_STATICLIB
+        or native == RESOLUTION_DARWIN_DYLIB or native == RESOLUTION_DARWIN_HEADER
+    let symbols = if library { 3 } else if native == RESOLUTION_DARWIN_DEBUG { 2 }
         else if state[6] == PACKAGE_BUILD or state[6] == PACKAGE_RUN or state[6] == PACKAGE_PROOF_BUILD { 1 } else { 0 }
     metadata[cache + 5] = symbols + package_elf_profile(native)
     metadata[cache] = state[8]
@@ -1088,12 +1113,14 @@ function package_compile(
     let source_extent = if action == PACKAGE_CALLER_OBJECT { 0 } else { state[4] }
     let native = state[RESOLUTION_NATIVE_OPTIONS]
     let candidate = package_build_is_candidate(native)
-    let built = package_build_image(&words, length, &identities, &source[0..source_extent], native)
+    let built = package_build_image(&words, length, &identities, &source[0..source_extent], native, destination)
     let image = built.image
     defer Storage.release(image)
     if built.length == 0 { return 5 }
     if action != PACKAGE_RUN
-        and filesystem_publish_file(destination, &image, built.length, action != PACKAGE_CALLER_OBJECT and candidate == false) == false
+        and filesystem_publish_file(destination, &image, built.length,
+            action != PACKAGE_CALLER_OBJECT and candidate == false and native != RESOLUTION_DARWIN_OBJECT
+                and native != RESOLUTION_DARWIN_STATICLIB and native != RESOLUTION_DARWIN_HEADER) == false
     {
         compiler_error_text(&"truss: could not publish executable\n")
         return 1
@@ -1131,8 +1158,8 @@ function package_build_is_candidate(native: UnsignedWord) -> Bool {
 }
 
 function package_build_image(words: &Slice<UnsignedWord>, length: UnsignedWord, identities: &Slice<UInt8>,
-    source: &Slice<UInt8>, native: UnsignedWord) -> BuiltExecutable
-    effects { host_io, read(words), read(identities), read(source), write_stderr } {
+    source: &Slice<UInt8>, native: UnsignedWord, destination: &Slice<UInt8>) -> BuiltExecutable
+    effects { host_io, read(words), read(identities), read(source), read(destination), write_stderr } {
     let triple = resolution_target_triple(native)
     let profile = package_elf_profile(native)
     if triple == Amd64LinuxTarget {
@@ -1152,8 +1179,12 @@ function package_build_image(words: &Slice<UnsignedWord>, length: UnsignedWord, 
         if profile != NATIVE_ELF_TARGET { return build_sized_elf_sqlite_candidate(words, length, identities, profile) }
         return build_sized_elf(words, length)
     }
-    build_sized_executable(words, length, identities, source, native == RESOLUTION_DARWIN_DEBUG,
-        native == RESOLUTION_DARWIN_CANDIDATE)
+    if native == RESOLUTION_DARWIN_HEADER { return build_c_header(words, length, destination) }
+    let output = if native == RESOLUTION_DARWIN_CANDIDATE { MACHO_OUTPUT_CANDIDATE }
+        else if native == RESOLUTION_DARWIN_OBJECT { MACHO_OUTPUT_OBJECT }
+        else if native == RESOLUTION_DARWIN_STATICLIB { MACHO_OUTPUT_STATICLIB }
+        else if native == RESOLUTION_DARWIN_DYLIB { MACHO_OUTPUT_DYLIB } else { MACHO_OUTPUT_EXECUTABLE }
+    build_sized_executable(words, length, identities, source, native == RESOLUTION_DARWIN_DEBUG, output, destination)
 }
 
 function package_session_proof_remember(

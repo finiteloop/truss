@@ -182,8 +182,11 @@ function encode_sized_with_branches(words: &Slice<UnsignedWord>, length: Unsigne
 
 function build_sized_executable(
     words: &Slice<UnsignedWord>, length: UnsignedWord, identities: &Slice<UInt8>, source: &Slice<UInt8>,
-    debug_traps: Bool, candidate: Bool,
-) -> BuiltExecutable imports Storage = Memory effects { host_io, read(words), read(identities), read(source), write_stderr } {
+    debug_traps: Bool, output: UnsignedWord, destination: &Slice<UInt8>,
+) -> BuiltExecutable imports Storage = Memory effects { host_io, read(words), read(identities), read(source), read(destination), write_stderr } {
+    // A static library is the object, archived.
+    let staticlib = output == MACHO_OUTPUT_STATICLIB
+    let linked = if staticlib { MACHO_OUTPUT_OBJECT } else { output }
     let symbol_start = if source.len == 0 { 0 } else { length + 1 }
     if symbol_start > words.len { return BuiltExecutable { image: Storage.reserve(0), length: 0 } }
     let symbol_count = if symbol_start == 0 { 0 } else { words[length] }
@@ -195,22 +198,72 @@ function build_sized_executable(
         Success(value) => value,
         Error(_) => { return BuiltExecutable { image: Storage.reserve(0), length: 0 } },
     }
-    let used = encoded.length
     let code = encoded.code
     let relocations = encoded.relocations
     defer release_storage(code)
     defer release_storage(relocations)
-    let capacity = macho_image_capacity(used, &relocations, identities, source, &words[symbol_start..symbol_end])
+    // A library's C names: shims after the code, their offsets in a copy of the symbols.
+    let mutable library_name: [UInt8; MACHO_C_LIBRARY_BYTES] = [0; MACHO_C_LIBRARY_BYTES]
+    let library_length = if linked == MACHO_OUTPUT_OBJECT or linked == MACHO_OUTPUT_DYLIB {
+        macho_c_library(destination, &mutable library_name)
+    } else { 0 }
+    let symbol_words = if library_length == 0 { 0 } else { symbol_end - symbol_start }
+    let shim_words = if library_length == 0 { 0 } else { macho_c_shim_words(&words[symbol_start..symbol_end]) }
+    let mutable named = match workspace_words(symbol_words) { Success(owner) => owner, Error(_) => { return BuiltExecutable { image: Storage.reserve(0), length: 0 } } }
+    defer release_storage(named)
+    let mutable shimmed = match workspace_words(if library_length == 0 { 0 } else { encoded.length + shim_words }) {
+        Success(owner) => owner,
+        Error(_) => { return BuiltExecutable { image: Storage.reserve(0), length: 0 } },
+    }
+    defer release_storage(shimmed)
+    let mutable i: UnsignedWord = 0
+    while i < symbol_words {
+        named[i] = words[symbol_start + i]
+        i = i + 1
+    }
+    i = 0
+    while i < shimmed.len and i < encoded.length {
+        shimmed[i] = code[i]
+        i = i + 1
+    }
+    if library_length != 0 and macho_write_c_shims(&mutable shimmed, encoded.length, &relocations, &mutable named) == false {
+        return BuiltExecutable { image: Storage.reserve(0), length: 0 }
+    }
+    let used = encoded.length + shim_words
+    let built = if library_length == 0 {
+        link_sized_image(&code[0..used], &relocations, identities, source, &words[symbol_start..symbol_end],
+            &library_name[0..0], linked, destination)
+    } else {
+        link_sized_image(&shimmed[0..used], &relocations, identities, source, &named[0..symbol_words],
+            &library_name[0..library_length], linked, destination)
+    }
+    let image = built.image
+    let size = built.length
+    if staticlib == false or size == 0 { return BuiltExecutable { image: image, length: size } }
+    let archive_capacity = macho_archive_capacity(size)
+    let mutable archive = Storage.reserve(archive_capacity)
+    let archived = if archive_capacity == 0 or archive.len != archive_capacity { 0 }
+        else { macho_write_archive(&image, size, &mutable archive) }
+    Storage.release(image)
+    BuiltExecutable { image: archive, length: archived }
+}
+
+function link_sized_image(
+    code: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>, identities: &Slice<UInt8>, source: &Slice<UInt8>,
+    symbols: &Slice<UnsignedWord>, library: &Slice<UInt8>, output: UnsignedWord, destination: &Slice<UInt8>,
+) -> BuiltExecutable imports Storage = Memory
+    effects { host_io, read(code), read(relocations), read(identities), read(source), read(symbols), read(library), read(destination), write_stderr } {
+    let executable = macho_image_capacity(code.len, relocations, identities, source, symbols, library)
+    let capacity = if output == MACHO_OUTPUT_OBJECT { macho_object_capacity(executable, relocations) } else { executable }
     let mutable image = Storage.reserve(capacity)
     if capacity == 0 or image.len != capacity { return BuiltExecutable { image: image, length: 0 } }
-    let size = link_macho(&code[0..used], &relocations, identities, source,
-        &words[symbol_start..symbol_end], &mutable image, candidate)
+    let size = link_macho(code, relocations, identities, source, symbols, &mutable image, output, destination)
     BuiltExecutable { image: image, length: size }
 }
 
 function write_standalone_executable(words: &Slice<UnsignedWord>, length: UnsignedWord)
     -> UInt8 imports Storage = Memory effects { host_io, read(words), write_stderr } {
-    let built = build_sized_executable(words, length, &"", &"", false, false)
+    let built = build_sized_executable(words, length, &"", &"", false, MACHO_OUTPUT_EXECUTABLE, &"")
     let used = built.length
     let image = built.image
     defer Storage.release(image)
@@ -229,7 +282,7 @@ function build_executable(
     let relocations = encoded.relocations
     defer release_storage(code)
     defer release_storage(relocations)
-    link_macho(&code[0..used], &relocations, identities, &"", &words[0..0], image, false)
+    link_macho(&code[0..used], &relocations, identities, &"", &words[0..0], image, MACHO_OUTPUT_EXECUTABLE, &"")
 }
 
 function compiler_error_text(text: &Slice<UInt8>) -> () effects { read(text), write_stderr } {
