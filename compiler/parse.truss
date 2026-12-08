@@ -1626,7 +1626,8 @@ function compile_package_selected(
         } else if compiled != 0 and exhausted == 0
             and (proof_mode == COMPILE_PROOF_ORDINARY or proof_mode == COMPILE_PROOF_PACKAGE)
             and symbols modulo NATIVE_ELF_TARGET != 0
-            and retain_native_symbols(tokens, words, &state, compiled) == false
+            and (retain_native_symbols(tokens, words, &state, compiled) == false
+                    or symbols == 3 and render_c_header(&input, tokens, words, &state, compiled) == false)
         {
             save_compile_error(tokens, metadata[0], words, 9, 0, 0)
             0
@@ -1644,7 +1645,10 @@ function compile_package_selected(
 // Preserve the function name token extents in emitted range order, in the
 // workspace tail beyond the checked instruction stream. The ordinal suffix
 // distinguishes providers and generic instances with the same source name.
-const NATIVE_SYMBOL_WORDS: UnsignedWord = 3
+// Then the result size in words, for a library's C entry points, 1 for a
+// root package function, which a library exports, and how C passes its
+// arguments (c_abi_plan; NATIVE_WORD_MAX: no C name).
+const NATIVE_SYMBOL_WORDS: UnsignedWord = 6
 
 function retain_native_symbols(
     tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
@@ -1666,6 +1670,9 @@ function retain_native_symbols(
             words[end + 2] = if state[row + 7] != 0 or state[generic_instance_row(state, definition)] != 0 {
                 id
             } else { 0 }
+            words[end + 3] = value_words(state[row + 2])
+            words[end + 4] = if state[row + 7] == 0 { 1 } else { 0 }
+            words[end + 5] = c_abi_plan(state, definition)
             end = end + NATIVE_SYMBOL_WORDS
         }
         at = at + 4
@@ -1722,9 +1729,9 @@ function compile_package_attempt(
     write(state), read(selection), read(portable_identities), read(hints), write(hints) } {
     let count = state[1]
     let core_capacity = words.len
-    let require_entry = if proof_mode == COMPILE_PROOF_PACKAGE {
+    let require_entry = state[PARSER_LIBRARY] == 0 and (if proof_mode == COMPILE_PROOF_PACKAGE {
         hints.len != 0 and hints[0] == PACKAGE_PROOF_MODE_NATIVE
-    } else { proof_mode != COMPILE_PROOF_CHECK }
+    } else { proof_mode != COMPILE_PROOF_CHECK })
     if parse_typed_core(&input, tokens, &mutable words[0..core_capacity], state, require_entry) == false
         or resolve_proof_map_operations(&input, tokens, state) == false
         or resolve_proof_call_counts(&input, tokens, state) == false

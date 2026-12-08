@@ -331,6 +331,27 @@ truss-bootstrap symbolize "$package" --image "$image" --text-offset "$offset"
 
 A failed guard for `+`, `-`, `*`, `/`, or `modulo` stops at a dedicated ARM64 trap instruction. Pass that instruction's offset to see the enclosing function and exact approved expression. When present, `arithmetic_traps` lists each `offset` relative to `__text` and each source extent as file-relative byte offsets with an exclusive `end`. It also includes the one-based line, Unicode character column, and the expression text. Debug builds use the same source proof checks and support `--replay-only`. The self-hosted debug image uses unfused native lowering. Use ordinary builds for native performance measurements.
 
+## Link Truss code from other languages
+
+On ARM64 macOS, `truss build --emit object|staticlib|dylib` writes a library instead of an executable, and `--emit header` writes its C declarations. A library needs no `main`; if the package has one, it is not exported. The library exports the package's own functions, each as a symbol such as `_truss$increment`. Functions from its dependencies stay local. Each output keeps the import and package evidence in a `__TEXT,__trussproof` section.
+
+A function C can call (below) that is not a generic instance is also exported under a C name. The C name is the output's file name without a leading `lib` or its extension, then `_` and the function's name. With `-o libexample.a` or `-o example.o`, `increment` is also `example_increment`. Bytes other than letters and digits in that name become `_`.
+
+- `object` is a relocatable Mach-O. Host calls are left as relocations against the system symbols, which the system linker resolves, and the evidence section is not dead-stripped.
+- `staticlib` is that object in an `ar` archive with a symbol table, ready to link without `ranlib`.
+- `dylib` is a signed dynamic library. Its install name is `@rpath/` followed by the output's file name, so build it under its final name. It binds host calls through the same audited stubs as an executable and exports its functions through the export trie; in its symbol table they stay local.
+
+```sh
+truss build "$package" --emit staticlib -o libexample.a
+truss build "$package" --emit dylib -o libexample.dylib
+truss build "$package" --emit header -o libexample.h
+cc caller.c -L. -lexample -o caller
+```
+
+The header declares every C name, with its records as `example_<Record>` structs and its slices as `example_slice_<element>` structs of `data` and `len` (`example_slice_mut_<element>` for `&mutable Slice`). It repeats each Truss signature, with its `requires` and `ensures`, in a comment above it. Truss keeps each scalar in a 64-bit word, so record fields and arguments are declared 64 bits wide, with the Truss type in a comment, and results at their own width. A function C cannot call is named in a comment instead.
+
+C can call a function whose arguments are scalars, `Bool`, records of scalars, references to such records (`const lib_Record *` or, for `&mutable`, `lib_Record *`), or slices of integers or such records, and whose result is one of those values (not a slice) or `()`. Its arguments must fit in `x0`–`x7` both as Truss passes them (one register per word) and as C does. Truss lays a referenced record out downwards from its address, so the shim passes a reversed copy and copies a `&mutable` one back after the call. Truss returns up to eight words in `x0`–`x7` and a larger result through the address in `x8`, as C does. C passes a record of more than two words by address and takes a result of three to eight words through `x8`. For those functions the C name is a short shim that moves the arguments and results; the other C names are the functions themselves. A failed `requires` traps, so callers check the requirements first. Only the self-hosted compiler writes libraries; `truss-bootstrap build` refuses `--emit`.
+
 ## Provider evidence commands
 
 Use the bootstrap for these commands. [Provider artifact formats and verification scope](../compiler/packages-and-evidence.md#provider-releases)

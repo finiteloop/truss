@@ -166,3 +166,5 @@ const PARSER_LOGICAL_RECORD: UnsignedWord = 155
 const PARSER_LOGICAL_OPAQUE_ROOT: UnsignedWord = 156
 const PARSER_ROOT_PROOF_START: UnsignedWord = 157
 const PARSER_ROOT_PROOF_LENGTH: UnsignedWord = 158
+// A library build (`--emit`): no entry point is required.
+const PARSER_LIBRARY: UnsignedWord = 159

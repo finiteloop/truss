@@ -1,0 +1,413 @@
+// `truss build --emit header`: the C declarations of a library's C names,
+// rendered from the checked signatures after the native symbol rows. The text
+// is one byte per word, after its length; a NUL stands for the library name
+// and a tab for it in capitals, which build_c_header fills in from `-o`.
+//
+// Truss keeps every scalar in a 64-bit word, so record fields and arguments
+// are declared 64 bits wide and results at their own width. Slices are
+// `<lib>_slice_<element>` structs of a pointer and a length. A function C
+// cannot call (see c_abi_plan) is listed in a comment instead.
+//
+// Every library build renders it. False when the words run out, which makes
+// the compiler retry with more (as for the symbol rows).
+function render_c_header(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    state: &Slice<UnsignedWord>, length: UnsignedWord,
+) -> Bool effects { read(input), read(tokens), read(words), write(words), read(state) } {
+    if length >= words.len or words[length] > (words.len - length - 1) / NATIVE_SYMBOL_WORDS { return false }
+    let start = length + 1 + words[length] * NATIVE_SYMBOL_WORDS
+    if start >= words.len { return false }
+    let mutable at = start + 1
+    at = c_header_text(words, at, &"/* C names of lib\0, written by `truss build --emit header`. */\n#ifndef \t_TRUSS_H\n#define \t_TRUSS_H\n\n#include <stdbool.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n")
+
+    // Each record a callable function uses, once, in declaration order.
+    let mutable record_id: UnsignedWord = 0
+    while at != 0 and record_id < state[17] {
+        if c_header_record_used(&words, state, length, record_id) {
+            at = c_header_record(input, tokens, words, state, at, record_id)
+        }
+        record_id = record_id + 1
+    }
+    // Then each slice type, at its first use.
+    let mutable first: UnsignedWord = 0
+    while at != 0 and first < length {
+        if words[first] == 1 and words[first + 1] != 0 and c_abi_plan(state, words[first + 1] - 1) != NATIVE_WORD_MAX {
+            let row = function_record(words[first + 1] - 1)
+            let mutable parameter: UnsignedWord = 0
+            while at != 0 and parameter < state[row + 1] {
+                let ty = state[row + 8 + parameter]
+                if slice_type(ty) and c_header_slice_seen(&words, state, first, parameter, ty) == false {
+                    at = c_header_slice_typedef(input, tokens, words, state, at, ty)
+                }
+                parameter = parameter + 1
+            }
+        }
+        first = first + 4
+    }
+    at = c_header_text(words, at, &"\n")
+
+    let mutable i: UnsignedWord = 0
+    while at != 0 and i < length {
+        let id = words[i + 1]
+        if words[i] == 1 and id != 0 {
+            let row = function_record(id - 1)
+            let name = state[row]
+            if c_abi_plan(state, id - 1) != NATIVE_WORD_MAX {
+                // The Truss signature, with its requires and ensures, then the C one.
+                at = c_header_text(words, at, &"/* ")
+                at = c_header_source(input, tokens, words, at, name, state[row + 3])
+                at = c_header_text(words, at, &" */\n")
+                at = c_header_type(input, tokens, words, state, at, state[row + 2], false)
+                at = c_header_text(words, at, &" \0_")
+                at = c_header_token(input, tokens, words, at, name)
+                at = c_header_text(words, at, &"(")
+                let mutable parameter: UnsignedWord = 0
+                while at != 0 and parameter < state[row + 1] {
+                    if parameter != 0 { at = c_header_text(words, at, &", ") }
+                    at = c_header_type(input, tokens, words, state, at, state[row + 8 + parameter], true)
+                    if record_reference(state[row + 8 + parameter]) == false { at = c_header_text(words, at, &" ") }
+                    at = c_header_token(input, tokens, words, at, state[row + 16 + parameter])
+                    parameter = parameter + 1
+                }
+                if state[row + 1] == 0 { at = c_header_text(words, at, &"void") }
+                at = c_header_text(words, at, &");\n")
+            } else if state[row + 7] == 0 and state[generic_instance_row(state, id - 1)] == 0 {
+                at = c_header_text(words, at, &"/* not callable from C: ")
+                at = c_header_token(input, tokens, words, at, name)
+                at = c_header_text(words, at, &" */\n")
+            };
+        }
+        i = i + 4
+    }
+    at = c_header_text(words, at, &"\n#ifdef __cplusplus\n}\n#endif\n#endif\n")
+    if at == 0 { return false }
+    words[start] = at - start - 1
+    true
+}
+
+// How C passes a root, non-generic function's arguments, or NATIVE_WORD_MAX
+// if it cannot call it. Each argument has a six-bit lane: its width in words,
+// plus 16 when C passes it by address (a record over two words); the count
+// is above the lanes. Truss and C both use x0-x7, so all of it must fit.
+// A record reference is one word each side, but Truss reads field k at its
+// address minus 8k where C has it at plus 8k, so the shim passes a reversed
+// copy: its lane is 32 plus the record's width, plus 16 if it is changeable
+// (copied back).
+const C_ABI_LANE: UnsignedWord = 64
+const C_ABI_BY_ADDRESS: UnsignedWord = 16
+const C_ABI_REFERENCE: UnsignedWord = 32
+const C_ABI_COUNT: UnsignedWord = 281474976710656
+
+function c_abi_plan(state: &Slice<UnsignedWord>, definition: UnsignedWord) -> UnsignedWord effects { read(state) } {
+    let row = function_record(definition)
+    if state[row + 7] != 0 or state[generic_instance_row(state, definition)] != 0 { return NATIVE_WORD_MAX }
+    let result = state[row + 2]
+    if result > 2 and integer_type(result) == false and c_header_plain_record(state, result) == false {
+        return NATIVE_WORD_MAX
+    }
+    let count = state[row + 1]
+    if count > REGISTER_ABI_WORDS { return NATIVE_WORD_MAX }
+    let mutable plan = count * C_ABI_COUNT
+    let mutable lane_value: UnsignedWord = 1
+    let mutable truss_words: UnsignedWord = 0
+    let mutable c_registers: UnsignedWord = 0
+    let mutable parameter: UnsignedWord = 0
+    while parameter < count {
+        let lane = c_abi_argument(state, state[row + 8 + parameter])
+        if lane == 0 { return NATIVE_WORD_MAX }
+        truss_words = truss_words + c_abi_truss_words(lane)
+        c_registers = c_registers + c_abi_c_registers(lane)
+        if truss_words > REGISTER_ABI_WORDS or c_registers > REGISTER_ABI_WORDS { return NATIVE_WORD_MAX }
+        plan = plan + lane * lane_value
+        lane_value = lane_value * C_ABI_LANE
+        parameter = parameter + 1
+    }
+    plan
+}
+
+// An argument's lane, or 0 if C has no matching type.
+function c_abi_argument(state: &Slice<UnsignedWord>, ty: UnsignedWord) -> UnsignedWord effects { read(state) } {
+    if ty == 2 or integer_type(ty) { return 1 }
+    if c_header_plain_record(state, ty) {
+        let width = record_storage_width(ty)
+        if width <= 2 { return width }
+        if width <= REGISTER_ABI_WORDS { return width + C_ABI_BY_ADDRESS }
+        return 0
+    }
+    if record_reference(ty) and c_header_plain_record(state, referent_type(ty)) {
+        let width = record_storage_width(referent_type(ty))
+        if mutable_borrow(ty) { return C_ABI_REFERENCE + C_ABI_BY_ADDRESS + width }
+        return C_ABI_REFERENCE + width
+    }
+    if slice_type(ty) {
+        let element = slice_element(ty)
+        if integer_type(element) or c_header_plain_record(state, element) { return 2 }
+    }
+    0
+}
+
+// The words an argument takes in Truss's registers and in C's.
+function c_abi_truss_words(lane: UnsignedWord) -> UnsignedWord {
+    if lane >= C_ABI_REFERENCE { 1 } else { lane modulo C_ABI_BY_ADDRESS }
+}
+
+function c_abi_c_registers(lane: UnsignedWord) -> UnsignedWord {
+    if lane >= C_ABI_BY_ADDRESS { 1 } else { lane }
+}
+
+// The record a record, a record reference or a record slice names, or 0.
+function c_abi_record(ty: UnsignedWord) -> UnsignedWord {
+    if aggregate_type(ty) { return ty }
+    if record_reference(ty) { return referent_type(ty) }
+    if record_slice(ty) { return slice_element(ty) }
+    0
+}
+
+// A resolved, non-generic record of scalars.
+function c_header_plain_record(state: &Slice<UnsignedWord>, ty: UnsignedWord) -> Bool effects { read(state) } {
+    if aggregate_type(ty) == false or aggregate_id(ty) >= state[17] { return false }
+    let row = aggregate_layout(state, aggregate_id(ty))
+    if state[row + 4] != 2 or state[row + 6] != 0 or state[row + 7] != 0 or state[row + GENERIC_RECORD_TEMPLATE] != 0 {
+        return false
+    }
+    let mutable ok = state[row + 5] != 0
+    let mutable field: UnsignedWord = 0
+    while ok and field < state[row + 5] {
+        let field_ty = state[row + LAYOUT_HEADER_WORDS + 3 * field + 1]
+        ok = field_ty == 2 or integer_type(field_ty)
+        field = field + 1
+    }
+    ok
+}
+
+// ponytail: scans every function per record, O(records x functions); fine for a library's surface.
+function c_header_record_used(words: &Slice<UnsignedWord>, state: &Slice<UnsignedWord>, length: UnsignedWord, record_id: UnsignedWord)
+    -> Bool effects { read(words), read(state) } {
+    let mutable used = false
+    let mutable i: UnsignedWord = 0
+    while used == false and i < length {
+        let id = words[i + 1]
+        if words[i] == 1 and id != 0 and c_abi_plan(state, id - 1) != NATIVE_WORD_MAX {
+            let row = function_record(id - 1)
+            used = aggregate_type(state[row + 2]) and aggregate_id(state[row + 2]) == record_id
+            let mutable parameter: UnsignedWord = 0
+            while parameter < state[row + 1] {
+                let named = c_abi_record(state[row + 8 + parameter])
+                if named != 0 and aggregate_id(named) == record_id { used = true }
+                parameter = parameter + 1
+            }
+        }
+        i = i + 4
+    }
+    used
+}
+
+function c_header_record(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    state: &Slice<UnsignedWord>, start: UnsignedWord, record_id: UnsignedWord,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words), read(state) } {
+    let row = aggregate_layout(state, record_id)
+    let mutable at = c_header_text(words, start, &"\ntypedef struct {\n")
+    let mutable field: UnsignedWord = 0
+    while at != 0 and field < state[row + 5] {
+        let column = row + LAYOUT_HEADER_WORDS + 3 * field
+        let ty = state[column + 1]
+        at = c_header_text(words, at, &"  ")
+        at = c_header_type(input, tokens, words, state, at, ty, true)
+        at = c_header_text(words, at, &" ")
+        at = c_header_token(input, tokens, words, at, state[column])
+        at = c_header_text(words, at, &";")
+        if ty == 2 or integer_bits(ty) != 64 {
+            at = c_header_text(words, at, &" /* ")
+            at = c_header_truss_type(words, at, ty)
+            at = c_header_text(words, at, &" */")
+        }
+        at = c_header_text(words, at, &"\n")
+        field = field + 1
+    }
+    at = c_header_text(words, at, &"} \0_")
+    at = c_header_token(input, tokens, words, at, state[row])
+    c_header_text(words, at, &";\n")
+}
+
+// Whether a slice type appeared before this parameter of the function at `at`.
+function c_header_slice_seen(
+    words: &Slice<UnsignedWord>, state: &Slice<UnsignedWord>, at: UnsignedWord, parameter: UnsignedWord, ty: UnsignedWord,
+) -> Bool effects { read(words), read(state) } {
+    let mutable seen = false
+    let mutable i: UnsignedWord = 0
+    while seen == false and i <= at {
+        if words[i] == 1 and words[i + 1] != 0 and c_abi_plan(state, words[i + 1] - 1) != NATIVE_WORD_MAX {
+            let row = function_record(words[i + 1] - 1)
+            let end = if i == at { parameter } else { state[row + 1] }
+            let mutable earlier: UnsignedWord = 0
+            while earlier < end {
+                if state[row + 8 + earlier] == ty { seen = true }
+                earlier = earlier + 1
+            }
+        }
+        i = i + 4
+    }
+    seen
+}
+
+function c_header_slice_typedef(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    state: &Slice<UnsignedWord>, start: UnsignedWord, ty: UnsignedWord,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words), read(state) } {
+    let mutable at = if mutable_borrow(ty) { c_header_text(words, start, &"\ntypedef struct {\n  ") }
+        else { c_header_text(words, start, &"\ntypedef struct {\n  const ") }
+    at = c_header_type(input, tokens, words, state, at, slice_element(ty), false)
+    at = c_header_text(words, at, &" *data;\n  uint64_t len;\n} ")
+    at = c_header_type(input, tokens, words, state, at, ty, false)
+    c_header_text(words, at, &";\n")
+}
+
+// `<lib>_slice_` and `mut_` if it is changeable, then the element.
+function c_header_slice_name(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    state: &Slice<UnsignedWord>, start: UnsignedWord, ty: UnsignedWord,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words), read(state) } {
+    let mutable at = c_header_text(words, start, &"\0_slice_")
+    if mutable_borrow(ty) { at = c_header_text(words, at, &"mut_") }
+    let element = slice_element(ty)
+    if aggregate_type(element) {
+        return c_header_token(input, tokens, words, at, state[aggregate_layout(state, aggregate_id(element))])
+    }
+    at = if signed_integer_type(element) { c_header_text(words, at, &"i") } else { c_header_text(words, at, &"u") }
+    c_header_decimal(words, at, integer_bits(element))
+}
+
+// `wide` declares a scalar as the whole word Truss keeps it in.
+function c_header_type(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    state: &Slice<UnsignedWord>, at: UnsignedWord, ty: UnsignedWord, wide: Bool,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words), read(state) } {
+    if ty <= 1 { return c_header_text(words, at, &"void") }
+    if slice_type(ty) { return c_header_slice_name(input, tokens, words, state, at, ty) }
+    if record_reference(ty) {
+        let named = if mutable_borrow(ty) { at } else { c_header_text(words, at, &"const ") }
+        let pointee = c_header_type(input, tokens, words, state, named, referent_type(ty), false)
+        return c_header_text(words, pointee, &" *")
+    }
+    if aggregate_type(ty) {
+        let named = c_header_text(words, at, &"\0_")
+        return c_header_token(input, tokens, words, named, state[aggregate_layout(state, aggregate_id(ty))])
+    }
+    if ty == 2 {
+        if wide { return c_header_text(words, at, &"uint64_t") }
+        return c_header_text(words, at, &"bool")
+    }
+    let signed = signed_integer_type(ty)
+    let bits = if wide { 64 } else { integer_bits(ty) }
+    let mutable next = if signed { c_header_text(words, at, &"int") } else { c_header_text(words, at, &"uint") }
+    next = c_header_decimal(words, next, bits)
+    c_header_text(words, next, &"_t")
+}
+
+function c_header_truss_type(words: &mutable Slice<UnsignedWord>, at: UnsignedWord, ty: UnsignedWord) -> UnsignedWord
+    effects { read(words), write(words) } {
+    if ty == 2 { return c_header_text(words, at, &"Bool") }
+    let next = if signed_integer_type(ty) { c_header_text(words, at, &"Int") } else { c_header_text(words, at, &"UInt") }
+    c_header_decimal(words, next, integer_bits(ty))
+}
+
+function c_header_decimal(words: &mutable Slice<UnsignedWord>, at: UnsignedWord, value: UnsignedWord) -> UnsignedWord
+    effects { read(words), write(words) } {
+    if at == 0 { return 0 }
+    let next = if value >= 10 { c_header_decimal(words, at, value / 10) } else { at }
+    if next == 0 or next >= words.len { return 0 }
+    words[next] = UnsignedWord('0') + value modulo 10
+    next + 1
+}
+
+// The source from token `first` up to token `end`, without trailing blanks.
+function c_header_source(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    at: UnsignedWord, first: UnsignedWord, end: UnsignedWord,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words) } {
+    if at == 0 or end <= first or 3 * end + 1 >= tokens.len { return 0 }
+    let first_byte = tokens[3 * first + 1]
+    let mutable last_byte = tokens[3 * end + 1]
+    if last_byte > input.len or first_byte > last_byte { return 0 }
+    while last_byte > first_byte and (input[last_byte - 1] == ' ' or input[last_byte - 1] == '\n') { last_byte = last_byte - 1 }
+    c_header_slice(input, words, at, first_byte, last_byte)
+}
+
+function c_header_token(
+    input: &Slice<UInt8>, tokens: &Slice<UnsignedWord>, words: &mutable Slice<UnsignedWord>,
+    at: UnsignedWord, token: UnsignedWord,
+) -> UnsignedWord effects { read(input), read(tokens), read(words), write(words) } {
+    if at == 0 or 3 * token + 2 >= tokens.len { return 0 }
+    c_header_slice(input, words, at, tokens[3 * token + 1], tokens[3 * token + 2])
+}
+
+function c_header_slice(input: &Slice<UInt8>, words: &mutable Slice<UnsignedWord>, at: UnsignedWord, first_byte: UnsignedWord, last_byte: UnsignedWord)
+    -> UnsignedWord effects { read(input), read(words), write(words) } {
+    if at == 0 or last_byte > input.len or first_byte > last_byte or last_byte - first_byte > words.len - at { return 0 }
+    let mutable i = first_byte
+    while i < last_byte {
+        // Control bytes would read as the library placeholders.
+        let byte = input[i]
+        words[at + i - first_byte] = if byte < 32 and byte != '\n' { 32 } else { UnsignedWord(byte) }
+        i = i + 1
+    }
+    at + last_byte - first_byte
+}
+
+function c_header_text(words: &mutable Slice<UnsignedWord>, at: UnsignedWord, text: &Slice<UInt8>) -> UnsignedWord
+    effects { read(words), write(words), read(text) } {
+    if at == 0 or text.len > words.len - at { return 0 }
+    let mutable i: UnsignedWord = 0
+    while i < text.len {
+        words[at + i] = UnsignedWord(text[i])
+        i = i + 1
+    }
+    at + text.len
+}
+
+// The header the parser rendered, with the library name from `destination`.
+function build_c_header(words: &Slice<UnsignedWord>, length: UnsignedWord, destination: &Slice<UInt8>)
+    -> BuiltExecutable imports Storage = Memory effects { host_io, read(words), read(destination), write_stderr } {
+    let mutable library: [UInt8; MACHO_C_LIBRARY_BYTES] = [0; MACHO_C_LIBRARY_BYTES]
+    let library_length = macho_c_library(destination, &mutable library)
+    if library_length == 0 {
+        compiler_error_text(&"truss: --emit header needs an output file name such as libexample.h\n")
+        return BuiltExecutable { image: Storage.reserve(0), length: 0 }
+    }
+    if length >= words.len or words[length] > (words.len - length - 1) / NATIVE_SYMBOL_WORDS {
+        return BuiltExecutable { image: Storage.reserve(0), length: 0 }
+    }
+    let start = length + 1 + words[length] * NATIVE_SYMBOL_WORDS
+    if start >= words.len or words[start] > words.len - start - 1 {
+        return BuiltExecutable { image: Storage.reserve(0), length: 0 }
+    }
+    let text_end = start + 1 + words[start]
+    let mutable names: UnsignedWord = 0
+    let mutable i = start + 1
+    while i < text_end {
+        if words[i] == 0 or words[i] == 9 { names = names + 1 }
+        i = i + 1
+    }
+    let mutable image = Storage.reserve(words[start] - names + names * library_length)
+    let mutable at: UnsignedWord = 0
+    i = start + 1
+    while i < text_end and at < image.len {
+        let byte = words[i]
+        if byte == 0 or byte == 9 {
+            let mutable k: UnsignedWord = 0
+            while k < library_length {
+                let letter = library[k]
+                image[at + k] = if byte == 9 and letter >= 'a' and letter <= 'z' { letter - 32 } else { letter }
+                k = k + 1
+            }
+            at = at + library_length
+        } else {
+            image[at] = UInt8(byte)
+            at = at + 1
+        }
+        i = i + 1
+    }
+    let written = if at == image.len { at } else { 0 }
+    BuiltExecutable { image: image, length: written }
+}

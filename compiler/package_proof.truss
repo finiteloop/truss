@@ -1004,7 +1004,7 @@ function package_proof_build(root: &Slice<UInt8>, destination: &Slice<UInt8>, st
     let native = state[RESOLUTION_NATIVE_OPTIONS]
     let target = resolution_target_triple(native)
     let candidate = package_build_is_candidate(native)
-    let built = package_build_image(words, length, &identities, &source[0..state[4]], native)
+    let built = package_build_image(words, length, &identities, &source[0..state[4]], native, destination)
     let image = built.image
     defer Storage.release(image)
     if built.length == 0 { return 5 }

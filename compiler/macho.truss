@@ -68,6 +68,11 @@ const MACHO_SPAWN_ACTIONS_DUP2: UnsignedWord = 123
 const MACHO_SPAWN_ACTIONS_DESTROY: UnsignedWord = 124
 const MACHO_TLS_ENGINE_OPEN: UnsignedWord = 125
 const MACHO_TLS_ENGINE_CLOSE: UnsignedWord = 127
+// What link_macho writes: an executable, a native candidate, or a library.
+const MACHO_OUTPUT_EXECUTABLE: UnsignedWord = 0
+const MACHO_OUTPUT_CANDIDATE: UnsignedWord = 1
+const MACHO_OUTPUT_OBJECT: UnsignedWord = 2
+const MACHO_OUTPUT_DYLIB: UnsignedWord = 3
 const MACHO_IMPORT_FIELDS: UnsignedWord = 4
 const MACHO_IMPORT_WORDS: UnsignedWord = MACHO_IMPORT_COUNT * MACHO_IMPORT_FIELDS
 const MACHO_ASSUMPTION_BYTES: UnsignedWord = 96
@@ -102,7 +107,15 @@ function macho_library_ordinal(id: UnsignedWord, libraries: UnsignedWord) -> Uns
     2 + foundation + security + sqlite
 }
 
-record MachoLocalSymbols { valid: Bool, count: UnsignedWord, name_bytes: UnsignedWord }
+// Exports are the root package's functions and their C names.
+record MachoLocalSymbols {
+    valid: Bool, count: UnsignedWord, name_bytes: UnsignedWord, export_count: UnsignedWord, export_name_bytes: UnsignedWord,
+}
+// macho_write_local_symbols writes every symbol local (14), an object's
+// non-exports local then its exports external (15), or only the exports.
+const MACHO_SYMBOLS_LOCAL: UInt8 = 14
+const MACHO_SYMBOLS_OBJECT: UInt8 = 15
+const MACHO_SYMBOLS_EXPORTS: UInt8 = 16
 
 record MachoText {
     size: UnsignedWord,
@@ -115,6 +128,11 @@ record MachoText {
     libraries: UnsignedWord,
     local_count: UnsignedWord,
     local_name_bytes: UnsignedWord,
+    // A dylib has no __PAGEZERO, loads at address zero and exports a trie of
+    // `export_size` bytes in place of `main`.
+    dylib: Bool,
+    base: UnsignedWord,
+    export_size: UnsignedWord,
 }
 
 record MachoLinkEdit {
@@ -363,7 +381,7 @@ function macho_linkedit(text: &MachoText, usage: &MachoImports) -> MachoLinkEdit
     let fixup_size = if usage.count == 0 { 56 }
         else { macho_round(80 + usage.count * 4 + usage.name_bytes, 8) }
     let exports = fixups + fixup_size
-    let export_size = macho_round(40 + macho_uleb_size(text.entry), 8)
+    let export_size = if text.dylib { macho_round(text.export_size, 8) } else { macho_round(40 + macho_uleb_size(text.entry), 8) }
     let symbols = exports + export_size
     let indirect = symbols + 16 * (text.local_count + 2 + usage.count)
     let strings = indirect + 8 * usage.count
@@ -390,12 +408,14 @@ function macho_write_fixups(
     macho_le32(image, at + 12, pool - at)
     macho_le32(image, at + 16, text.binding_count)
     macho_le32(image, at + 20, 1) // DYLD_CHAINED_IMPORT
+    // Segments in order: __PAGEZERO (executables), __TEXT, __DATA_CONST (with imports), __LINKEDIT.
+    let first: UnsignedWord = if text.dylib { 0 } else { 1 }
     if text.binding_count == 0 {
-        macho_le32(image, starts, 3)
+        macho_le32(image, starts, first + 2)
         return
     }
-    macho_le32(image, starts, 4)
-    macho_le32(image, starts + 12, 24)
+    macho_le32(image, starts, first + 3)
+    macho_le32(image, starts + 8 + 4 * first, 24)
     macho_le32(image, starts + 24, 24)
     macho_le16(image, starts + 28, MACHO_VM_PAGE)
     macho_le16(image, starts + 30, 6) // DYLD_CHAINED_PTR_64_OFFSET
@@ -446,10 +466,10 @@ function macho_decimal_digits(value: UnsignedWord) -> UnsignedWord {
 }
 
 function macho_local_symbol_layout(
-    source: &Slice<UInt8>, names: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>,
-) -> MachoLocalSymbols effects { read(source), read(names), read(relocations) } {
-    if names.len == 0 { return MachoLocalSymbols { valid: true, count: 0, name_bytes: 0 } }
-    let invalid = MachoLocalSymbols { valid: false, count: 0, name_bytes: 0 }
+    source: &Slice<UInt8>, names: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>, library: &Slice<UInt8>,
+) -> MachoLocalSymbols effects { read(source), read(names), read(relocations), read(library) } {
+    if names.len == 0 { return MachoLocalSymbols { valid: true, count: 0, name_bytes: 0, export_count: 0, export_name_bytes: 0 } }
+    let invalid = MachoLocalSymbols { valid: false, count: 0, name_bytes: 0, export_count: 0, export_name_bytes: 0 }
     if relocations.len < NATIVE_LAYOUT_HEADER_WORDS
         or relocations[0] > (relocations.len - NATIVE_LAYOUT_HEADER_WORDS) / 2 { return invalid }
     let first_range = NATIVE_LAYOUT_HEADER_WORDS + 2 * relocations[0]
@@ -458,9 +478,13 @@ function macho_local_symbol_layout(
         or functions * NATIVE_SYMBOL_WORDS != names.len { return invalid }
     let mutable count: UnsignedWord = 0
     let mutable bytes: UnsignedWord = 0
+    let mutable exports: UnsignedWord = 0
+    let mutable export_bytes: UnsignedWord = 0
     let mutable i: UnsignedWord = 0
     while i < functions {
         if relocations[first_range + 2 * i] != relocations[1] {
+            let before_count = count
+            let before_bytes = bytes
             let name = i * NATIVE_SYMBOL_WORDS
             let start = names[name]
             let end = names[name + 1]
@@ -469,54 +493,90 @@ function macho_local_symbol_layout(
             let suffix_bytes = if suffix == 0 { 0 } else { 1 + macho_decimal_digits(suffix) }
             bytes = bytes + 7 + (end - start) + suffix_bytes + 1 // "_truss$" and NUL
             count = count + 1
+            // A library's C name: "_", the library, "_", the function, NUL.
+            if library.len != 0 and suffix == 0 and names[name + 4] != 0 and names[name + 5] != NATIVE_WORD_MAX {
+                bytes = bytes + library.len + (end - start) + 3
+                count = count + 1
+            }
             if bytes > MACHO_FILE_OFFSET_MAX { return invalid }
+            if names[name + 4] != 0 {
+                exports = exports + count - before_count
+                export_bytes = export_bytes + bytes - before_bytes
+            }
         }
         i = i + 1
     }
-    MachoLocalSymbols { valid: true, count: count, name_bytes: bytes }
+    MachoLocalSymbols { valid: true, count: count, name_bytes: bytes, export_count: exports, export_name_bytes: export_bytes }
 }
 
+// With a library name, each exported function without an ordinal suffix also
+// gets its C name, at its shim (the symbol row's last word, a code offset) if
+// it has one. `kind` is one of MACHO_SYMBOLS_*.
 function macho_write_local_symbols(
     image: &mutable Slice<UInt8>, tables: &MachoLinkEdit, source: &Slice<UInt8>,
-    names: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>,
-) -> UnsignedWord effects { write(image), read(tables), read(source), read(names), read(relocations) } {
+    names: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>, kind: UInt8, base: UnsignedWord, library: &Slice<UInt8>,
+) -> UnsignedWord effects { write(image), read(tables), read(source), read(names), read(relocations), read(library) } {
     let first_range = NATIVE_LAYOUT_HEADER_WORDS + 2 * relocations[0]
-    let mutable i: UnsignedWord = 0
     let mutable symbol = tables.symbols
     let mutable string_index: UnsignedWord = 2
-    while i < names.len / NATIVE_SYMBOL_WORDS {
-        let offset = relocations[first_range + 2 * i]
-        if offset != relocations[1] {
-            macho_le32(image, symbol, string_index)
-            image[symbol + 4] = 14 // local N_SECT definition in __TEXT,__text
-            image[symbol + 5] = 1
-            macho_le64(image, symbol + 8, MACHO_VM_BASE + MACHO_CODE_OFFSET + offset)
-            symbol = symbol + 16
-
+    let passes: UnsignedWord = if kind == MACHO_SYMBOLS_OBJECT { 2 } else { 1 }
+    let mutable pass: UnsignedWord = 0
+    while pass < passes {
+        let mutable i: UnsignedWord = 0
+        while i < names.len / NATIVE_SYMBOL_WORDS {
+            let offset = relocations[first_range + 2 * i]
             let name = i * NATIVE_SYMBOL_WORDS
-            let start = names[name]
-            let count = names[name + 1] - start
-            let suffix = names[name + 2]
-            macho_copy(image, tables.strings + string_index, &"_truss$", 0, 7)
-            string_index = string_index + 7
-            macho_copy(image, tables.strings + string_index, source, start, count)
-            string_index = string_index + count
-            if suffix != 0 {
-                image[tables.strings + string_index] = '$'
-                string_index = string_index + 1
-                let digits = macho_decimal_digits(suffix)
-                let mutable remaining = digits
-                let mutable value = suffix
-                while remaining != 0 {
-                    remaining = remaining - 1
-                    image[tables.strings + string_index + remaining] = '0' + UInt8(value modulo 10)
-                    value = value / 10
+            let exported = names[name + 4] != 0
+            let wanted = if kind == MACHO_SYMBOLS_OBJECT { exported == (pass == 1) }
+                else { kind == MACHO_SYMBOLS_LOCAL or exported }
+            if offset != relocations[1] and wanted {
+                // N_SECT definition in __TEXT,__text, local (14) or external (15)
+                let written: UInt8 = if kind == MACHO_SYMBOLS_OBJECT and exported { 15 } else { 14 }
+                macho_le32(image, symbol, string_index)
+                image[symbol + 4] = written
+                image[symbol + 5] = 1
+                macho_le64(image, symbol + 8, base + offset)
+                symbol = symbol + 16
+
+                let start = names[name]
+                let count = names[name + 1] - start
+                let suffix = names[name + 2]
+                macho_copy(image, tables.strings + string_index, &"_truss$", 0, 7)
+                string_index = string_index + 7
+                macho_copy(image, tables.strings + string_index, source, start, count)
+                string_index = string_index + count
+                if suffix != 0 {
+                    image[tables.strings + string_index] = '$'
+                    string_index = string_index + 1
+                    let digits = macho_decimal_digits(suffix)
+                    let mutable remaining = digits
+                    let mutable value = suffix
+                    while remaining != 0 {
+                        remaining = remaining - 1
+                        image[tables.strings + string_index + remaining] = '0' + UInt8(value modulo 10)
+                        value = value / 10
+                    }
+                    string_index = string_index + digits
                 }
-                string_index = string_index + digits
+                string_index = string_index + 1
+                if library.len != 0 and suffix == 0 and exported and names[name + 5] != NATIVE_WORD_MAX {
+                    let shim = names[name + 3]
+                    macho_le32(image, symbol, string_index)
+                    image[symbol + 4] = written
+                    image[symbol + 5] = 1
+                    macho_le64(image, symbol + 8, base + (if shim == 0 { offset } else { shim }))
+                    symbol = symbol + 16
+                    image[tables.strings + string_index] = '_'
+                    macho_copy(image, tables.strings + string_index + 1, library, 0, library.len)
+                    string_index = string_index + 1 + library.len
+                    image[tables.strings + string_index] = '_'
+                    macho_copy(image, tables.strings + string_index + 1, source, start, count)
+                    string_index = string_index + 2 + count
+                }
             }
-            string_index = string_index + 1
+            i = i + 1
         }
-        i = i + 1
+        pass = pass + 1
     }
     string_index - 2
 }
@@ -528,17 +588,23 @@ function macho_write_symbols(
     let symbols = tables.symbols + 16 * text.local_count
     let strings = tables.strings + text.local_name_bytes
     image[tables.strings] = ' '
-    macho_string(image, strings + 2, &"__mh_execute_header")
+    if text.dylib {
+        macho_string(image, strings + 2, &"__mh_dylib_header")
+    } else {
+        macho_string(image, strings + 2, &"__mh_execute_header")
+    };
     macho_string(image, strings + 22, &"_main")
+    // A dylib exports through its trie; these two stay local there.
+    let kind: UInt8 = if text.dylib { 14 } else { 15 } // N_SECT, external unless a dylib
     macho_le32(image, symbols, text.local_name_bytes + 2)
-    image[symbols + 4] = 15 // external definition in the first section
+    image[symbols + 4] = kind
     image[symbols + 5] = 1
     macho_le16(image, symbols + 6, 16)
-    macho_le64(image, symbols + 8, MACHO_VM_BASE)
+    macho_le64(image, symbols + 8, text.base)
     macho_le32(image, symbols + 16, text.local_name_bytes + 22)
-    image[symbols + 20] = 15
+    image[symbols + 20] = kind
     image[symbols + 21] = 1
-    macho_le64(image, symbols + 24, MACHO_VM_BASE + text.entry)
+    macho_le64(image, symbols + 24, text.base + text.entry)
 
     let mutable row: UnsignedWord = 0
     while row < bindings.len {
@@ -595,11 +661,11 @@ function macho_segment(
 
 function macho_section(
     image: &mutable Slice<UInt8>, at: UnsignedWord, name: &Slice<UInt8>,
-    segment_name: &Slice<UInt8>, section: &MachoSection,
+    segment_name: &Slice<UInt8>, section: &MachoSection, base: UnsignedWord,
 ) -> () effects { write(image), read(name), read(segment_name), read(section) } {
     macho_copy(image, at, name, 0, name.len)
     macho_copy(image, at + 16, segment_name, 0, segment_name.len)
-    macho_le64(image, at + 32, MACHO_VM_BASE + section.file)
+    macho_le64(image, at + 32, base + section.file)
     macho_le64(image, at + 40, section.size)
     macho_le32(image, at + 48, section.file)
     macho_le32(image, at + 52, section.alignment)
@@ -611,42 +677,46 @@ function macho_section(
 function macho_write_segments(
     image: &mutable Slice<UInt8>, text: &MachoText, tables: &MachoLinkEdit,
 ) -> UnsignedWord effects { write(image), read(text), read(tables) } {
-    let pagezero = MachoSegment {
-        address: 0, vm_size: MACHO_VM_BASE, file: 0, file_size: 0,
-        protection: 0, sections: 0, flags: 0,
+    let mutable at: UnsignedWord = 32
+    if text.dylib == false {
+        let pagezero = MachoSegment {
+            address: 0, vm_size: MACHO_VM_BASE, file: 0, file_size: 0,
+            protection: 0, sections: 0, flags: 0,
+        }
+        macho_segment(image, 32, &"__PAGEZERO", &pagezero)
+        at = 104
     }
-    macho_segment(image, 32, &"__PAGEZERO", &pagezero)
 
     let has_imports = text.binding_count != 0
     let section_count = if has_imports { 3 } else { 2 }
     let executable = MachoSegment {
-        address: MACHO_VM_BASE, vm_size: text.end, file: 0, file_size: text.end,
+        address: text.base, vm_size: text.end, file: 0, file_size: text.end,
         protection: 5, sections: section_count, flags: 0,
     }
-    macho_segment(image, 104, &"__TEXT", &executable)
+    macho_segment(image, at, &"__TEXT", &executable)
     let code = MachoSection {
         file: MACHO_CODE_OFFSET, size: text.size, alignment: 2, flags: 2147484672,
         indirect: 0, element_size: 0,
     }
-    macho_section(image, 176, &"__text", &"__TEXT", &code)
-    let mutable cursor: UnsignedWord = 256
+    macho_section(image, at + 72, &"__text", &"__TEXT", &code, text.base)
+    let mutable cursor = at + 152
     if has_imports {
         let stubs = MachoSection {
             file: text.stubs, size: text.binding_count * MACHO_STUB_BYTES,
             alignment: 2, flags: 2147484680, indirect: 0, element_size: MACHO_STUB_BYTES,
         }
-        macho_section(image, cursor, &"__stubs", &"__TEXT", &stubs)
+        macho_section(image, cursor, &"__stubs", &"__TEXT", &stubs, text.base)
         cursor = cursor + 80
     }
     let evidence = MachoSection {
         file: text.evidence, size: text.evidence_size, alignment: 0, flags: 0, indirect: 0, element_size: 0,
     }
-    macho_section(image, cursor, &"__trussproof", &"__TEXT", &evidence)
+    macho_section(image, cursor, &"__trussproof", &"__TEXT", &evidence, text.base)
     cursor = cursor + 80
 
     if has_imports {
         let data = MachoSegment {
-            address: MACHO_VM_BASE + text.end, vm_size: MACHO_VM_PAGE,
+            address: text.base + text.end, vm_size: MACHO_VM_PAGE,
             file: text.end, file_size: MACHO_VM_PAGE, protection: 3, sections: 1, flags: 16,
         }
         macho_segment(image, cursor, &"__DATA_CONST", &data)
@@ -654,12 +724,12 @@ function macho_write_segments(
             file: text.end, size: text.binding_count * 8,
             alignment: 3, flags: 6, indirect: text.binding_count, element_size: 0,
         }
-        macho_section(image, cursor + 72, &"__got", &"__DATA_CONST", &got)
+        macho_section(image, cursor + 72, &"__got", &"__DATA_CONST", &got, text.base)
         cursor = cursor + 152
     }
     let size = tables.signature + tables.signature_size - tables.fixups
     let linkedit = MachoSegment {
-        address: MACHO_VM_BASE + tables.fixups, vm_size: macho_round(size, MACHO_VM_PAGE),
+        address: text.base + tables.fixups, vm_size: macho_round(size, MACHO_VM_PAGE),
         file: tables.fixups, file_size: size, protection: 1, sections: 0, flags: 0,
     }
     macho_segment(image, cursor, &"__LINKEDIT", &linkedit)
@@ -879,8 +949,8 @@ function macho_write_library(
 }
 
 function macho_write_header(
-    image: &mutable Slice<UInt8>, text: &MachoText, tables: &MachoLinkEdit,
-) -> UnsignedWord effects { write(image), read(text), read(tables) } {
+    image: &mutable Slice<UInt8>, text: &MachoText, tables: &MachoLinkEdit, install_name: &Slice<UInt8>,
+) -> UnsignedWord effects { write(image), read(text), read(tables), read(install_name) } {
     let at = macho_write_segments(image, text, tables)
     // Load commands appear in the same order as the bootstrap reference.
     macho_data_command(image, at, 2147483700, tables.fixups, tables.exports - tables.fixups)
@@ -891,28 +961,46 @@ function macho_write_header(
     macho_le32(image, at + 48, tables.strings)
     macho_le32(image, at + 52, tables.string_size)
     macho_command(image, at + 56, 11, 80) // LC_DYSYMTAB
-    macho_le32(image, at + 68, text.local_count)
-    macho_le32(image, at + 72, text.local_count)
-    macho_le32(image, at + 76, 2)
+    let locals = if text.dylib { text.local_count + 2 } else { text.local_count }
+    macho_le32(image, at + 68, locals)
+    macho_le32(image, at + 72, locals)
+    macho_le32(image, at + 76, if text.dylib { 0 } else { 2 })
     macho_le32(image, at + 80, text.local_count + 2)
     macho_le32(image, at + 84, text.binding_count)
     if text.binding_count != 0 {
         macho_le32(image, at + 112, tables.indirect)
         macho_le32(image, at + 116, 2 * text.binding_count)
     }
-    macho_command(image, at + 136, 14, 32) // LC_LOAD_DYLINKER
-    macho_le32(image, at + 144, 12)
-    macho_string(image, at + 148, &"/usr/lib/dyld")
-    macho_command(image, at + 168, 27, 24) // LC_UUID
-    macho_command(image, at + 192, 50, 24) // LC_BUILD_VERSION
-    macho_le32(image, at + 200, 1) // macOS
-    macho_le32(image, at + 204, 720896) // macOS 11.0.0
-    macho_le32(image, at + 208, 720896)
-    macho_command(image, at + 216, 2147483688, 24) // LC_MAIN
-    macho_le64(image, at + 224, text.entry)
-    macho_le64(image, at + 232, MACHO_MAIN_STACK_BYTES)
-    let mutable signature = macho_write_library(image, at + 240, &"/usr/lib/libSystem.B.dylib", 65536, 65536)
-    let mutable count: UnsignedWord = if text.binding_count == 0 { 13 } else { 14 }
+    // An executable names its loader and entry; a dylib names itself instead.
+    let id_size = if text.dylib { macho_round(25 + install_name.len, 8) } else { 32 }
+    if text.dylib {
+        macho_command(image, at + 136, 13, id_size) // LC_ID_DYLIB
+        macho_le32(image, at + 144, 24)
+        macho_le32(image, at + 148, 2)
+        macho_le32(image, at + 152, 65536)
+        macho_le32(image, at + 156, 65536)
+        macho_copy(image, at + 160, install_name, 0, install_name.len)
+    } else {
+        macho_command(image, at + 136, 14, 32) // LC_LOAD_DYLINKER
+        macho_le32(image, at + 144, 12)
+        macho_string(image, at + 148, &"/usr/lib/dyld")
+    };
+    let uuid = at + 136 + id_size
+    macho_command(image, uuid, 27, 24) // LC_UUID
+    macho_command(image, uuid + 24, 50, 24) // LC_BUILD_VERSION
+    macho_le32(image, uuid + 32, 1) // macOS
+    macho_le32(image, uuid + 36, 720896) // macOS 11.0.0
+    macho_le32(image, uuid + 40, 720896)
+    let mutable libraries = uuid + 48
+    if text.dylib == false {
+        macho_command(image, libraries, 2147483688, 24) // LC_MAIN
+        macho_le64(image, libraries + 8, text.entry)
+        macho_le64(image, libraries + 16, MACHO_MAIN_STACK_BYTES)
+        libraries = libraries + 24
+    };
+    let mutable signature = macho_write_library(image, libraries, &"/usr/lib/libSystem.B.dylib", 65536, 65536)
+    let base_count: UnsignedWord = if text.dylib { 11 } else { 13 }
+    let mutable count: UnsignedWord = if text.binding_count == 0 { base_count } else { base_count + 1 }
     if bitwise_and(text.libraries, MACHO_CORE_FOUNDATION) != 0 {
         signature = macho_write_library(image, signature,
             &"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", 329449736, 9830400)
@@ -935,11 +1023,12 @@ function macho_write_header(
 
     macho_le32(image, 0, 4277009103) // MH_MAGIC_64
     macho_le32(image, 4, 16777228) // CPU_TYPE_ARM64
-    macho_le32(image, 12, 2) // MH_EXECUTE
+    macho_le32(image, 12, if text.dylib { 6 } else { 2 }) // MH_DYLIB or MH_EXECUTE
     macho_le32(image, 16, count)
     macho_le32(image, 20, signature + 16 - 32)
-    macho_le32(image, 24, 2097285) // PIE | TWOLEVEL | DYLDLINK | NOUNDEFS
-    at + 176
+    // NO_REEXPORTED_DYLIBS or PIE, with TWOLEVEL | DYLDLINK | NOUNDEFS
+    macho_le32(image, 24, if text.dylib { 1048709 } else { 2097285 })
+    uuid + 8
 }
 
 function macho_sign_pages(code_limit: UnsignedWord) -> UnsignedWord {
@@ -947,7 +1036,7 @@ function macho_sign_pages(code_limit: UnsignedWord) -> UnsignedWord {
 }
 
 function macho_sign(
-    image: &mutable Slice<UInt8>, code_limit: UnsignedWord, text_size: UnsignedWord,
+    image: &mutable Slice<UInt8>, code_limit: UnsignedWord, text_size: UnsignedWord, main_binary: Bool,
 ) -> Bool effects { read(image), write(image) } {
     let pages = macho_sign_pages(code_limit)
     let size = 124 + 32 * pages
@@ -969,7 +1058,7 @@ function macho_sign(
     image[at + 57] = 2 // SHA-256
     image[at + 59] = 12 // log2(signing page size)
     macho_be32(image, at + 96, text_size) // low word of exec segment limit
-    macho_be32(image, at + 104, 1) // CS_EXECSEG_MAIN_BINARY
+    if main_binary { macho_be32(image, at + 104, 1) } // CS_EXECSEG_MAIN_BINARY
     macho_string(image, at + 108, &"truss-bootstrap")
 
     let mutable hash: [UInt8; 32] = [0; 32]
@@ -1007,12 +1096,12 @@ function macho_evidence_capacity(relocations: &Slice<UnsignedWord>, identities: 
 // and function ranges; the writer still reports the exact used byte length.
 function macho_image_capacity(
     code_words: UnsignedWord, relocations: &Slice<UnsignedWord>, identities: &Slice<UInt8>,
-    source: &Slice<UInt8>, symbols: &Slice<UnsignedWord>,
-) -> UnsignedWord effects { read(relocations), read(identities), read(source), read(symbols) } {
+    source: &Slice<UInt8>, symbols: &Slice<UnsignedWord>, library: &Slice<UInt8>,
+) -> UnsignedWord effects { read(relocations), read(identities), read(source), read(symbols), read(library) } {
     if code_words == 0 or code_words > (MACHO_FILE_OFFSET_MAX - MACHO_CODE_OFFSET) / 4 { return 0 }
     let evidence_size = macho_evidence_capacity(relocations, identities)
     if evidence_size == 0 { return 0 }
-    let locals = macho_local_symbol_layout(source, symbols, relocations)
+    let locals = macho_local_symbol_layout(source, symbols, relocations, library)
     if locals.valid == false { return 0 }
     let size = 4 * code_words
     let stubs = MACHO_CODE_OFFSET + size
@@ -1022,11 +1111,15 @@ function macho_image_capacity(
         end: macho_round(evidence + evidence_size, MACHO_VM_PAGE),
         entry: MACHO_CODE_OFFSET, binding_count: MACHO_IMPORT_COUNT, libraries: 0,
         local_count: locals.count, local_name_bytes: locals.name_bytes,
+        // A dylib's trie (at most a node per name byte, each under 16 bytes)
+        // and its install name fit in this allowance.
+        dylib: false, base: MACHO_VM_BASE, export_size: 0,
     }
     // Every audited import name is shorter than the per-symbol wire allowance.
     let usage = MachoImports { count: MACHO_IMPORT_COUNT, name_bytes: MACHO_IMPORT_COUNT * 64, libraries: 0 }
     let tables = macho_linkedit(&text, &usage)
-    let length = tables.signature + tables.signature_size
+    let trie = 16 * (locals.name_bytes + locals.count + 1)
+    let length = tables.signature + tables.signature_size + trie + 1024
     if length > MACHO_FILE_OFFSET_MAX { return 0 }
     length
 }
@@ -1035,17 +1128,26 @@ function macho_image_capacity(
 function link_macho(
     code: &Slice<UnsignedWord>, relocations: &Slice<UnsignedWord>,
     identities: &Slice<UInt8>, source: &Slice<UInt8>, symbols: &Slice<UnsignedWord>, image: &mutable Slice<UInt8>,
-    candidate: Bool,
+    output: UnsignedWord, destination: &Slice<UInt8>,
 ) -> UnsignedWord imports Memory = Memory
-    effects { host_io, read(code), read(relocations), read(identities), read(source), read(symbols), read(image), write(image), write_stderr } {
+    effects { host_io, read(code), read(relocations), read(identities), read(source), read(symbols), read(image), write(image), read(destination), write_stderr } {
+    let candidate = output == MACHO_OUTPUT_CANDIDATE
+    let dylib = output == MACHO_OUTPUT_DYLIB
     let code_words = code.len
     if code_words == 0 or code_words > (MACHO_FILE_OFFSET_MAX - MACHO_CODE_OFFSET) / 4
         or relocations.len < NATIVE_LAYOUT_HEADER_WORDS
     { return 0 }
     let size = code_words * 4
+    // A library may have no entry point (NATIVE_WORD_MAX).
+    let library_output = output == MACHO_OUTPUT_OBJECT or dylib
     let entry_offset = relocations[1]
-    if entry_offset >= size or entry_offset modulo 4 != 0 { return 0 }
-    let locals = macho_local_symbol_layout(source, symbols, relocations)
+    let has_entry = entry_offset != NATIVE_WORD_MAX
+    if has_entry == false and library_output == false { return 0 }
+    if has_entry and (entry_offset >= size or entry_offset modulo 4 != 0) { return 0 }
+    // Libraries name their functions for C too.
+    let mutable library_name: [UInt8; MACHO_C_LIBRARY_BYTES] = [0; MACHO_C_LIBRARY_BYTES]
+    let library_length = if output == MACHO_OUTPUT_OBJECT or dylib { macho_c_library(destination, &mutable library_name) } else { 0 }
+    let locals = macho_local_symbol_layout(source, symbols, relocations, &library_name[0..library_length])
     if locals.valid == false { return 0 }
 
     // Audited host symbols in import ID order, with empty rows for retired IDs.
@@ -1074,13 +1176,55 @@ function link_macho(
         proof_size = macho_package_evidence(&mutable proof_bytes, import_size, identities, relocations)
         if proof_size == 0 { return 0 }
     }
+    if output == MACHO_OUTPUT_OBJECT {
+        let evidence = macho_object_evidence(size)
+        if code_words > (MACHO_FILE_OFFSET_MAX - MACHO_OBJECT_TEXT) / 4 or evidence + proof_size > image.len { return 0 }
+        let mutable at: UnsignedWord = 0
+        while at < evidence {
+            image[at] = 0
+            at = at + 1
+        }
+        at = 0
+        while at < code_words {
+            if code[at] >= 4294967296 { return 0 }
+            macho_le32(image, MACHO_OBJECT_TEXT + at * 4, code[at])
+            at = at + 1
+        }
+        macho_copy(image, evidence, &proof_bytes, 0, proof_size)
+        let parts = MachoObject { size: size, evidence_size: proof_size, import_count: usage.count, import_name_bytes: usage.name_bytes }
+        return macho_write_object(image, relocations, source, symbols, &names, &bindings, &parts, &library_name[0..library_length])
+    }
+    // A dylib's install name is `@rpath/` and the output's file name.
+    let mutable install_name: [UInt8; 288] = [0; 288]
+    let install_length = if dylib { macho_install_name(destination, &mutable install_name) } else { 0 }
+    if dylib and install_length == 0 {
+        compiler_error_text(&"truss: --emit dylib needs an output file name under 256 bytes\n")
+        return 0
+    }
+    // Its function names and addresses, for the export trie.
+    let table_size = if dylib { 16 * locals.export_count + 2 + locals.export_name_bytes } else { 0 }
+    let mutable names_table = Memory.reserve(table_size)
+    defer Memory.release(names_table)
+    if names_table.len != table_size { return 0 }
+    let mutable export_size: UnsignedWord = 0
+    if dylib {
+        let table = MachoLinkEdit {
+            fixups: 0, exports: 0, symbols: 0, indirect: 0, strings: 16 * locals.export_count,
+            string_size: 0, signature: 0, signature_size: 0,
+        }
+        if macho_write_local_symbols(&mutable names_table, &table, source, symbols, relocations, MACHO_SYMBOLS_EXPORTS, MACHO_CODE_OFFSET, &library_name[0..library_length]) != locals.export_name_bytes { return 0 }
+        let mutable none: [UInt8; 1] = [0]
+        export_size = macho_export_trie(&names_table, locals.export_count, 16 * locals.export_count, &mutable none[0..0], 0)
+        if export_size == 0 { return 0 }
+    }
     let stubs = MACHO_CODE_OFFSET + size
     let evidence = stubs + usage.count * MACHO_STUB_BYTES
     let text = MachoText {
         size: size, stubs: stubs, evidence: evidence, evidence_size: proof_size,
         end: macho_round(evidence + proof_size, MACHO_VM_PAGE),
-        entry: MACHO_CODE_OFFSET + entry_offset, binding_count: usage.count, libraries: usage.libraries,
+        entry: MACHO_CODE_OFFSET + (if has_entry { entry_offset } else { 0 }), binding_count: usage.count, libraries: usage.libraries,
         local_count: locals.count, local_name_bytes: locals.name_bytes,
+        dylib: dylib, base: if dylib { 0 } else { MACHO_VM_BASE }, export_size: export_size,
     }
     let tables = macho_linkedit(&text, &usage)
     let length = tables.signature + tables.signature_size
@@ -1101,11 +1245,15 @@ function link_macho(
     macho_write_stubs(image, &text)
     macho_copy(image, evidence, &proof_bytes, 0, proof_size)
     macho_write_fixups(image, &text, &tables, &names, &bindings)
-    macho_write_exports(image, tables.exports, text.entry)
-    if macho_write_local_symbols(image, &tables, source, symbols, relocations) != locals.name_bytes { return 0 }
+    if dylib {
+        if macho_export_trie(&names_table, locals.export_count, 16 * locals.export_count, image, tables.exports) != export_size { return 0 }
+    } else {
+        macho_write_exports(image, tables.exports, text.entry)
+    };
+    if macho_write_local_symbols(image, &tables, source, symbols, relocations, MACHO_SYMBOLS_LOCAL, text.base + MACHO_CODE_OFFSET, &library_name[0..library_length]) != locals.name_bytes { return 0 }
     macho_write_symbols(image, &text, &tables, &names, &bindings)
 
-    let uuid_at = macho_write_header(image, &text, &tables)
+    let uuid_at = macho_write_header(image, &text, &tables, &install_name[0..install_length])
     let mutable uuid: [UInt8; 32] = [0; 32]
     // Keep existing UUIDs for artifacts that do not read their image identity.
     // The self-identifying compiler hashes the whole unsigned image.
@@ -1114,8 +1262,22 @@ function link_macho(
     let uuid_end = if loaded_identity { tables.signature } else { evidence + proof_size }
     if sha256(&image, uuid_start, uuid_end - uuid_start, &mutable uuid, 0) == false { return 0 }
     macho_copy(image, uuid_at, &uuid, 0, 16)
-    if macho_sign(image, tables.signature, text.size) == false { return 0 }
+    if macho_sign(image, tables.signature, text.size, dylib == false) == false { return 0 }
     // Preserve the signature for the restored header and make the candidate inert.
     if candidate { macho_copy(image, 0, &"TRUSSC2N", 0, 8) }
     length
+}
+
+// "@rpath/" and the file name of the NUL-terminated `destination`; 0 if it is
+// empty or too long.
+function macho_install_name(destination: &Slice<UInt8>, name: &mutable Slice<UInt8>) -> UnsignedWord
+    effects { read(destination), read(name), write(name) } {
+    let mutable end: UnsignedWord = 0
+    while end < destination.len and destination[end] != 0 { end = end + 1 }
+    let mutable start = end
+    while start > 0 and destination[start - 1] != '/' { start = start - 1 }
+    if start == end or end - start > 256 or 7 + end - start > name.len { return 0 }
+    macho_copy(name, 0, &"@rpath/", 0, 7)
+    macho_copy(name, 7, destination, start, end - start)
+    7 + end - start
 }

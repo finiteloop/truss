@@ -151,6 +151,7 @@ function load_compile_metadata(
         state[PARSER_ROOT_PROOF_LENGTH] = size
     }
     if caller + 2 < metadata.len and metadata[caller + 2] == 2 { state[PARSER_DEBUG_TRAPS] = 1 }
+    if caller + 2 < metadata.len and metadata[caller + 2] == 3 { state[PARSER_LIBRARY] = 1 }
     if mode > CALLER_STUB_SELECTED or mode == CALLER_STUB_SELECTED
         and (stubs > metadata.len or bindings != metadata.len - stubs) { return false }
     let mutable file: UnsignedWord = 0
